@@ -87,6 +87,11 @@ class TestNormalization:
         assert classify_algo("EQ-X", None) == "unmapped"
         assert classify_algo("", "") == "unmapped"
 
+    def test_exact_map_keys_are_normalized(self):
+        # 精确表 key 必须是归一化形式；带尾点的 key 永远命不中（2026-12-01 修复）
+        for broker, strategy in STRATEGY_TYPE_MAP:
+            assert strategy == normalize_strategy_type(strategy), (broker, strategy)
+
 
 class TestFallbackRules:
     """用例 3：兜底规则（新 broker 命名）。"""
@@ -159,6 +164,9 @@ class TestPipelineGapConsistency:
             ("EQ-GS", "AUCTION"): "close",
             ("EQ-BARCLAY", "VWAP-EU"): "vwap",
             ("EQ-HSBC", "POV."): "pov",
+            ("EQ-BOCI", "POV"): "pov",   # 2026-12-01 管道补齐
+            ("EQ-CICC", "POV"): "pov",
+            ("EQ-ICBCI", "POV"): "pov",
             ("EQ-JPM", "TWAP"): "twap",
             ("EQ-NOMURA", "Custom"): "close",
             ("EQ-UBS", "CUSTOM2"): "close",
@@ -188,11 +196,17 @@ class TestCoverageOf:
         assert stats["unmapped_list"] == [("EQ-NEW", "MYSTERY", 10)]
 
     def test_gap_counts_do_not_reduce_coverage(self):
-        rows = [("EQ-BOCI", "POV", 369), ("EQ-BNP", "MOC", 100)]
+        rows = [("EQ-SG", "SmartMOC", 369), ("EQ-BNP", "MOC", 100)]
         stats = coverage_of(rows)
         # 已知缺口组合仍计入 covered（细分族命中），另计 gap_counts
         assert stats["covered"] == 469
-        assert stats["gap_counts"][("EQ-BOCI", "POV")] == 369
+        assert stats["gap_counts"][("EQ-SG", "SMARTMOC")] == 369
+
+    def test_pov_gaps_aligned_with_pipeline(self):
+        # POV 类缺口已于 2026-12-01 在管道侧补齐，不再登记为已知缺口
+        for key in (("EQ-BOCI", "POV"), ("EQ-CICC", "POV"), ("EQ-ICBCI", "POV")):
+            assert key not in KNOWN_PIPELINE_GAPS, key
+            assert classify_algo(*key) == "pov", key
 
     def test_empty_rows(self):
         stats = coverage_of([])
@@ -202,6 +216,6 @@ class TestCoverageOf:
 
 
 def test_version_present():
-    assert ALGO_TAXONOMY_VERSION == "algo-taxonomy-v1"
+    assert ALGO_TAXONOMY_VERSION == "algo-taxonomy-v2"
     assert FAMILY_TO_COARSE.keys() == set(ALGO_FAMILIES)
     assert len(STRATEGY_TYPE_MAP) >= 90

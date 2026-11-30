@@ -10,14 +10,15 @@ Ownership: platform_data 发布；Consumers: CostView（DL-13 预期成本分组
   (Broker, StrategyType, algo) 组合（含 count），近 6 个月 127,569 路由 100% 覆盖；
 - 同类比较依据：docs/textbook/Algo_TCA.md:654、:826-832。
 
-已知管道缺口（KNOWN_PIPELINE_GAPS）：本侧细分与管道 algo 的差异集合——管道侧
-补映射（POV/SmartMOC/Close 变体）后由 EMSXDataPipeline 实施，DL-06 契约冻结时复核。
+已知管道缺口（KNOWN_PIPELINE_GAPS）：本侧细分与管道 algo 的差异集合。POV 类
+（EQ-BOCI / EQ-CICC / EQ-ICBCI）已于 2026-12-01 在 EMSXDataPipeline 补齐映射并
+回刷历史数据；剩余缺口为 SmartMOC / Close 变体与 CLSA INLN_ADP，DL-06 冻结时复核。
 """
 
 from __future__ import annotations
 
 # 映射表版本：结构/规则/数据变更时升版（语义同前两个版本常量）
-ALGO_TAXONOMY_VERSION = "algo-taxonomy-v1"
+ALGO_TAXONOMY_VERSION = "algo-taxonomy-v2"
 
 # ── 细分族 ────────────────────────────────────────────────────────────────────
 # vwap/twap/pov：管道三组的直接细分；close/auction_close 区分「泛收盘类」
@@ -70,7 +71,7 @@ STRATEGY_TYPE_MAP: dict[tuple[str, str], str] = {
     ("EQ-CLSA", "VWAP_ADP"): "vwap",
     ("EQ-CLSA-EU", "VWAP_ADP"): "vwap",
     ("EQ-DAIWA", "VWAP"): "vwap",
-    ("EQ-HSBC", "VWAP."): "vwap",
+    ("EQ-HSBC", "VWAP"): "vwap",
     ("EQ-ICBCI", "VWAP"): "vwap",
     ("EQ-INSTNET", "VWAP"): "vwap",
     ("EQ-JPM", "VWAP"): "vwap",
@@ -91,21 +92,21 @@ STRATEGY_TYPE_MAP: dict[tuple[str, str], str] = {
     # ── twap 族 ──
     ("EQ-BNP", "TWAP"): "twap",
     ("EQ-CITI", "TWAP"): "twap",
-    ("EQ-HSBC", "TWAP."): "twap",
+    ("EQ-HSBC", "TWAP"): "twap",
     ("EQ-JPM", "TWAP"): "twap",
     ("EQ-ML", "TWAP"): "twap",
     # ── pov 族（参与率类；命名跨券商高度不一致） ──
     ("EQ-BARCLAY", "WITH-VOL"): "pov",
     ("EQ-BMO", "POV"): "pov",
-    ("EQ-BOCI", "POV"): "pov",       # 管道缺口：管道 algo=other
+    ("EQ-BOCI", "POV"): "pov",
     ("EQ-BNP", "POV"): "pov",
-    ("EQ-CICC", "POV"): "pov",       # 管道缺口
+    ("EQ-CICC", "POV"): "pov",
     ("EQ-CITI", "PART"): "pov",
     ("EQ-CLSA", "VOLINLINE"): "pov",
     ("EQ-CLSA", "INLN_ADP"): "pov",  # 管道缺口；INLN 与 VolinLine 同源推断
     ("EQ-GS", "PARTCIPTE"): "pov",
-    ("EQ-HSBC", "POV."): "pov",
-    ("EQ-ICBCI", "POV"): "pov",      # 管道缺口
+    ("EQ-HSBC", "POV"): "pov",
+    ("EQ-ICBCI", "POV"): "pov",
     ("EQ-INSTNET", "PART"): "pov",
     ("EQ-JPM", "POV"): "pov",
     ("EQ-MACQ", "VOLINLINE"): "pov",
@@ -186,9 +187,6 @@ STRATEGY_TYPE_RULES: tuple[tuple[str, str], ...] = (
 # ── 已知管道缺口：本侧 coarse ≠ 管道 algo 的组合（交管道侧补映射） ──────────────
 # key 与 STRATEGY_TYPE_MAP 相同；value = (本侧 coarse, 管道 algo, 说明)。
 KNOWN_PIPELINE_GAPS: dict[tuple[str, str], tuple[str, str, str]] = {
-    ("EQ-BOCI", "POV"): ("pov", "other", "管道 mapping 未含 BOCI 的 POV"),
-    ("EQ-CICC", "POV"): ("pov", "other", "管道 mapping 未含 CICC 的 POV"),
-    ("EQ-ICBCI", "POV"): ("pov", "other", "管道 mapping 未含 ICBCI 的 POV"),
     ("EQ-SG", "SMARTMOC"): ("close", "other", "SmartMOC 收盘类命名管道未映射"),
     ("EQ-BNP", "CLOSE"): ("close", "other", "BNP 的 Close 变体管道未映射"),
     ("EQ-CLSA", "INLN_ADP"): ("pov", "other", "INLN 推断为 VolinLine 同源（参与率），管道未映射"),
