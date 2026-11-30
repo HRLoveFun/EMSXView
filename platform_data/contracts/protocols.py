@@ -25,7 +25,7 @@ from typing import Any, Protocol, runtime_checkable
 class ConnectionManagerProtocol(Protocol):
     """Protocol for database connection management.
 
-    Implemented by ``DataPipeline.storage.connection.ConnectionManager``.
+    Implemented by ``data_access.storage.connection.ConnectionManager``.
     New code should depend on this protocol rather than the concrete class.
     """
 
@@ -33,10 +33,6 @@ class ConnectionManagerProtocol(Protocol):
         self, db_name: str, access_tier: Any = None, row_factory: Any = None
     ) -> Any:
         """Return a database connection for the given database and access tier."""
-        ...
-
-    def connect(self) -> Any:
-        """Return a context-managed database connection."""
         ...
 
     def database_exists(self, db_name: str) -> bool:
@@ -52,53 +48,26 @@ class ConnectionManagerProtocol(Protocol):
         ...
 
     @property
-    def db_path(self) -> str:
-        """Path to the primary database file."""
+    def registry(self) -> dict[str, Path]:
+        """Registered database name → path mapping."""
         ...
 
 
 @runtime_checkable
 class ConfigProtocol(Protocol):
-    """Protocol for DataPipeline configuration.
+    """Protocol for the read-side data configuration.
 
-    Implemented by ``DataPipeline.config.Config``.
+    Implemented by ``data_access.config.Config``; attributes mirror that class
+    (uppercase class-level constants, not instance properties).
     """
 
-    # Class-level table name constants
     RAW_FILLS_TABLE: str
     PROCESSED_FILLS_TABLE: str
+    RAW_BDIB_TABLE: str
+    BDIB_DAILY_SUMMARY_TABLE: str
 
-    @property
-    def data_dir(self) -> str:
-        """Root data directory for pipeline outputs."""
-        ...
-
-    @property
-    def raw_fills_db(self) -> str:
-        """Path to raw_fills.db."""
-        ...
-
-    @property
-    def processed_fills_db(self) -> str:
-        """Path to processed_fills.db."""
-        ...
-
-    @property
-    def fill_bdib_db(self) -> str:
-        """Path to fill_bdib.db."""
-        ...
-
-    @property
-    def bdib_daily_summary_db(self) -> str:
-        """Path to bdib_daily_summary table / database."""
-        ...
-
-    @property
-    def raw_bdib_table(self) -> str:
-        """Name of the raw BDIB table."""
-        ...
-
-    @property
-    def bdib_daily_summary_table(self) -> str:
-        """Name of the BDIB daily summary table."""
-        ...
+    DATA_DIR: Path
+    RAW_FILLS_DB: Path
+    PROCESSED_FILLS_DB: Path
+    RAW_BDIB_DB: Path
+    FILL_BDIB_DB: Path
