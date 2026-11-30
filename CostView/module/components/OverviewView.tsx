@@ -1,18 +1,8 @@
-import { Database, Download, RefreshCw, ShieldAlert } from 'lucide-react';
+import { BarChart3, Database, Download, RefreshCw, ShieldAlert } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  averageMetric,
-  averageRouteValue,
-  countAlertOrders,
-  getHighestOrderSeverity,
-  getSeverityText,
-  getSeverityTone,
-  weightedPnlVwap,
-} from '../lib/thresholds';
-import { PNL_VWAP_LABELS, PNL_VWAP_SIGN_NOTE, PNL_VWAP_TOOLTIPS } from '../lib/metric-labels';
+import { countAlertOrders } from '../lib/thresholds';
 import type { CostViewConfig, CostViewExportState, TcaReport } from '../types';
 import { RegimeDistributionPanel } from './RegimeDistributionPanel';
 
@@ -45,15 +35,7 @@ function formatRelativeTime(value: string | null): string | null {
 }
 
 export function OverviewView({ config, error, exportState, isLoading, report, onGoToAnalysis, onOpenExport, onRefresh, onNavigateToDatabase }: OverviewViewProps) {
-  const avgPnlVwap = report ? averageMetric(report.orders, 'pnl_vwap_bps') : null;
-  const weightedPnl = report ? weightedPnlVwap(report.orders) : null;
-  const avgFill = report ? averageMetric(report.orders, 'fill_pct') : null;
-  const avgParRate = report ? averageMetric(report.orders, 'volume_pct_adv20') : null;
-  const avgPnlVwapContinuous = report
-    ? averageRouteValue(report.orders, (route) => route.pnl_vwap_continuous)
-    : null;
   const alertCount = report ? countAlertOrders(report.orders, config) : 0;
-  const recentRoutes = report?.orders.slice(0, 5) ?? [];
   const latestOrderDate = report?.orders.reduce<string | null>((acc, route) => {
     const d = route.order_as_of_date;
     if (!d) return acc;
@@ -66,10 +48,11 @@ export function OverviewView({ config, error, exportState, isLoading, report, on
       <div className="flex flex-col gap-3 rounded-xl border bg-card p-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="text-xl font-semibold">CostView Overview</h2>
-          <p className="text-sm text-muted-foreground">Freshness, coverage, and high-signal execution quality indicators.</p>
+          <p className="text-sm text-muted-foreground">Data readiness, alert state, and market regime context.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={onRefresh} disabled={isLoading}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
+          <Button variant="outline" onClick={onGoToAnalysis}><BarChart3 className="mr-2 h-4 w-4" />Open Analysis</Button>
           <Button variant="outline" onClick={onOpenExport}><Download className="mr-2 h-4 w-4" />Export</Button>
           {onNavigateToDatabase && (
             <Button variant="outline" onClick={onNavigateToDatabase}>
@@ -126,7 +109,7 @@ export function OverviewView({ config, error, exportState, isLoading, report, on
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-semibold">{report?.total_orders ?? 0}</div>
-            <p className="mt-2 text-xs text-muted-foreground">Orders in the latest loaded result set.</p>
+            <p className="mt-2 text-xs text-muted-foreground">Routes in the latest loaded result set.</p>
           </CardContent>
         </Card>
         <Card>
@@ -149,72 +132,6 @@ export function OverviewView({ config, error, exportState, isLoading, report, on
         </Card>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {([
-          {
-            label: PNL_VWAP_LABELS.routeMean,
-            value: avgPnlVwap != null ? `${avgPnlVwap.toFixed(1)} bps` : '—',
-            hint: PNL_VWAP_TOOLTIPS.routeMean,
-            sub: weightedPnl != null
-              ? `参考：成交额加权 ${weightedPnl.toFixed(1)} bps`
-              : PNL_VWAP_SIGN_NOTE,
-          },
-          { label: 'Avg Fill %', value: avgFill != null ? `${avgFill.toFixed(1)}%` : '—' },
-          { label: 'Avg Par Rate', value: avgParRate != null ? `${avgParRate.toFixed(2)}%` : '—' },
-          {
-            label: PNL_VWAP_LABELS.continuousBps,
-            value: avgPnlVwapContinuous != null ? `${avgPnlVwapContinuous.toFixed(1)} bps` : '—',
-            hint: PNL_VWAP_TOOLTIPS.continuousBps,
-          },
-        ] as Array<{ label: string; value: string; hint?: string; sub?: string }>).map((metric) => (
-          <Card key={metric.label}>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm" title={metric.hint}>{metric.label}</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-semibold">{metric.value}</div>
-              {metric.sub ? <p className="mt-1 text-xs text-muted-foreground">{metric.sub}</p> : null}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <CardTitle className="text-base">Recent High-Signal Orders</CardTitle>
-              <p className="mt-1 text-sm text-muted-foreground">Quick drill-in list using the currently loaded analysis set.</p>
-            </div>
-            <Button variant="outline" onClick={onGoToAnalysis}>Open Analysis</Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {recentRoutes.length ? (
-            <div className="space-y-2">
-              {recentRoutes.map((route) => {
-                const severity = getHighestOrderSeverity(route, config);
-                return (
-                  <div key={`${route.order_id}/${route.route_id}/${route.order_as_of_date}`} className="flex flex-col gap-2 rounded-lg border border-border p-3 md:flex-row md:items-center md:justify-between">
-                    <div>
-                      <div className="font-mono text-sm">{route.order_id} · {route.route_id}</div>
-                      <div className="text-xs text-muted-foreground">{route.equ_ticker ?? 'Unknown symbol'} · {route.order_as_of_date}</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline">{route.algo ?? '—'}</Badge>
-                      <span className={`inline-flex rounded border px-2 py-0.5 text-xs font-medium ${getSeverityTone(severity)}`}>{getSeverityText(severity)}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-              Open Analysis or refresh CostView to load the latest default query.
-            </div>
-          )}
-        </CardContent>
-      </Card>
       <RegimeDistributionPanel
         startDate={(() => {
           const d = new Date();
