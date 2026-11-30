@@ -103,3 +103,7 @@ export function fromISODateInput(value: string): string | undefined {
   }
   return value.replaceAll('-', '');
 }
+
+/** ticker 集合归一化 key：去空、去重、排序后逗号连接（订阅/请求共用）。 */
+export const normalizeTickerKey = (tickers: string[]): string =>
+  Array.from(new Set(tickers.filter(Boolean))).sort().join(',');

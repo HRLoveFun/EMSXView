@@ -255,17 +255,6 @@ export function averageMetric(
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-/** 路由字段的简单平均（非空值参与；用于展示未加权口径的原始指标）。 */
-export function averageRouteValue(
-  routes: TcaRouteSummary[],
-  selector: (route: TcaRouteSummary) => number | null | undefined,
-): number | null {
-  const values = routes
-    .map(selector)
-    .filter((value): value is number => value != null && Number.isFinite(value));
-  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
-}
-
 /** Pnl VWAP 的成交额加权均值（权重 fill × p_avg），用于与未加权均值并列披露。 */
 export function weightedPnlVwap(routes: TcaRouteSummary[]): number | null {
   let numerator = 0;

@@ -68,7 +68,7 @@ export function useAsyncData<T>(
   };
 }
 
-export interface AsyncDataResult<T> {
+interface AsyncDataResult<T> {
   /** 最近一次成功的数据（尚未成功过则为 undefined） */
   data: T | undefined;
   /** 当前 key 对应的错误（无错或数据尚未对应当前 key 时为 null） */

@@ -269,7 +269,7 @@ function joinFilter(value: string | string[] | undefined): string | undefined {
 }
 
 /** 报告筛选选项（时间无关、不受当前 exchange 过滤）；替代首屏二次 report-summary。 */
-export interface ReportFilterOptions {
+interface ReportFilterOptions {
   brokers: string[];
   algos: string[];
   symbols: string[];
@@ -308,7 +308,7 @@ export async function fetchTcaReportSummary(query: ReportSummaryQuery): Promise<
 /** 006/014: 阈值规则 → 导出端点 thresholds 查询参数（与后端 ThresholdRules 契约对齐）。
  *  双档（ADR-0018）：warning 决定是否入清单，critical 仅用于分级标注。
  *  mode 直接复用 ThresholdRule 的联合类型，避免模式枚举在多处各写一份。 */
-export interface ExportHtmlThresholdPayload {
+interface ExportHtmlThresholdPayload {
   mode: ThresholdRule['mode'];
   warning: number;
   critical: number;

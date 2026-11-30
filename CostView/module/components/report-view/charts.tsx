@@ -20,7 +20,7 @@ import { formatMoney, formatNum } from '../../lib/report-format';
 import type { TcaRankingRow, TcaReportSummary } from '../../types';
 
 /** 图表面板容器（空态统一处理） */
-export const ChartPanel = ({ title, empty, children }: { title: string; empty: boolean; children: React.ReactNode }) => (
+const ChartPanel = ({ title, empty, children }: { title: string; empty: boolean; children: React.ReactNode }) => (
   <Card>
     <CardHeader className="pb-2">
       <CardTitle className="text-sm">{title}</CardTitle>

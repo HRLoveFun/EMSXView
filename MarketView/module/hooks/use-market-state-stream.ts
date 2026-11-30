@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { normalizeTickerKey } from '../lib/workspace';
 
 import type { LiveMarketStateStatus, MarketStateSnapshot } from '../types';
 import {
@@ -28,7 +29,7 @@ const STREAM_DEBOUNCE_MS = 400;
 /** WS 不可用时的 REST 轮询间隔（与服务端推送节奏一致）。 */
 const POLL_INTERVAL_MS = 5_000;
 
-export interface LiveMarketState {
+interface LiveMarketState {
   /** 最近一帧实时快照（WS 或 REST，字段形状相同）。 */
   snapshot: MarketStateSnapshot | null;
   /** live = WS 推送；polling = WS 不可用、REST 轮询；connecting = 尚无数据。 */
@@ -39,10 +40,7 @@ export interface LiveMarketState {
 
 export function useMarketStateStream(tickers: string[]): LiveMarketState {
   // 白名单按键排序去重：同一批标的的不同顺序不应触发重连
-  const tickerKey = useMemo(
-    () => Array.from(new Set(tickers.filter(Boolean))).sort().join(','),
-    [tickers],
-  );
+  const tickerKey = useMemo(() => normalizeTickerKey(tickers), [tickers]);
   const [snapshot, setSnapshot] = useState<MarketStateSnapshot | null>(null);
   const [status, setStatus] = useState<LiveMarketStateStatus>('idle');
   const [error, setError] = useState<string | null>(null);

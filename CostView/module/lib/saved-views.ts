@@ -3,7 +3,7 @@
 const STORAGE_PREFIX = 'emsx_costview_saved_views_v1';
 const MAX_VIEWS = 20;
 
-export const SAVED_VIEWS_SCHEMA_VERSION = 1;
+const SAVED_VIEWS_SCHEMA_VERSION = 1;
 
 export interface SavedView<TState> {
   id: string;

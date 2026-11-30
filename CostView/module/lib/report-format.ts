@@ -134,3 +134,45 @@ export const formatUnfilledSub = (extra?: TcaReportExtraKpis | null): string => 
  */
 export const formatZeroFillSub = (extra?: TcaReportExtraKpis | null): string =>
   `委托金额 ${formatMoney(extra?.zero_fill_notional_usd ?? null)} · 完全未执行`;
+
+
+/** 表格内 bps 展示：1 位小数，正值带 +（TcaOrderTable / OrderAggregateTable 共用） */
+export const fmtBps = (value: number | null | undefined): string => {
+  if (value == null) return '—';
+  const prefix = value > 0 ? '+' : '';
+  return `${prefix}${value.toFixed(1)} bps`;
+};
+
+/** 表格内金额展示：M/K 紧凑缩写，带正负号 */
+export const fmtCurrency = (value: number | null | undefined): string => {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const abs = Math.abs(value);
+  const prefix = value > 0 ? '+' : value < 0 ? '-' : '';
+  if (abs >= 1_000_000) return `${prefix}${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${prefix}${(abs / 1_000).toFixed(1)}K`;
+  return `${prefix}${abs.toFixed(0)}`;
+};
+
+/** 表格内成交额展示：无符号 M/K 紧凑缩写 */
+export const fmtNotional = (value: number | null | undefined): string => {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) return `${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${(abs / 1_000).toFixed(1)}K`;
+  return `${abs.toFixed(0)}`;
+};
+
+/** 表格内历时展示：秒 → Ns / MmSs */
+export const fmtDurationSec = (value: number | null | undefined): string => {
+  if (value == null) return '—';
+  if (value < 60) return `${value.toFixed(0)}s`;
+  const min = Math.floor(value / 60);
+  const sec = Math.round(value % 60);
+  return `${min}m${sec}s`;
+};
+
+/** 表格内百分数展示（入参已是 0-100） */
+export const fmtPercent = (value: number | null | undefined, decimals = 1): string => {
+  if (value == null) return '—';
+  return `${value.toFixed(decimals)}%`;
+};

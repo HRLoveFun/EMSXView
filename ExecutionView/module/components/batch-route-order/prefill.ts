@@ -20,12 +20,12 @@ export interface BrokerScoreHint {
   windowEnd: string;
 }
 
-export interface PrefillScoreWindow {
+interface PrefillScoreWindow {
   start: string;
   end: string;
 }
 
-export interface PrefillResult {
+interface PrefillResult {
   brokers: string[];
   ratios: Record<string, number>;
   strategies: Record<string, string>;

@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { normalizeTickerKey } from '../lib/workspace';
 
 import { fetchSecurityNames } from '../services/api';
 
@@ -14,10 +15,7 @@ export function useSecurityNames(tickers: string[]): Map<string, string> {
   const cacheRef = useRef<Record<string, string>>({});
 
   // ticker 集合做去重+排序后作为 key：池板/盘前单顺序变化不会触发重新请求
-  const key = useMemo(
-    () => Array.from(new Set(tickers.filter(Boolean))).sort().join(','),
-    [tickers],
-  );
+  const key = useMemo(() => normalizeTickerKey(tickers), [tickers]);
 
   useEffect(() => {
     if (!key) return;

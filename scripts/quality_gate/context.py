@@ -32,6 +32,19 @@ def collect_all_python_files(root: Path) -> list[Path]:
     return _iter_py(root)
 
 
+def _is_excluded(path: Path, base: Path) -> bool:
+    """按扫描根相对路径排除目录。
+
+    不能用绝对路径 parts：worktree 位于 ``.claude/worktrees/...`` 时，
+    绝对路径必然含 ``.claude``，会把整个工作树误判为排除目录（0 文件）。
+    """
+    try:
+        parts = path.relative_to(base).parts
+    except ValueError:
+        parts = path.parts
+    return any(part in config.GLOBAL_EXCLUDE_DIRS for part in parts)
+
+
 def collect_frontend_files(root: Path) -> list[Path]:
     """收集前端源码文件（.ts/.tsx，覆盖全部前端扫描根）。"""
     files: list[Path] = []
@@ -41,8 +54,7 @@ def collect_frontend_files(root: Path) -> list[Path]:
             continue
         files.extend(
             p for p in base.rglob("*")
-            if p.suffix in (".ts", ".tsx")
-            and not any(part in config.GLOBAL_EXCLUDE_DIRS for part in p.parts)
+            if p.suffix in (".ts", ".tsx") and not _is_excluded(p, base)
         )
     return sorted(set(files))
 
@@ -50,8 +62,7 @@ def collect_frontend_files(root: Path) -> list[Path]:
 def _iter_py(base: Path) -> list[Path]:
     """递归收集 .py 文件，排除缓存/依赖目录。"""
     return sorted(
-        p for p in base.rglob("*.py")
-        if not any(part in config.GLOBAL_EXCLUDE_DIRS for part in p.parts)
+        p for p in base.rglob("*.py") if not _is_excluded(p, base)
     )
 
 

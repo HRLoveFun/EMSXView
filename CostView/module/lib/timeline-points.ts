@@ -1,7 +1,7 @@
 import type { TraderDetailFill, TraderTimeline } from '../types';
 
 /** 单桶图表行（上下两图共用同一批桶，横轴分别为分钟数与桶标签） */
-export interface BucketPoint {
+interface BucketPoint {
   idx: number;
   label: string;
   vwap: number | null;
