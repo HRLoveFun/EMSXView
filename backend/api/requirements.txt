@@ -52,7 +52,10 @@ pytz==2024.1
 orjson==3.9.10
 
 # Persistence (Sprint 1)
-sqlalchemy==2.0.37
+# 2.0.39 起 aiosqlite 文件库默认池为 AsyncAdaptedQueuePool；2.0.37 返回 NullPool，
+# 与 db._pool_options() 传入的 pool_size/max_overflow/pool_timeout 冲突，启动即报
+# "Invalid argument(s) ... using configuration SQLiteDialect_aiosqlite/NullPool/Engine"。
+sqlalchemy==2.0.39
 # 057 A11：SQLAlchemy async 桥的必需运行时依赖，显式声明避免传递安装缺失
 greenlet>=3.0.0
 asyncpg==0.30.0
