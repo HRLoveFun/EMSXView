@@ -114,23 +114,3 @@ class TraderOrderRow:
             "mixed": self.mixed,
             "quality": {"level": self.quality_level, "flags": self.quality_flags},
         }
-
-
-@dataclass
-class ProbeCheck:
-    """质量探针单条检查（全局横幅 4 类，始终返回，0 触发也可见）。"""
-
-    id: str
-    checked: bool
-    triggered: Optional[int]
-    affected_kpis: list[str]
-    note: Optional[str] = None
-
-    def to_payload(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "checked": self.checked,
-            "triggered": self.triggered,
-            "affected_kpis": self.affected_kpis,
-            "note": self.note,
-        }

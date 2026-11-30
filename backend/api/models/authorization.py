@@ -21,12 +21,6 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class AuthorizationStatus:
-    ACTIVE = "ACTIVE"
-    EXHAUSTED = "EXHAUSTED"
-    CANCELLED = "CANCELLED"
-
-
 class AuthorizationIntent(Base):
     """一条 PM 授权：对 symbol+side(+portfolio) 的数量上限。"""
 

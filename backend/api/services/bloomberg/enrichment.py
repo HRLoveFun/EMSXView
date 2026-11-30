@@ -6,7 +6,6 @@ FX rate resolution via //blp/refdata, ticker currency CRNCY lookups,
 round-lot size queries, and permanently-failed ticker fallback.
 
 Threading: owns one background thread (mktdata-subscription).
-Uses _market_data_lock (threading.Lock) for subscription management.
 """
 
 from __future__ import annotations
@@ -132,7 +131,6 @@ class MarketDataEnrichmentService:
 
         self._round_lot_sizes: Dict[str, int] = {}
         self._round_lot_queried_tickers: set = set()
-        self._round_lot_pending_tickers: set = set()
         self._round_lot_refdata_cid = blpapi.CorrelationId("__round_lot_refdata__")
         self._round_lot_refdata_pending = False
 
@@ -168,7 +166,6 @@ class MarketDataEnrichmentService:
         # 本服务自己的停止信号：订阅引擎的 stop_event 由 _sub.stop() 置位，
         # 但重连路径只 reset 不 stop，仅靠它无法让旧行情线程退出。
         self._mktdata_stop = threading.Event()
-        self._market_data_lock = threading.Lock()
 
     # ── Public properties ──────────────────────────────────────────────
 

@@ -71,7 +71,6 @@ _ROW_FIELD_COLUMNS = {
     "create_time": "Create Time (As of)",
     "pm_note": "PM Note 13",
 }
-_ROW_TEXT_FIELDS = ("code", "exch_code", "name", "side", "ccy", "status", "brkr_code", "create_time", "pm_note")
 _ROW_FLOAT_FIELDS = (
     "qty",
     "fill_qty",

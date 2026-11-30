@@ -43,9 +43,6 @@ from . import trader_metrics as tm
 #: 简报口径版本（与报告/交易员视图同步演进）
 BRIEF_SPEC_VERSION = "2026.11.27"
 
-#: 期间预设（custom 由显式 start/end 表达，不进入 time_range 的 last 白名单）
-PERIOD_PRESETS: tuple[str, ...] = ("day", "week", "month", "quarter", "year")
-
 #: 期间展示文案
 PERIOD_LABELS: dict[str, str] = {
     "day": "每日",

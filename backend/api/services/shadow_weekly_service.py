@@ -72,16 +72,6 @@ def _empty_bucket() -> dict[str, Any]:
     }
 
 
-def _merge(target: dict[str, Any], source: dict[str, Any]) -> None:
-    for key in ("decisions", "actual_linked", "agreed", "rewritten",
-                "no_suggestion", "hard_violations", "trader_reason_count"):
-        target[key] += source[key]
-    target["by_source"].update(source["by_source"])
-    target["reason_counts"].update(source["reason_counts"])
-    target["trader_reasons"].update(source["trader_reasons"])
-    target["estimated"].extend(source["estimated"])
-
-
 def _finalize(bucket: dict[str, Any]) -> dict[str, Any]:
     actual = bucket["actual_linked"]
     estimates = bucket["estimated"]
