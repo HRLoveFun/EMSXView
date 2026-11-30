@@ -1,4 +1,7 @@
+import { getSeverityText, getSeverityTone } from '@shared/lib/severity';
 import type { MarketAlertSeverity, MarketTradingStatus, OrderIntentBenchmark } from './types';
+
+export { getSeverityText, getSeverityTone };
 
 // ── 交易状态（057 DL-29 追加）──────────────────────────────────────────────
 // 休市时 mktdata 仍返回上一交易日镜像：状态徽标 + 是否置灰实时列都由这里统一口径
@@ -70,24 +73,6 @@ export function fmtPercent(value: number | null | undefined, digits = 1): string
     maximumFractionDigits: digits,
     minimumFractionDigits: digits,
   })}%`;
-}
-
-export function getSeverityTone(severity: MarketAlertSeverity): string {
-  switch (severity) {
-    case 'critical': return 'border-red-500/30 bg-red-500/10 text-red-700';
-    case 'warning': return 'border-amber-500/30 bg-amber-500/10 text-amber-700';
-    case 'normal': return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700';
-    default: return 'border-border bg-muted/30 text-muted-foreground';
-  }
-}
-
-export function getSeverityText(severity: MarketAlertSeverity): string {
-  switch (severity) {
-    case 'critical': return 'Critical';
-    case 'warning': return 'Warning';
-    case 'normal': return 'Normal';
-    default: return 'N/A';
-  }
 }
 
 export function renderSeverityBadge(label: string, severity: MarketAlertSeverity) {

@@ -8,6 +8,8 @@ import type {
   ThresholdRule,
 } from '../types';
 
+export { getSeverityText, getSeverityTone } from '@shared/lib/severity';
+
 /** 本地默认规则：后端 /api/tca/monitoring/anomaly-thresholds 为唯一真相源（ADR-0018），
  *  此处仅作离线兜底；warning 决定是否进入异常清单，critical 仅用于分级标注。
  *  注：后端的参与率规则依赖订单级聚合，前端 route 级数据无法计算，故不在此列，
@@ -206,32 +208,6 @@ export function getHighestOrderSeverity(
   if (severities.includes('warning')) return 'warning';
   if (severities.includes('normal')) return 'normal';
   return 'none';
-}
-
-export function getSeverityTone(severity: AlertSeverity): string {
-  switch (severity) {
-    case 'critical':
-      return 'text-red-600 bg-red-500/10 border-red-500/30';
-    case 'warning':
-      return 'text-amber-600 bg-amber-500/10 border-amber-500/30';
-    case 'normal':
-      return 'text-emerald-600 bg-emerald-500/10 border-emerald-500/30';
-    default:
-      return 'text-muted-foreground bg-muted/40 border-border';
-  }
-}
-
-export function getSeverityText(severity: AlertSeverity): string {
-  switch (severity) {
-    case 'critical':
-      return 'Critical';
-    case 'warning':
-      return 'Warning';
-    case 'normal':
-      return 'Normal';
-    default:
-      return 'N/A';
-  }
 }
 
 export function countAlertOrders(routes: TcaRouteSummary[], config: CostViewConfig): number {

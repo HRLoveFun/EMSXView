@@ -201,6 +201,12 @@ EMSXView/
 │       ├── tca_contracts.py            # SCORECARD_COHORTS + TCA 类型（原 fill_contracts.py 内容并入此处）
 │       ├── market_contracts.py
 │       ├── intraday_contracts.py
+│       ├── intraday_store_contracts.py # 盘中库表/列契约
+│       ├── access_policy.py / algo_params.py / algo_taxonomy.py
+│       ├── broker_param_fields.py / broker_score.py / order_intent_contracts.py
+│       ├── exchange_session_contracts.py / monitor_contracts.py
+│       ├── gateway_contracts.py / gateway_schema.json
+│       ├── order_split.py / param_strategy.py / routing_decision.py / strategy_registry.py
 │       ├── data_access.py
 │       ├── db_constants.py
 │       ├── protocols.py
