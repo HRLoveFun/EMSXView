@@ -47,7 +47,6 @@ class SimpleNamespaceParent:
     """list_active_parents 返回的父单最小对象。"""
 
     def __init__(self, parent_id: int):
-        import types
         from datetime import datetime, timezone
         self.__dict__.update(
             id=parent_id, order_id="1001", target_quantity=300_000,
