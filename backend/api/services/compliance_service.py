@@ -24,30 +24,12 @@ from schemas import Violation
 logger = logging.getLogger(__name__)
 
 
-# EMSX exchange code prefixes / values commonly associated with Japan-listed
-# instruments. Lower-cased on comparison.
-_JP_EXCHANGE_CODES: frozenset[str] = frozenset({"JP", "JT", "JF", "JU", "JE", "JQ"})
-
 # Order types treated as "needs limit price" for $Value computation.
 _LIMIT_ORDER_TYPES: frozenset[str] = frozenset({"LMT", "LIMIT", "STP_LMT", "STOP_LIMIT"})
 
 # 057 DL-17a/071：不再用固定 100 兜底——整手以 ticker 级 round lot 为准
 # （彭博 PX_ROUND_LOT_SIZE，经投影注入 parent_order.roundLotSize 或调用方 lookup），
 # 不可得时转人工（ROUND_LOT_UNKNOWN），符合交易员「不猜」口径。
-
-
-def _is_jp_market(exchange: Optional[str], currency: Optional[str]) -> bool:
-    if currency and currency.strip().upper() == "JPY":
-        return True
-    if exchange:
-        token = exchange.strip().upper()
-        if token in _JP_EXCHANGE_CODES:
-            return True
-        # Some upstream feeds use "JP Equity" / "Tokyo" — match a leading token.
-        head = token.split()[0] if token else ""
-        if head in _JP_EXCHANGE_CODES:
-            return True
-    return False
 
 
 def _normalize_order_type(order_type: Optional[str]) -> str:
@@ -201,8 +183,7 @@ def _market_in_scope(
 ) -> str | None:
     """exchange/currency → 命中的市场码（未命中返回 None）。
 
-    与 _is_jp_market 同源逻辑的通用形式：exchange 码/首 token 直接命中，
-    或货币推断（JPY→JP）。
+    通用形式：exchange 码/首 token 直接命中，或货币推断（JPY→JP）。
     """
     tokens: list[str] = []
     if exchange:

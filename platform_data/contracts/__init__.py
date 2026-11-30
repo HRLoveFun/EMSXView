@@ -274,8 +274,6 @@ from .handoff_contracts import (
     ExecutionToCostHandoffRequest,
     HandoffMetadata,
     PreTradeBoardItem,
-    _new_trace_id,
-    _now_iso,
 )
 
 # Database constants (table names, computational constants)

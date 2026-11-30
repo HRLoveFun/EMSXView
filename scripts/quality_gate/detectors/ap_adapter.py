@@ -27,7 +27,7 @@ _AP_SCRIPTS: list[tuple[str, str]] = [
 _FIX_HINTS: dict[str, str] = {
     "AP-01": "前端跨模块改走 navigateTo + useHandoffContracts；后端跨域改走 platform_data 适配器",
     "AP-08": "改用适配器公开 API（无下划线前缀）",
-    "AP-04": "改用 DataPipeline.config.Config 中的路径属性",
+    "AP-04": "改用 data_access.config.Config 中的路径属性",
 }
 
 

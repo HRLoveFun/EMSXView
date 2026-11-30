@@ -33,7 +33,8 @@ PYTHON_SCAN_ROOTS: list[str] = [
 # 全库收集时排除的目录名（import 图 / 调用计数仍覆盖业务目录）
 GLOBAL_EXCLUDE_DIRS: set[str] = {
     "__pycache__", ".venv", "venv", "node_modules", ".git",
-    ".codebuddy", ".specify", ".githooks", "dist", "build", ".pytest_cache",
+    ".codebuddy", ".specify", ".githooks", ".claude", ".opencode",
+    "dist", "build", ".pytest_cache",
 }
 
 # ── OE-01 死模块：入口白名单 ──────────────────────────────────────
@@ -70,9 +71,7 @@ MAX_COMPONENT_LINES: int = 400      # tsx 文件行数上限
 MAX_USE_STATE: int = 10             # 单文件 useState 计数上限
 # 前端入口/框架文件豁免（注册表入口与类型声明，导出无消费者是设计使然）
 FRONTEND_EXEMPT_FILES: set[str] = {
-    "src/module.registry.ts",
     "src/main.tsx",
-    "src/vite-env.d.ts",
 }
 
 # ── 门禁模式 ──────────────────────────────────────────────────────

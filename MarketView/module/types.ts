@@ -104,20 +104,6 @@ export interface MarketSnapshotPayload {
   candidate_payload: MarketCandidatePayload;
 }
 
-export interface MarketSnapshotRequest {
-  limit?: number;
-  trade_date?: string;
-  pool_id?: string;
-  min_adv_20d?: number;
-  min_total_volume?: number;
-  min_daily_volatility?: number;
-  min_intraday_volatility?: number;
-  liquidity_alert?: MarketAlertFilter;
-  volatility_alert?: MarketAlertFilter;
-  sort_by?: MarketSortField;
-  sort_direction?: MarketSortDirection;
-}
-
 export type IntradayBucketMinutes = 5 | 10 | 15 | 30 | 60;
 
 interface IntradayFeatureBucket {

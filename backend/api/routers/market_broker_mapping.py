@@ -30,7 +30,7 @@ import os
 import secrets
 import time
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -289,7 +289,7 @@ async def update_selection(
         unconfigured = _unconfigured_markets(state, normalized)
         if not out_of_roster:
             state["selection"] = normalized
-            state["updatedAt"] = datetime.utcnow().isoformat() + "Z"
+            state["updatedAt"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             _save(state)
 
     # 越界拒绝的审计与响应放在锁外（持锁期间不做非必要副作用）
@@ -382,7 +382,7 @@ async def update_roster(
         selection[market_key] = {b: bool(market_sel.get(b, False)) for b in cleaned}
         state["selection"] = selection
 
-        state["updatedAt"] = datetime.utcnow().isoformat() + "Z"
+        state["updatedAt"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         _save(state)
 
     audit_log(

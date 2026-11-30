@@ -35,9 +35,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: 安装审计依赖 (audit 脚本 import DataPipeline.config → numpy/pandas)
+      - name: 安装审计依赖 (audit 脚本经 platform_data.contracts 依赖 pydantic)
         run: |
-          pip install numpy pandas
+          pip install pydantic python-dateutil
       - name: 运行边界审计脚本
         run: |
           # 真正的边界违规 (AP-01/AP-08/AP-04) 硬失败阻断
@@ -68,8 +68,7 @@ jobs:
           # 读取侧配置常量由仓库根 data_access/ 提供（PYTHONPATH 覆盖）
           pip install -e ../../platform_data --no-deps
           pip install -e ../../CostView --no-deps
-          pip install numpy pandas duckdb pyarrow python-dateutil pydantic psutil scipy
-          pip install pytest-asyncio
+          pip install numpy pandas duckdb pyarrow python-dateutil psutil scipy
           # CostView 运行依赖：包级依赖（含 pandas / scipy）已在 pyproject.toml 声明，
           # 因采用 --no-deps 安装故此处显式补装；旧 CostView/requirements.txt
           # （含 blpapi 等 Bloomberg 遗留项）已于 2026-09-15 删除，故不再逐项补装其条目
@@ -93,6 +92,17 @@ jobs:
       - name: "CostView 测试 (含 golden 指标锁定, 硬阻断)"
         run: |
           python -m pytest CostView/tests/ -q
+      - name: "MarketView 测试 (硬阻断)"
+        run: |
+          python -m pytest MarketView/tests/ -q
+      - name: "门禁工具自测 (硬阻断)"
+        run: |
+          python -m pytest scripts/quality_gate/tests scripts/cleanup/tests -q
+      # OE 过度工程规则为建议性（存量债务不阻断），结果进日志便于跟进。
+      - name: "质量门禁报告 (建议性)"
+        continue-on-error: true
+        run: |
+          python scripts/quality_gate.py --report
 
   frontend-tests:
     name: 前端测试 (tsc + vitest)
@@ -101,7 +111,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version-file: ".nvmrc"
       - name: 安装依赖（npm workspaces：仓库根统一 lockfile 与依赖树）
         run: |
           npm ci

@@ -8,9 +8,7 @@ DateTimeOfFill (reported in NY time) can be converted to local exchange time.
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Optional
-from zoneinfo import ZoneInfo
 
 # ── Bloomberg exchange code → IANA timezone ─────────────────────────────────
 # Sources:
@@ -87,39 +85,10 @@ EXCHANGE_TIMEZONE: dict[str, str] = {
     "MM": "America/Mexico_City",
 }
 
-# NY timezone (EMSX DateTimeOfFill is reported in NY time)
-NY_TZ = ZoneInfo("America/New_York")
-
-
 def get_exchange_timezone(exchange_code: str) -> Optional[str]:
     """Return the IANA timezone string for a Bloomberg exchange code.
 
     Returns None if the exchange code is not recognized.
     """
     return EXCHANGE_TIMEZONE.get(exchange_code.strip().upper())
-
-
-def convert_ny_to_local(dt_ny: datetime, exchange_code: str) -> Optional[datetime]:
-    """Convert a NY-time datetime to the local exchange timezone.
-
-    Args:
-        dt_ny: Datetime in America/New_York (naive or aware).
-               If naive, it is assumed to be NY time.
-        exchange_code: Bloomberg exchange code (e.g. "JP", "LN").
-
-    Returns:
-        Timezone-aware datetime in the exchange's local timezone,
-        or None if the exchange code is not recognized.
-    """
-    tz_name = get_exchange_timezone(exchange_code)
-    if tz_name is None:
-        return None
-
-    local_tz = ZoneInfo(tz_name)
-
-    # Ensure dt_ny is timezone-aware in NY
-    if dt_ny.tzinfo is None:
-        dt_ny = dt_ny.replace(tzinfo=NY_TZ)
-
-    return dt_ny.astimezone(local_tz)
 

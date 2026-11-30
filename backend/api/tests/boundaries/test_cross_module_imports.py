@@ -38,19 +38,6 @@ PYTHON_RULES = [
         set(),
     ),
     (
-        REPO_ROOT / "backend" / "api",
-        "*.py",
-        "DataPipeline.",
-        "AP-01",
-        "backend → DataPipeline deep import",
-        "改走 platform_data.config_bridge / register_costview_bridge_dependencies()",
-        {
-            # 豁免：main.py 启动时向 config_bridge 注册 DataPipeline Config（DI 注册，
-            # 项目指南约定"应从 DataPipeline/config.Config 导入"，是设计内入口）
-            "backend/api/main.py",
-        },
-    ),
-    (
         REPO_ROOT / "platform_data",
         "*.py",
         "CostView.src",

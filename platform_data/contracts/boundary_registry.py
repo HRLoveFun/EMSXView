@@ -97,19 +97,19 @@ def _register_default_contracts() -> None:
             can_read=("execution_state",),
             can_write=("execution_state",),
             # "@app" = 禁止反向依赖 Shell 层（宿主能力经 @shared/lib/shell-context 获取）
-            forbidden_imports=("@costview", "@marketview", "@databaseview", "@app"),
+            forbidden_imports=("@costview", "@marketview", "@app"),
         ),
         ModuleBoundaryContract(
             module_id="frontend_costview",
             can_read=("tca_route_summary",),
             can_write=(),
-            forbidden_imports=("@execution", "@marketview", "@databaseview"),
+            forbidden_imports=("@execution", "@marketview"),
         ),
         ModuleBoundaryContract(
             module_id="frontend_marketview",
             can_read=("market_snapshot",),
             can_write=("market_snapshot",),
-            forbidden_imports=("@execution", "@costview", "@databaseview"),
+            forbidden_imports=("@execution", "@costview"),
         ),
         # 010-extract-pipeline: frontend_databaseview 契约已移除（模块迁独立项目
         # EMSXDataPipeline Runner；若回迁需按 module-onboarding.md 重新注册）
@@ -119,24 +119,14 @@ def _register_default_contracts() -> None:
             can_read=("processed_fills", "tca_route_summary", "execution_history"),
             can_write=("execution_state",),
             api_auth_required=True,
-            forbidden_imports=("CostView.src", "DataPipeline.src"),
+            forbidden_imports=("CostView.src", "DataPipeline"),
         ),
         ModuleBoundaryContract(
             module_id="costview_src",
             can_read=("processed_fills", "fill_bdib", "tca_route_summary", "regime"),
-            can_write=("regime",),
+            can_write=(),
             api_auth_required=True,
-            forbidden_imports=("backend.api", "DataPipeline.src"),
-        ),
-        ModuleBoundaryContract(
-            module_id="datapipeline",
-            can_read=("raw_fills",),
-            can_write=(
-                "raw_fills", "processed_fills", "raw_bdib", "fill_bdib",
-                "execution_history", "ticker_registry", "tca_route_summary",
-            ),
-            api_auth_required=False,  # 管道为后台进程, 无 HTTP API
-            forbidden_imports=("backend.api", "CostView.src"),
+            forbidden_imports=("backend.api", "DataPipeline"),
         ),
     ]
     for contract in defaults:

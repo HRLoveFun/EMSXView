@@ -37,8 +37,6 @@ DB_FETCH_HISTORY = "fill_fetch_history"
 DB_BDIB_FETCH_HISTORY = "bdib_fetch_history"
 DB_EXECUTION_HISTORY = "execution_history"
 DB_TICKER_REGISTRY = "ticker_registry"
-# 057 DL-06：盘中库（管道唯一写入，按交易日分文件；本侧只读适配器 DL-07 就绪后接）
-DB_INTRADAY = "intraday"
 
 
 class Config:

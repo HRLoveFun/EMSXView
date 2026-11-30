@@ -2,12 +2,12 @@
 # Install: pip install -r requirements.txt
 #
 # Internal monorepo packages — REQUIRED (installed as editable):
-#   pip install -e ../../DataPipeline --no-deps
 #   pip install -e ../../platform_data --no-deps
 #   pip install -e ../../CostView --no-deps
 #
+# 010-extract-pipeline: DataPipeline 已迁独立仓库 EMSXDataPipeline，不在本仓安装。
 # The --no-deps flag avoids circular dependency resolution during dev setup.
-# In production (Docker), all three are installed sequentially per Dockerfile.
+# In production (Docker), both are installed sequentially per Dockerfile.
 
 # FastAPI Framework
 fastapi==0.109.0

@@ -442,7 +442,7 @@ def _parse_optional_modules(raw: str) -> list[tuple[str, str]]:
     Supports:
       - "*" or "all" → load all known optional modules
       - "" (empty) → load none
-      - "costview:Label,database:Label" → load specified modules with custom labels
+      - "costview:Label" → load specified modules with custom labels
     """
     if not raw or raw.strip() == "":
         return []

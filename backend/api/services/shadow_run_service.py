@@ -236,7 +236,7 @@ class ShadowRunner:
             logger.warning("shadow on_order failed", exc_info=True)
 
     async def on_route(self, route: Any) -> None:
-        """路由事件：按 order_id 关联实际路由并回填（）。"""
+        """路由事件：按 order_id 关联实际路由并回填 actual_routes / rewrite_reason。"""
         try:
             from services.decision_log_service import (
                 load_decisions,

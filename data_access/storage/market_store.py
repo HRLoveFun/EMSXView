@@ -42,10 +42,6 @@ class MarketStoreReader:
         self.last_query_error: Optional[str] = None
 
     @property
-    def parquet_dir(self) -> Path:
-        return self._root
-
-    @property
     def table_name(self) -> str:
         """返回DuckDB视图表名，用于外部SQL构建。"""
         return self._table_name

@@ -30,8 +30,8 @@ _RULESETS = {"all": FULL_DETECTORS, "cl": CL_DETECTORS, "pf": PF_DETECTORS}
 
 def main(argv: list[str] | None = None) -> int:
     """CLI 入口。"""
-    args = _parse_args(argv)
     _force_utf8_stdout()
+    args = _parse_args(argv)
     if args.suppress:
         return _run_suppress(args)
     return _run_scan(args)
