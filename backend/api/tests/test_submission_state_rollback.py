@@ -20,7 +20,6 @@ API_ROOT = Path(__file__).resolve().parents[1]
 if str(API_ROOT) not in sys.path:
     sys.path.insert(0, str(API_ROOT))
 
-from services import submission_service  # noqa: E402
 from services.submission_service import ProposalStatus, submit_proposal_core  # noqa: E402
 
 
