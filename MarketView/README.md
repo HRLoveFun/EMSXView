@@ -4,7 +4,7 @@
 
 > **Market Trend View** · 🟢 **Beta** · Independent Microservice (port 8001)
 
-> 成熟度分级定义见主 [README.md §0](../README.md#0-模块成熟度分级契约定义)。定级 Beta 的证据：8 个端点、`python -m pytest MarketView/tests/ -q` 全绿、已知限制清单（[docs/milestone-1-pretrade-board.md](../docs/milestone-1-pretrade-board.md) §5）。
+> 成熟度分级定义见主 [README.md §0](../README.md#0-模块成熟度分级契约定义)。定级 Beta 的证据：11 个端点、`python -m pytest MarketView/tests/ -q` 全绿、已知限制清单（[docs/milestone-1-pretrade-board.md](../docs/milestone-1-pretrade-board.md) §5）。
 
 ---
 

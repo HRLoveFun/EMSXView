@@ -54,14 +54,9 @@
 | MarketView/README.md | L2 | 市场走势模块细节 | 动该模块前 | 模块变化时 |
 | scripts/README.md | L2 | 自动化脚本参考 | 加或换脚本时 | 脚本增删时 |
 | docs/spec/adr/ | L3 | 当初为什么这么选 | 想推翻某个设计前 | 做完取舍时新增一条 |
-| specs/ | L3 | 其余在途计划：伞计划、DL 详情、审计整改（任务清单见下一行，L1） | 接某个 DL 时 | 开计划时新建、交付即移入 archive |
-| docs/report-full-audit-2026-10-25.md | L3 | 2026-10-25 全项目审计结论与整改卡 | 追溯审计依据时 | 只追加 |
-| docs/report-data-inventory-2026-10.md | L3 | 数据盘点与额度测量结论 | 追溯数据能力时 | 只追加 |
+| specs/ | L3 | 057 伞计划与 DL 详情（逐特性计划交付后清理，git 历史可查） | 接某个 DL 时 | 开计划时新建、交付后清理 |
 | docs/report-cost-model-calibration.md | L3 | 成本模型未达标的诊断 | 用 DL-18/23 前 | 只追加 |
 | docs/report-marketview-live-fields.md | L3 | 实时字段可用性矩阵与复测 SOP | 换实时字段时 | 复测后追加 |
-| docs/report-029-reliability-hardening-delivery.md | L3 | 029 可靠性加固交付记录 | 追溯 029 时 | 只追加 |
-| docs/report-frontend-filter-ux-audit-2026-11-05.md | L3 | 前端筛选交互盘点：已完成项与后续优先级 | 规划下一批 UI 改造时 | 只追加 |
-| docs/report-gateway-shadow-consistency-2026-11.md | L3 | 网关 shadow 一致率取证：口径、分阶段结果、20 条时点差样本 | 引用 ≥99.9% 结论前、追网关时 | 11-13 收尾补数据 |
 | docs/textbook/ | L3 | TCA 方法论、协议教材与学术综述 | 需要理论依据或协议教学时 | 只追加 |
 | docs/archive/ | L3 | 被取代的旧文档与历史快照 | 追历史时 | 文档被取代时移入 |
 <!-- docmap:end -->
