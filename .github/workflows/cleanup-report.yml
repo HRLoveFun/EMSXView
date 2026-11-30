@@ -32,7 +32,7 @@ on:
   pull_request:
     branches: ["**"]
   push:
-    branches: ["main", "master", "tca", "**"]
+    branches: ["**"]
   workflow_dispatch:
 
 permissions:
