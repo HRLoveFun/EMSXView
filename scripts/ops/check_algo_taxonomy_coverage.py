@@ -107,14 +107,12 @@ def main() -> int:
     # 与管道 algo 逐组合比对：差异须 ⊆ 已知缺口
     pipeline = _load_pipeline_algo(since)
     new_gaps: list[tuple[tuple[str, str], str, str, str]] = []
-    known_gap_total = 0
     for key, pipeline_algo in pipeline.items():
         family = classify_algo(*key)
         mine = coarse_group(family)
         if mine == pipeline_algo:
             continue
         if key in KNOWN_PIPELINE_GAPS:
-            known_gap_total += 1
             continue
         new_gaps.append((key, family, mine, pipeline_algo))
     for key, family, mine, pipeline_algo in new_gaps:

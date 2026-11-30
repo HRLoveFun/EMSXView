@@ -204,17 +204,6 @@ class GatewayMktdataFeed:
             return True
         return (self._clock() - self._last_alive_at) >= self._stale_after
 
-    def status_snapshot(self) -> dict:
-        """供 `/health` 或日志使用的只读快照。"""
-        return {
-            "running": self.is_running,
-            "connected": self.connected,
-            "stale": self.is_stale,
-            "reconnect_attempts": self._reconnect_attempts,
-            "dropped": sorted(self._dropped),
-            "last_alive_at": self._last_alive_at,
-        }
-
     # ── 线程与事件循环 ────────────────────────────────────────────────
 
     def _thread_main(self) -> None:

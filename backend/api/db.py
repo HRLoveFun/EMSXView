@@ -25,8 +25,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_DATABASE_URL = "postgresql+asyncpg://emsx:emsx@postgres:5432/emsx"
-
 # SQLite 运营库 PRAGMA 口径（与 data_access 分析库 busy_timeout 30s 一致；
 # foreign_keys 必须显式开启——SQLite 默认 OFF，建议单 FK 锚点依赖它）
 SQLITE_BUSY_TIMEOUT_MS = 30000

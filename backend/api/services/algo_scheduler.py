@@ -13,7 +13,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from enum import Enum
 from typing import Any
 
 from models.parent_child_orders import (
@@ -25,15 +24,6 @@ from repositories.parent_child_repository import ParentChildRepository
 from services.benchmark_engine import PlannedSlice
 
 logger = logging.getLogger(__name__)
-
-
-class SchedulerCommand(str, Enum):
-    """Commands the scheduler accepts for a running parent execution."""
-
-    START = "START"
-    PAUSE = "PAUSE"
-    RESUME = "RESUME"
-    CANCEL = "CANCEL"
 
 
 @dataclass

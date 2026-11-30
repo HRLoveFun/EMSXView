@@ -27,13 +27,6 @@ def _to_datetime(value):
         return None
 
 
-def _to_iso(value):
-    """datetime → ISO 字符串（内存 dict 形态）。"""
-    if value is None or isinstance(value, str):
-        return value
-    return value.isoformat()
-
-
 class SubOrderProposalRepository:
     def __init__(self, session: AsyncSession):
         self.session = session

@@ -90,9 +90,6 @@ class IntradayStoreReader:
     def read_snapshot_t0(self) -> list[dict[str, Any]]:
         return self._rows("snapshot_t0", "equ_ticker")
 
-    def read_bars_t0(self) -> list[dict[str, Any]]:
-        return self._rows("bars_10s_t0", "equ_ticker, mkt_timestamp")
-
     def read_bars_window(
         self, equ_ticker: str, start: str, end: str
     ) -> list[dict[str, Any]]:
@@ -116,15 +113,6 @@ class IntradayStoreReader:
             return []
         finally:
             conn.close()
-
-    def read_intraday_fills(self) -> list[dict[str, Any]]:
-        return self._rows("intraday_fills", "order_as_of_date, exchange_exec_time")
-
-    def read_blotter_snapshots(self) -> list[dict[str, Any]]:
-        return self._rows("blotter_snapshots", "export_ts")
-
-    def read_route_params(self) -> list[dict[str, Any]]:
-        return self._rows("route_params_snapshot", "as_of")
 
     # ── 新鲜度 ─────────────────────────────────────────────────────────
     def load_manifest(self) -> IntradayManifest | None:

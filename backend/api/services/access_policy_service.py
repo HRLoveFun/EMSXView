@@ -87,20 +87,6 @@ def load_policy_bundle(path: str | None = None) -> PolicyBundle:
     )
 
 
-def with_broker_policy(bundle: PolicyBundle, markets: dict[str, frozenset[str]]) -> PolicyBundle:
-    """把运营库确认结果并入 bundle（markets: market_code → brokers）。"""
-    normalized = {str(k).strip().upper(): frozenset(v) for k, v in markets.items()}
-    return PolicyBundle(
-        trader_markets=bundle.trader_markets,
-        trader_portfolios=bundle.trader_portfolios,
-        broker_markets=BrokerMarketPolicy(markets=normalized),
-        fractional_shares=bundle.fractional_shares,
-        version=bundle.version,
-        loaded_at=bundle.loaded_at,
-        configured=bundle.configured,
-    )
-
-
 def needs_daily_confirmation(now: datetime | None = None, last_confirmed_date: str | None = None) -> bool:
     """当日 08:00 后且当日未确认 → True（触发弹窗）。
 

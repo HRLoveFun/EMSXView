@@ -279,11 +279,6 @@ class ShadowRunner:
 _runner = ShadowRunner()
 
 
-def get_shadow_runner() -> ShadowRunner:
-    """进程内影子运行器单例（订阅引擎回调注册用）。"""
-    return _runner
-
-
 def configure_shadow_runner(engine: Any, bloomberg: Any = None) -> ShadowRunner:
     """main lifespan 注入引擎与 Bloomberg facade。"""
     _runner.configure(engine, bloomberg)
