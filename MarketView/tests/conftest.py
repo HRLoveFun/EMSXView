@@ -2,7 +2,7 @@
 
 将 MarketView 目录与仓库根加入 sys.path，保证：
 - `import config` / `from routers...` 按 standalone 服务的方式解析
-- platform_data / DataPipeline（仓库根下的包）可导入
+- platform_data（仓库根下的包）可导入
 """
 
 from __future__ import annotations

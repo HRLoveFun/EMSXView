@@ -85,36 +85,36 @@ python main.py
 
 ## Endpoints
 
-共 22 个端点（10 个 costview 路由 + 6 个 monitoring 路由 + 5 个交易员路由 + 1 个执行简报路由），行号取自 `api/routers/` 源码（2026-11-28 复核）：
+共 22 个端点（10 个 costview 路由 + 6 个 monitoring 路由 + 5 个交易员路由 + 1 个执行简报路由），按路由文件分组：
 
 | Endpoint | Description | Source |
 |----------|-------------|--------|
-| `POST /api/tca/analyze` | Run TCA analysis with optional filters (route 级，读 `tca_route_summary`) | `api/routers/costview.py:184` |
-| `POST /api/tca/analyze-orders` | TCA order-aggregate query（`TCA_ORDER_AGG_ENABLED` 默认开启，`env=0` 可关闭并降级提示） | `api/routers/costview.py:267` |
-| `POST /api/tca/scorecard` | Broker/strategy cohort scorecard | `api/routers/costview.py:366` |
-| `POST /api/tca/evaluation/report` | 027 综合评估报告（与报告内嵌 `evaluation` 章节同一编排） | `api/routers/costview.py:451` |
-| `GET /api/tca/broker-scores` | 券商分项得分快照（DL-24/217；不合成综合评分） | `api/routers/costview.py:530` |
-| `POST /api/tca/recommendations/pin` | Pin a broker recommendation handoff（ExecutionView 经 `GET /api/broker-recommendations` 读取） | `api/routers/costview.py:601` |
-| `GET /api/tca/handoff/post-trade/{order_id}` | Peek ExecutionView → CostView handoff | `api/routers/costview.py:650` |
-| `GET /api/tca/data-freshness` | TCA 数据新鲜度（最新交易日 / 滞后工作日数） | `api/routers/costview.py:699` |
-| `GET /api/tca/capabilities` | 当前可见的能力开关（订单级 / 核心基准 / 风险冲击 / 评估） | `api/routers/costview.py:753` |
-| `GET /api/costview/regime-distribution` | Per-day regime label counts（响应含 `latest_date`，区间无数据时披露标签最新交易日） | `api/routers/costview.py:797` |
-| `GET /api/tca/monitoring/bdib-health` | BDIB data health scan | `api/routers/monitoring.py:171` |
-| `GET /api/tca/monitoring/metric-coverage` | Computed-metric non-NULL coverage | `api/routers/monitoring.py:222` |
-| `GET /api/tca/monitoring/report-summary` | TCA report aggregation (KPI/charts/rankings) | `api/routers/monitoring.py:264` |
-| `GET /api/tca/monitoring/report-filter-options` | Report filter dropdowns (time-independent; avoids a second full aggregation) | `api/routers/monitoring.py:314` |
-| `GET /api/tca/monitoring/anomaly-thresholds` | Anomaly route-filter thresholds | `api/routers/monitoring.py:343` |
-| `GET /api/tca/monitoring/export-html` | One-click self-contained HTML report download | `api/routers/monitoring.py:362` |
-| `GET /api/tca/trader/orders` | 交易员订单复盘列表（服务端分页/排序 + KPI + 质量探针 + 当前页逐笔补列；筛选维度含市场 `exchange`） | `api/routers/trader.py:38` |
-| `GET /api/tca/trader/orders/{order_id}` | 订单详情（routes/fills/时间线逐桶参与率/成本分解/主动被动/延迟） | `api/routers/trader.py:98` |
-| `GET /api/tca/trader/orders/{order_id}/peer` | 同类 peer 分位（8 维指纹 + 两级口径 + 延迟 p90；样本不足不给分位） | `api/routers/trader.py:131` |
-| `GET /api/tca/trader/export` | CSV 导出（订单汇总 / 成交明细；服务端流式输出，UTF-8-SIG + 3 行 `#` 注释 + 公式注入防护；orders 50k / fills 500k 上限在首块前判定 → 422） | `api/routers/trader.py:164` |
-| `GET /api/tca/trader/filter-options` | 交易员筛选下拉（traders/strategy_types + 维度表；含市场 `exchanges`，维度表缺失时回退 `Exchange` DISTINCT） | `api/routers/trader.py:240` |
-| `GET /api/tca/brief` | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 重点订单 / 异常 / 数据缺口；期间 `day/week/month/quarter/year` 或显式 `start_date/end_date`） | `api/routers/brief.py:35` |
+| `POST /api/tca/analyze` | Run TCA analysis with optional filters (route 级，读 `tca_route_summary`) | `api/routers/costview.py` |
+| `POST /api/tca/analyze-orders` | TCA order-aggregate query（`TCA_ORDER_AGG_ENABLED` 默认开启，`env=0` 可关闭并降级提示） | `api/routers/costview.py` |
+| `POST /api/tca/scorecard` | Broker/strategy cohort scorecard | `api/routers/costview.py` |
+| `POST /api/tca/evaluation/report` | 027 综合评估报告（与报告内嵌 `evaluation` 章节同一编排） | `api/routers/costview.py` |
+| `GET /api/tca/broker-scores` | 券商分项得分快照（DL-24/217；不合成综合评分） | `api/routers/costview.py` |
+| `POST /api/tca/recommendations/pin` | Pin a broker recommendation handoff（ExecutionView 经 `GET /api/broker-recommendations` 读取） | `api/routers/costview.py` |
+| `GET /api/tca/handoff/post-trade/{order_id}` | Peek ExecutionView → CostView handoff | `api/routers/costview.py` |
+| `GET /api/tca/data-freshness` | TCA 数据新鲜度（最新交易日 / 滞后工作日数） | `api/routers/costview.py` |
+| `GET /api/tca/capabilities` | 当前可见的能力开关（订单级 / 核心基准 / 风险冲击 / 评估） | `api/routers/costview.py` |
+| `GET /api/costview/regime-distribution` | Per-day regime label counts（响应含 `latest_date`，区间无数据时披露标签最新交易日） | `api/routers/costview.py` |
+| `GET /api/tca/monitoring/bdib-health` | BDIB data health scan | `api/routers/monitoring.py` |
+| `GET /api/tca/monitoring/metric-coverage` | Computed-metric non-NULL coverage | `api/routers/monitoring.py` |
+| `GET /api/tca/monitoring/report-summary` | TCA report aggregation (KPI/charts/rankings) | `api/routers/monitoring.py` |
+| `GET /api/tca/monitoring/report-filter-options` | Report filter dropdowns (time-independent; avoids a second full aggregation) | `api/routers/monitoring.py` |
+| `GET /api/tca/monitoring/anomaly-thresholds` | Anomaly route-filter thresholds | `api/routers/monitoring.py` |
+| `GET /api/tca/monitoring/export-html` | One-click self-contained HTML report download | `api/routers/monitoring.py` |
+| `GET /api/tca/trader/orders` | 交易员订单复盘列表（服务端分页/排序 + KPI + 质量探针 + 当前页逐笔补列；筛选维度含市场 `exchange`） | `api/routers/trader.py` |
+| `GET /api/tca/trader/orders/{order_id}` | 订单详情（routes/fills/时间线逐桶参与率/成本分解/主动被动/延迟） | `api/routers/trader.py` |
+| `GET /api/tca/trader/orders/{order_id}/peer` | 同类 peer 分位（8 维指纹 + 两级口径 + 延迟 p90；样本不足不给分位） | `api/routers/trader.py` |
+| `GET /api/tca/trader/export` | CSV 导出（订单汇总 / 成交明细；服务端流式输出，UTF-8-SIG + 3 行 `#` 注释 + 公式注入防护；orders 50k / fills 500k 上限在首块前判定 → 422） | `api/routers/trader.py` |
+| `GET /api/tca/trader/filter-options` | 交易员筛选下拉（traders/strategy_types + 维度表；含市场 `exchanges`，维度表缺失时回退 `Exchange` DISTINCT） | `api/routers/trader.py` |
+| `GET /api/tca/brief` | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 重点订单 / 异常 / 数据缺口；期间 `day/week/month/quarter/year` 或显式 `start_date/end_date`） | `api/routers/brief.py` |
 
 > 报告口径缺陷清单见 [`docs/report-tca-known-limitations.md`](../docs/report-tca-known-limitations.md)（§一 硬缺口 / §三 口径脚注）。
 >
-> **报告口径（2026-11-03 起，`SPEC_VERSION 2026.11.03b`）**：①`tca_route_summary.Amount` 是**委托股数**（非金额），异常明细单列「委托股数」；成交金额（本币/美元）与异常金额门槛均为 `fill × p_avg`（USD 列再乘汇率），零成交路由按 `RouteShares × p_avg × 汇率` 计。②订单参与率**不按组内求和判定**：单路由看自身参与率、多路由看组内最大路由参与率（求和不可加总），`>100%` 标 `par_suspect`、`>1000%` 为 critical。
+> **报告口径（当前口径，`SPEC_VERSION 2026.11.25e`）**：①`tca_route_summary.Amount` 是**委托股数**（非金额），异常明细单列「委托股数」；成交金额（本币/美元）与异常金额门槛均为 `fill × p_avg`（USD 列再乘汇率），零成交路由按 `RouteShares × p_avg × 汇率` 计。②订单参与率**不按组内求和判定**：单路由看自身参与率、多路由看组内最大路由参与率（求和不可加总），`>100%` 标 `par_suspect`、`>1000%` 为 critical。
 
 ### 信号与规则回检（DL-26/221，月度/周度）
 

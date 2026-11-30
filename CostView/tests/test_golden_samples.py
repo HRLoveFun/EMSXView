@@ -33,7 +33,7 @@ _GOLDEN_DATA_DIR = os.getenv("EMSXVIEW_GOLDEN_DATA_DIR", "") or (
 
 pytestmark = pytest.mark.skipif(
     not _GOLDEN_DIR.is_dir() or not any(_GOLDEN_DIR.glob("*.json")),
-    reason="无 golden 基线 (tests/golden/*.json)，先运行 scripts/gen_golden.py",
+    reason="无 golden 基线 (tests/golden/*.json)，先运行 CostView/scripts/gen_golden.py",
 )
 
 _case_files = sorted(_GOLDEN_DIR.glob("*.json")) if _GOLDEN_DIR.is_dir() else []

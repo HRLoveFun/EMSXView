@@ -2,7 +2,7 @@
 
 覆盖子规格 §2.4 检验方法：
 1. 自给口径纯函数（arrival_price_from_bars / latency_seconds）；
-2. 三级降级链（resolve_arrival_fields + load_upstream_arrival 列检测）；
+2. 上游列检测（load_upstream_arrival）；
 3. 对账机制（reconcile_arrival：<1bp 判定、占比、max 差异、跳过规则）；
 4. 集成装配（build_route_arrival_context 三库 join + 维度独立降级 + 覆盖率披露）。
 
@@ -27,7 +27,6 @@ from CostView.src.monitoring.route_arrival import (
     latency_seconds,
     load_upstream_arrival,
     reconcile_arrival,
-    resolve_arrival_fields,
 )
 from data_access.storage.connection import ConnectionManager
 
@@ -164,25 +163,7 @@ class TestLatencySeconds:
         assert latency_seconds("10:00:00", "10:00") is None
 
 
-# ── 2. 三级降级链 ────────────────────────────────────────────────────────────
-
-
-class TestResolveArrivalFields:
-    def test_upstream_first(self) -> None:
-        assert resolve_arrival_fields(49.8, 49.81) == (49.8, "upstream")
-
-    def test_selfsup_when_upstream_missing(self) -> None:
-        assert resolve_arrival_fields(None, 49.8) == (49.8, "self")
-
-    def test_missing_when_both_absent(self) -> None:
-        assert resolve_arrival_fields(None, None) == (None, "missing")
-
-    def test_upstream_zero_is_used(self) -> None:
-        # 0 是有效上游值（非 None），不得回退自给
-        assert resolve_arrival_fields(0.0, 49.8) == (0.0, "upstream")
-
-
-# ── 3. 对账机制 ──────────────────────────────────────────────────────────────
+# ── 2. 对账机制 ──────────────────────────────────────────────────────────────
 
 
 class TestReconcileArrival:

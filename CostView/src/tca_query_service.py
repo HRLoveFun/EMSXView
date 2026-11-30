@@ -32,6 +32,8 @@ from platform_data.contracts import (
 from data_access.storage.connection import AccessTier, ConnectionManager
 from data_access.config import Config
 
+from .monitoring import _common
+
 from .tca_utils import (
     aggregate_cohorts as _aggregate_cohorts,
     filters_to_dict as _filters_to_dict,
@@ -146,7 +148,7 @@ class TcaQueryService:
         conn = None
         try:
             conn = self._mgr.get_connection("fill_bdib", AccessTier.READ)
-            if not self._table_exists(conn, Config.TCA_ROUTE_SUMMARY_TABLE):
+            if not _common.table_exists(conn, Config.TCA_ROUTE_SUMMARY_TABLE):
                 return None
             row = conn.execute(
                 f"SELECT MAX(order_as_of_date) FROM {Config.TCA_ROUTE_SUMMARY_TABLE}"
@@ -628,10 +630,3 @@ class TcaQueryService:
         data["time_series"] = time_series
         return TcaRouteSummary(**data)
 
-    @staticmethod
-    def _table_exists(conn, table_name: str) -> bool:
-        cursor = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? LIMIT 1",
-            [table_name],
-        )
-        return cursor.fetchone() is not None

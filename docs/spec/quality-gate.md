@@ -115,4 +115,4 @@ python scripts/quality_gate.py --suppress <fingerprint> --note "理由"
 | 文档对账 | `python scripts/doc_check.py` | 七项：地图覆盖 / 元信息头 / 状态枚举 / 死链 / 失效词表；周报执行（非阻断），规则见 `docs/index.md` §4 |
 | 质量门禁 | `python scripts/quality_gate.py [--report\|--staged]` | 本文档 AP + OE 规则 |
 
-CI（`.github/workflows/boundary.yml`，job `boundary-protection`）三组：**audit**（四个审计脚本）、**backend-tests**（boundaries + 后端全量 + CostView 全量）、**frontend-tests**（typecheck + lint + lint:modules + vitest），全部硬阻断。另有 `doc-drift-report.yml`（周报）与 `cleanup-report.yml`。
+CI（`.github/workflows/boundary.yml`，job `boundary-protection`）三组：**audit**（四个审计脚本）、**backend-tests**（boundaries + 后端全量 + CostView 全量 + MarketView 全量 + 门禁工具自测，全部硬阻断；`quality_gate.py --report` 为建议性）、**frontend-tests**（typecheck + lint + lint:modules + vitest）。另有 `doc-drift-report.yml`（周报）与 `cleanup-report.yml`。

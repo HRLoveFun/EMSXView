@@ -14,7 +14,8 @@ scripts/
 ├── quality_gate/           # 质量门禁（AP-xx 边界契约 / OE-xx 过度工程）
 ├── ops/                    # Operational scripts (service management, data ops)
 │   ├── service-manager.ps1     Primary service lifecycle manager
-│   └── cleanup-logs.ps1        Log rotation / purge
+│   ├── cleanup-logs.ps1        Log rotation / purge
+│   └── 其余运维脚本（backup_ops_db.py / probe_intraday_freshness.py / reconcile_route_arrival.py 等，见目录）
 │
 ├── qa/                     # 回检 CLI（只读运营 / TCA 库，输出归档 JSON）
 │   ├── shadow_weekly_report.py     影子周报（DL-22/215）
