@@ -2,16 +2,24 @@ import { BarChart3, Database, Download, RefreshCw, ShieldAlert } from 'lucide-re
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { describeActiveQuery, formatYmd } from '../lib/overview-query';
 import { countAlertOrders } from '../lib/thresholds';
-import type { CostViewConfig, CostViewExportState, TcaReport } from '../types';
+import type {
+  CostViewConfig,
+  CostViewExportState,
+  CostViewFilterFormState,
+  TcaReport,
+} from '../types';
 import { RegimeDistributionPanel } from './RegimeDistributionPanel';
 
 interface OverviewViewProps {
   config: CostViewConfig;
   error: string | null;
   exportState: CostViewExportState;
+  filterForm: CostViewFilterFormState;
   isLoading: boolean;
   report: TcaReport | null;
+  onClearFilters: () => void;
   onGoToAnalysis: () => void;
   onOpenExport: () => void;
   onRefresh: () => void;
@@ -34,8 +42,26 @@ function formatRelativeTime(value: string | null): string | null {
   return `${hours}h ago`;
 }
 
-export function OverviewView({ config, error, exportState, isLoading, report, onGoToAnalysis, onOpenExport, onRefresh, onNavigateToDatabase }: OverviewViewProps) {
+export function OverviewView({ config, error, exportState, filterForm, isLoading, report, onClearFilters, onGoToAnalysis, onOpenExport, onRefresh, onNavigateToDatabase }: OverviewViewProps) {
   const alertCount = report ? countAlertOrders(report.orders, config) : 0;
+  const activeQuery = describeActiveQuery(filterForm, report);
+  const activeQueryLabel = activeQuery.length
+    ? activeQuery.join(' · ')
+    : '默认查询（最近交易日）';
+  // 后端总会回填解析后的日期，因此「日期」本身不算用户筛选；
+  // 只有订单号/算法/券商/标的/仅看告警 才需要提供清除入口。
+  const hasClientFilters = Boolean(
+    filterForm.orderIds.trim()
+    || filterForm.algo
+    || filterForm.broker.trim()
+    || filterForm.symbol.trim()
+    || filterForm.warningOnly,
+  );
+  const rangeLabel = (() => {
+    const start = formatYmd(report?.filters?.start_date);
+    const end = formatYmd(report?.filters?.end_date);
+    return start || end ? `${start ?? '…'} ~ ${end ?? '…'}` : '默认区间';
+  })();
   const latestOrderDate = report?.orders.reduce<string | null>((acc, route) => {
     const d = route.order_as_of_date;
     if (!d) return acc;
@@ -49,6 +75,18 @@ export function OverviewView({ config, error, exportState, isLoading, report, on
         <div>
           <h2 className="text-xl font-semibold">CostView Overview</h2>
           <p className="text-sm text-muted-foreground">Data readiness, alert state, and market regime context.</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            当前查询：{activeQueryLabel}
+            {hasClientFilters ? (
+              <button
+                type="button"
+                onClick={onClearFilters}
+                className="ml-2 font-medium text-primary hover:underline"
+              >
+                Clear filters
+              </button>
+            ) : null}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={onRefresh} disabled={isLoading}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
@@ -74,9 +112,16 @@ export function OverviewView({ config, error, exportState, isLoading, report, on
           须显式区分，否则空结果会被读成"没有数据" */}
       {!error && report && report.total_orders === 0 ? (
         <Alert>
-          <AlertTitle>No matching routes</AlertTitle>
-          <AlertDescription>
-            当前筛选条件未命中任何路由。库内数据可用——请放宽日期范围或清除筛选后重试。
+          <AlertTitle>
+            {filterForm.warningOnly ? 'No alert routes in this query' : 'No matching routes'}
+          </AlertTitle>
+          <AlertDescription className="space-y-2">
+            <p>
+              {filterForm.warningOnly
+                ? `当前启用了「仅看告警订单」，本次查询（${rangeLabel}）内没有命中阈值的订单。可关闭该筛选或清除筛选后重试。`
+                : `当前筛选条件未命中任何路由（${activeQueryLabel}）。库内数据可用——请放宽日期范围或清除筛选后重试。`}
+            </p>
+            <Button size="sm" variant="outline" onClick={onClearFilters}>Clear filters</Button>
           </AlertDescription>
         </Alert>
       ) : null}

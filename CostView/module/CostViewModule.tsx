@@ -315,8 +315,10 @@ export default function CostViewModule({ onNavigateToDatabase }: { onNavigateToD
             config={config}
             error={error}
             exportState={exportState}
+            filterForm={filterForm}
             isLoading={isLoading}
             report={report}
+            onClearFilters={handleResetFilters}
             onGoToAnalysis={handleOpenAnalysis}
             onOpenExport={() => setIsExportDialogOpen(true)}
             onRefresh={() => void fetchReport(filterForm, 0)}
