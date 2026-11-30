@@ -62,7 +62,7 @@ export function hasSavedConditions(): boolean {
   }
 }
 
-export interface ServerThresholds {
+interface ServerThresholds {
   version?: string;
   monitor?: Partial<Record<ConditionId, number>>;
 }

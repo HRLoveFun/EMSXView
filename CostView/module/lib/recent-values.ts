@@ -43,10 +43,3 @@ export function recordRecentValue(scope: string, value: string): string[] {
   writeMap(map);
   return next;
 }
-
-/** 清空某维度的最近使用记录。 */
-export function clearRecentValues(scope: string): void {
-  const map = readMap();
-  delete map[scope];
-  writeMap(map);
-}

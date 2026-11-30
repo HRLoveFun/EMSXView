@@ -2,7 +2,7 @@
 
 import type { IntervalPoint, Order } from '@execution/types';
 
-export interface ResolvedInterval {
+interface ResolvedInterval {
   tradeDate: string;
   start: string;
   end: string;
@@ -61,7 +61,7 @@ export const resolveInterval = (order: Order, now: Date = new Date()): ResolvedI
   return { tradeDate, start, end, endAssumed: explicitEnd === null };
 };
 
-export interface IntervalChartPoint {
+interface IntervalChartPoint {
   time: string;
   price: number | null;
   cumVolume: number;

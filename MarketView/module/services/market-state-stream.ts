@@ -17,7 +17,7 @@ export interface MarketStateStream {
   readonly status: MarketStateStreamStatus;
 }
 
-export interface MarketStateStreamOptions {
+interface MarketStateStreamOptions {
   /** 完整 WebSocket 地址（含 tickers 白名单查询串）。 */
   url: string;
   onSnapshot: (snapshot: MarketStateSnapshot) => void;

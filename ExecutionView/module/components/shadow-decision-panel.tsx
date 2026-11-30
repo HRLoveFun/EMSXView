@@ -7,7 +7,7 @@ import { apiFetch } from '@execution/services/execution-api';
 // Shadow decision side-by-side (057 DL-22/215) — read-only
 // ============================================================================
 
-export interface ShadowCandidate {
+interface ShadowCandidate {
   broker: string;
   quantity: number;
   participation_pct?: number | null;
@@ -17,7 +17,7 @@ export interface ShadowCandidate {
   estimated_cost_bps?: number | null;
 }
 
-export interface ShadowActualRoute {
+interface ShadowActualRoute {
   route_id: string;
   broker: string;
   quantity: number;
@@ -26,13 +26,13 @@ export interface ShadowActualRoute {
   filled_quantity?: number;
 }
 
-export interface ShadowViolation {
+interface ShadowViolation {
   code: string;
   message?: string;
   severity?: string;
 }
 
-export interface ShadowDecisionPayload {
+interface ShadowDecisionPayload {
   candidates?: ShadowCandidate[];
   actual_routes?: ShadowActualRoute[];
   rewrite_reason?: string;
@@ -44,7 +44,7 @@ export interface ShadowDecisionPayload {
   schema_version?: string;
 }
 
-export interface ShadowDecisionRecord {
+interface ShadowDecisionRecord {
   decision_id: string;
   order_id: string;
   as_of: string;

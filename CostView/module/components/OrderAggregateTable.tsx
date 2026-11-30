@@ -1,6 +1,7 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import type { TcaOrderAggregate } from '../types';
 import type { TcaOrderReport } from '../services/api';
+import { fmtBps, fmtCurrency, fmtDurationSec } from '../lib/report-format';
 
 interface OrderAggregateTableProps {
   report: TcaOrderReport | null;
@@ -8,28 +9,6 @@ interface OrderAggregateTableProps {
   isLoading: boolean;
 }
 
-function fmtBps(value: number | null | undefined): string {
-  if (value == null) return '—';
-  const prefix = value > 0 ? '+' : '';
-  return `${prefix}${value.toFixed(1)} bps`;
-}
-
-function fmtCurrency(value: number | null | undefined): string {
-  if (value == null) return '—';
-  const abs = Math.abs(value);
-  const prefix = value > 0 ? '+' : value < 0 ? '-' : '';
-  if (abs >= 1_000_000) return `${prefix}${(abs / 1_000_000).toFixed(2)}M`;
-  if (abs >= 1_000) return `${prefix}${(abs / 1_000).toFixed(1)}K`;
-  return `${prefix}${abs.toFixed(0)}`;
-}
-
-function fmtDurationSec(value: number | null | undefined): string {
-  if (value == null) return '—';
-  if (value < 60) return `${value.toFixed(0)}s`;
-  const min = Math.floor(value / 60);
-  const sec = Math.round(value % 60);
-  return `${min}m${sec}s`;
-}
 
 /**
  * Order 级 TCA 聚合视图（003-tca-core-benchmarks Phase 2）。

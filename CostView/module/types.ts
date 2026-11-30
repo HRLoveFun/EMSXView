@@ -264,7 +264,7 @@ export interface ScorecardCohortMetrics {
 }
 
 /** 026 阶段二：环境变量可得率（仅环境 cohort 由后端返回） */
-export interface ScorecardEnvCoverage {
+interface ScorecardEnvCoverage {
   total_routes: number;
   /** 每维度可用路由数（键为 time_of_day / liquidity_adv20 / volatility） */
   usable: Record<string, number>;
@@ -304,12 +304,9 @@ export interface ScorecardFormState {
 // ── 027：综合评估报告契约（POST /api/tca/evaluation/report）──────────────────
 
 /** 基准 —— **全部并列呈现，不由用户选择**（决策基准 + 市场时间基准 + 收盘 + IS） */
-export type EvaluationBenchmark = 'arrival' | 'vwap' | 'close' | 'is';
+type EvaluationBenchmark = 'arrival' | 'vwap' | 'close' | 'is';
 
-/** 检验方法 —— **全部并列呈现**（三者回答不同问题，不得只报最有利者） */
-export type EvaluationMethod = 't-test' | 'ks' | 'chi2';
-
-export type EvaluationConfidence = 'low' | 'medium' | 'high';
+type EvaluationConfidence = 'low' | 'medium' | 'high';
 
 /** 请求：**只有时间范围与作用域**（维度 / 基准 / 方法均不由调用方选择） */
 export interface EvaluationReportRequest {
@@ -318,7 +315,7 @@ export interface EvaluationReportRequest {
 }
 
 /** 分组取值的水平描述（多基准并列时每个基准一份） */
-export interface EvaluationValueStats {
+interface EvaluationValueStats {
   n: number;
   mean: number | null;
   median: number | null;
@@ -328,7 +325,7 @@ export interface EvaluationValueStats {
 }
 
 /** 分层内比较结果（控制维度共同层内、按层样本量加权合并） */
-export interface EvaluationStratified {
+interface EvaluationStratified {
   /** 层加权合并的均值差（该组 − 其余） */
   difference: number | null;
   /** false 表示层数不足、已退化为整体比较（结论仍给出，原因见 reason） */
@@ -345,7 +342,7 @@ export interface EvaluationStratified {
   n_right: number;
 }
 
-export interface EvaluationTest {
+interface EvaluationTest {
   method: string;
   statistic: number;
   p_value: number;
@@ -392,11 +389,11 @@ export interface EvaluationDimensionBlock {
   };
 }
 
-export interface EvaluationTrendPoint extends EvaluationValueStats {
+interface EvaluationTrendPoint extends EvaluationValueStats {
   period: string;
 }
 
-export interface EvaluationPairingCoverage {
+interface EvaluationPairingCoverage {
   total_orders: number;
   candidate_orders: number;
   candidate_pct: number | null;
@@ -406,7 +403,7 @@ export interface EvaluationPairingCoverage {
   brokers: number;
 }
 
-export interface EvaluationPairTest {
+interface EvaluationPairTest {
   broker_a: string;
   broker_b: string;
   pairs: number;
@@ -415,7 +412,7 @@ export interface EvaluationPairTest {
   sign?: { n?: number; positive?: number; negative?: number; p_value?: number | null };
 }
 
-export interface EvaluationFixedEffects {
+interface EvaluationFixedEffects {
   available?: boolean;
   reference_broker?: string;
   share_coefficient_bps_per_share?: number | null;
@@ -432,7 +429,7 @@ export interface EvaluationPairingSection {
   sample_rows?: unknown[];
 }
 
-export interface EvaluationRankingUnit {
+interface EvaluationRankingUnit {
   broker: string;
   n: number;
   days?: number;
@@ -463,7 +460,7 @@ export interface EvaluationRankingSection {
   indistinguishable?: string[];
 }
 
-export interface EvaluationScoreComponent {
+interface EvaluationScoreComponent {
   name: string;
   value: number | null;
   unit: string;
@@ -878,7 +875,7 @@ export type TraderSortKey =
   | 'opp_cost'
   | 'notional'
   | 'route_count';
-export type TraderSortDir = 'asc' | 'desc';
+type TraderSortDir = 'asc' | 'desc';
 export type TraderCompletionBucket = 'lt50' | '50to80' | '80to100' | 'eq100' | 'gt100';
 export type TraderQualityFilter =
   | 'all' | 'clean' | 'overfill' | 'cost_missing' | 'par_suspect' | 'single_fill';
@@ -918,7 +915,7 @@ export interface TraderOrderRow {
 }
 
 /** KPI 卡（210 §4.13）：value null = 不可得；n/denominator/scope 供副标题 */
-export interface TraderKpiCard {
+interface TraderKpiCard {
   value: number | null;
   n?: number | null;
   denominator?: number | null;
@@ -939,7 +936,7 @@ export interface TraderProbeCheck {
 }
 
 /** 异常命中项（订单级评估，210 §4.11） */
-export interface TraderAnomalyReason {
+interface TraderAnomalyReason {
   key: string;
   label: string;
   severity: 'critical' | 'warning' | string;
@@ -948,7 +945,7 @@ export interface TraderAnomalyReason {
 }
 
 /** 按规则计数（只列命中 > 0 的规则） */
-export interface TraderAnomalyRuleCount {
+interface TraderAnomalyRuleCount {
   key: string;
   label: string;
   count: number;
@@ -956,7 +953,7 @@ export interface TraderAnomalyRuleCount {
 }
 
 /** 异常订单 Top N（按严重度、命中项数排序） */
-export interface TraderAnomalyOrder {
+interface TraderAnomalyOrder {
   order_id: string;
   order_as_of_date: string;
   ticker: string | null;
@@ -1025,13 +1022,13 @@ export interface TraderFilterState {
 // ── 210 §3.4.2：订单详情契约（与 CostView/src/trader_service.py 的 _detail_payload 对齐）──
 
 /** 详情卡头：列表行口径 + 限价 / 币种 */
-export interface TraderDetailOrder extends TraderOrderRow {
+interface TraderDetailOrder extends TraderOrderRow {
   limit_price: number | null;
   currency: string | null;
 }
 
 /** 路由子表（completion = fill / route_shares） */
-export interface TraderDetailRoute {
+interface TraderDetailRoute {
   route_id: string | null;
   broker: string | null;
   algo: string | null;
@@ -1085,7 +1082,7 @@ export interface TraderTimelineBenchmarks {
 }
 
 /** 逐桶参与率与 tca_route_summary.par_rate 的对账（比值越界标「窗口/时区差异」） */
-export interface TraderParRateCheck {
+interface TraderParRateCheck {
   route_par_rate: number;
   window_participation: number;
   ratio: number;
@@ -1161,7 +1158,7 @@ export interface TraderQualityEntry {
   detail: string | null;
 }
 
-export interface TraderDetailQuality {
+interface TraderDetailQuality {
   level: string;
   flags: TraderQualityEntry[];
 }
@@ -1169,9 +1166,9 @@ export interface TraderDetailQuality {
 // ── 210 §4.7：同类 peer 分位（GET /orders/{id}/peer）────────────────────────
 
 /** peer 分组口径：exact = 同标的+方向+算法；wide = 同市场+方向+算法；insufficient = 样本不足 */
-export type TraderPeerKind = 'exact' | 'wide' | 'insufficient';
+type TraderPeerKind = 'exact' | 'wide' | 'insufficient';
 
-export interface TraderPeerGroup {
+interface TraderPeerGroup {
   definition: string;
   kind: TraderPeerKind;
   window_days: number;
@@ -1255,7 +1252,7 @@ export interface TraderOrderDetail {
 /** 执行简报期间预设：相对区间 + 自定义显式区间 */
 export type BriefPeriodPreset = LastPreset | 'custom';
 
-export interface ExecutionBriefPeriod {
+interface ExecutionBriefPeriod {
   start_date: string;
   end_date: string;
   preset: BriefPeriodPreset;
@@ -1281,7 +1278,7 @@ export interface ExecutionBriefBlock {
   trading_cost_usd: number | null;
 }
 
-export interface ExecutionBriefCoverage {
+interface ExecutionBriefCoverage {
   orders: number;
   symbols: number;
   traders: number;
@@ -1294,7 +1291,7 @@ export interface ExecutionBriefCoverage {
   unpriced_routes: number;
 }
 
-export interface ExecutionBriefOverview extends ExecutionBriefBlock {
+interface ExecutionBriefOverview extends ExecutionBriefBlock {
   zero_fill_orders: number;
 }
 

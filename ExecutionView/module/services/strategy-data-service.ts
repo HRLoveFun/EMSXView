@@ -258,11 +258,11 @@ export async function importConfiguration(
       return { success: false, error: 'Invalid configuration format: missing brokers' };
     }
 
-    // TODO: Apply imported configuration
-    // This would require backend support to write to the public directory
-    // For now, we just validate and return success
-
-    return { success: true };
+    // 后端尚无写回策略数据的接口：明确返回不可用，避免 UI 误报导入成功。
+    return {
+      success: false,
+      error: 'Import is not supported yet: backend write API is not implemented',
+    };
   } catch (error) {
     return {
       success: false,

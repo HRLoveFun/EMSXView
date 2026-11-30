@@ -1,7 +1,7 @@
 import type { TraderOrderDetail } from '../types';
 
 /** 完成轨迹摘要（全部字段 null = 不可得，禁止按 0 解读） */
-export interface TrajectoryStats {
+interface TrajectoryStats {
   spanSec: number | null;
   speedPerMin: number | null;
   /** 非零桶速度的变异系数（population std / mean；有效桶不足 2 → null） */

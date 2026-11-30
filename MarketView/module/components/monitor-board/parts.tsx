@@ -30,7 +30,7 @@ import {
   type FilterState,
 } from './filters';
 
-export const SeverityCell = ({ severity }: { severity: MarketAlertSeverity }) => {
+const SeverityCell = ({ severity }: { severity: MarketAlertSeverity }) => {
   if (severity === 'none' || severity === 'normal') {
     return <span className="text-xs text-muted-foreground">—</span>;
   }
@@ -45,7 +45,7 @@ export const SeverityCell = ({ severity }: { severity: MarketAlertSeverity }) =>
 
 // ── 高亮模块 ────────────────────────────────────────────────────────────────
 
-export interface HighlightModuleProps {
+interface HighlightModuleProps {
   title: string;
   metricHint: string;
   items: MonitorHighlightItem[];

@@ -9,15 +9,15 @@
 /** §4.5 集中扫单线索：至少 6 笔（少量成交的 top3 占比没有解释力） */
 export const SWEEP_MIN_FILLS = 6;
 /** §4.5 集中扫单线索：前 3 笔占比 ≥ 70% */
-export const SWEEP_TOP3_SHARE = 0.7;
+const SWEEP_TOP3_SHARE = 0.7;
 /** §4.5 集中扫单线索：最大单笔占委托股数 ≥ 30% */
-export const SWEEP_MAX_FILL_RATIO = 0.3;
+const SWEEP_MAX_FILL_RATIO = 0.3;
 
 /** §4.6 未知流动性占比警示线（>10% 在订单卡与 KPI 上打 liquidity_unknown） */
-export const UNKNOWN_WARN_SHARE = 0.1;
+const UNKNOWN_WARN_SHARE = 0.1;
 
 /** 集中扫单线索判定结果（text 为空表示不提示） */
-export interface SweepHint {
+interface SweepHint {
   triggered: boolean;
   text: string;
 }

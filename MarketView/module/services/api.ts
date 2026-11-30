@@ -1,5 +1,4 @@
-import type { PreTradeOrdersPayload } from '../types';
-import type { MarketStateSnapshot, PreTradeBoardPayload } from '../types';
+import type { MarketStateSnapshot } from '../types';
 import type { PoolBoardPayload } from '../types';
 import type { MonitorBoardPayload, TickerDetailPayload } from '../types';
 
@@ -42,34 +41,6 @@ async function readError(response: Response): Promise<string> {
     return 'MarketView service unavailable — start it with "python MarketView/main.py" (or emsxview.bat start)';
   }
   return text || `Request failed: ${response.status}`;
-}
-
-// EMSX 导出盘前单（057 DL-01）：只读收件箱最新一份导出，无查询参数
-export async function fetchPreTradeOrders(): Promise<PreTradeOrdersPayload> {
-  const response = await fetch(`${API_BASE_URL}/api/marketview/pre-trade-orders`, {
-    headers: getAuthHeaders(),
-  });
-
-  if (!response.ok) {
-    throw new Error(await readError(response));
-  }
-
-  const json = await response.json();
-  return json.data as PreTradeOrdersPayload;
-}
-
-// 057 DL-14：盘前单装配（四路产物汇总），只读
-export async function fetchPreTradeBoard(): Promise<PreTradeBoardPayload> {
-  const response = await fetch(`${API_BASE_URL}/api/marketview/pretrade-board`, {
-    headers: getAuthHeaders(),
-  });
-
-  if (!response.ok) {
-    throw new Error(await readError(response));
-  }
-
-  const json = await response.json();
-  return json.data as PreTradeBoardPayload;
 }
 
 // 057 DL-15：盘中市场状态快照（实时列数据源；开关关闭时 enabled=false）

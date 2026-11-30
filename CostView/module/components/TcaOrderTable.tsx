@@ -1,4 +1,5 @@
 import { fmtInt, fmtNum } from '@shared/lib/format-utils';
+import { fmtBps, fmtCurrency, fmtDurationSec, fmtNotional, fmtPercent } from '../lib/report-format';
 import { getHighestOrderSeverity, getOrderAlertDetails, getSeverityText, getSeverityTone } from '../lib/thresholds';
 import type { CostViewConfig, TcaReport, TcaRouteSummary } from '../types';
 
@@ -10,42 +11,6 @@ interface TcaOrderTableProps {
   onSelectRoute: (route: TcaRouteSummary | null) => void;
 }
 
-function fmtPercent(value: number | null | undefined, decimals = 1): string {
-  if (value == null) return '—';
-  return `${value.toFixed(decimals)}%`;
-}
-
-function fmtBps(value: number | null | undefined): string {
-  if (value == null) return '—';
-  const prefix = value > 0 ? '+' : '';
-  return `${prefix}${value.toFixed(1)} bps`;
-}
-
-function fmtCurrency(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return '—';
-  const abs = Math.abs(value);
-  const prefix = value > 0 ? '+' : value < 0 ? '-' : '';
-  if (abs >= 1_000_000) return `${prefix}${(abs / 1_000_000).toFixed(2)}M`;
-  if (abs >= 1_000) return `${prefix}${(abs / 1_000).toFixed(1)}K`;
-  return `${prefix}${abs.toFixed(0)}`;
-}
-
-/** 成交额是无符号量（非盈亏差额），不带 `+` 前缀。 */
-function fmtNotional(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return '—';
-  const abs = Math.abs(value);
-  if (abs >= 1_000_000) return `${(abs / 1_000_000).toFixed(2)}M`;
-  if (abs >= 1_000) return `${(abs / 1_000).toFixed(1)}K`;
-  return `${abs.toFixed(0)}`;
-}
-
-function fmtDurationSec(value: number | null | undefined): string {
-  if (value == null) return '—';
-  if (value < 60) return `${value.toFixed(0)}s`;
-  const min = Math.floor(value / 60);
-  const sec = Math.round(value % 60);
-  return `${min}m${sec}s`;
-}
 
 /**
  * 成交金额（本币）= fill × p_avg。

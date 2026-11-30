@@ -4,7 +4,7 @@ import type { RouteGroupByValue } from '@execution/lib';
 import type { Route } from '@execution/types';
 
 export type SortField = keyof Route | null;
-export type SortDirection = 'asc' | 'desc';
+type SortDirection = 'asc' | 'desc';
 export type GroupLevel = 'primary' | 'secondary';
 
 export interface SortConfig {
@@ -24,7 +24,7 @@ export const STABLE_ROUTE_STATUSES = new Set([
   'WORKING', 'PARTFILL', 'PARTFILLED', 'FILLED', 'DONE', 'CANCEL', 'REJECTED', 'CXLREJ', 'CXLRPRJ',
 ]);
 
-export interface RouteFilters {
+interface RouteFilters {
   status: string[];
   statusMode: 'include' | 'exclude';
   broker: string[];
@@ -81,12 +81,12 @@ export function sortRoutes(routes: Route[], config: SortConfig): Route[] {
   });
 }
 
-export interface RouteSubGroup {
+interface RouteSubGroup {
   key: string;
   routes: Route[];
 }
 
-export interface RouteGroup {
+interface RouteGroup {
   key: string;
   routes: Route[];
   subGroups: RouteSubGroup[] | null;
