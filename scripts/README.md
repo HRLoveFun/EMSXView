@@ -37,6 +37,8 @@ scripts/
 
 ## Quick Reference
 
+> 除注明「根目录」外，命令默认在 `scripts/` 目录执行；从仓库根执行时请加 `scripts/` 前缀。
+
 | Use case                          | Command                                      |
 |-----------------------------------|----------------------------------------------|
 | Start / stop / restart / status   | 根目录 `emsxview.bat [start\|stop\|restart\|status]`（内部调 `ops\service-manager.ps1`） |

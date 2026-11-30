@@ -1,5 +1,4 @@
 import type { MarketSnapshotPayload, MarketSnapshotRequest } from '../types';
-import type { IntradayFeatureRequest, IntradayFeatureSnapshot } from '../types';
 import type { PreTradeOrdersPayload } from '../types';
 import type { MarketStateSnapshot, PreTradeBoardPayload } from '../types';
 import type { PoolBoardPayload } from '../types';
@@ -101,34 +100,6 @@ export async function fetchMarketSnapshot(request: MarketSnapshotRequest = {}): 
 
   const json = await response.json();
   return json.data as MarketSnapshotPayload;
-}
-
-export async function fetchIntradayFeatures(
-  request: IntradayFeatureRequest,
-): Promise<IntradayFeatureSnapshot> {
-  if (!request.tickers.length) {
-    throw new Error('At least one ticker is required for intraday features');
-  }
-
-  const params = new URLSearchParams({
-    tickers: request.tickers.join(','),
-    bucket_minutes: String(request.bucket_minutes ?? 30),
-  });
-  if (request.trade_date) {
-    params.set('trade_date', request.trade_date);
-  }
-
-  const response = await fetch(
-    `${API_BASE_URL}/api/marketview/intraday-features?${params.toString()}`,
-    { headers: getAuthHeaders() },
-  );
-
-  if (!response.ok) {
-    throw new Error(await readError(response));
-  }
-
-  const json = await response.json();
-  return json.data as IntradayFeatureSnapshot;
 }
 
 // EMSX 导出盘前单（057 DL-01）：只读收件箱最新一份导出，无查询参数
