@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 from typing import Dict, List, Optional
 
+from data_access.config import Config
+
 from ._base import BaseRepository
 
 logger = logging.getLogger(__name__)
@@ -29,7 +31,7 @@ class SqliteRawFillReadRepository(BaseRepository):
         conn = self._get_read_conn()
         try:
             cursor = conn.execute(
-                "SELECT source_date, COUNT(*) FROM raw_fills "
+                f"SELECT source_date, COUNT(*) FROM {Config.RAW_FILLS_TABLE} "
                 "WHERE source_date IS NOT NULL AND source_date != '' "
                 "GROUP BY source_date ORDER BY source_date"
             )
@@ -44,7 +46,7 @@ class SqliteRawFillReadRepository(BaseRepository):
             cursor = conn.execute(
                 "SELECT source_date, fetch_timestamp, row_count, "
                 "data_hash, file_path, status "
-                "FROM fetch_log ORDER BY fetch_timestamp DESC"
+                f"FROM {Config.FETCH_LOG_TABLE} ORDER BY fetch_timestamp DESC"
             )
             columns = [desc[0] for desc in cursor.description]
             return [dict(zip(columns, row)) for row in cursor.fetchall()]
@@ -62,14 +64,14 @@ class SqliteRawFillReadRepository(BaseRepository):
             if source_date:
                 cursor = conn.execute(
                     "SELECT order_id, source_date "
-                    "FROM order_fetch_log WHERE source_date = ? "
+                    f"FROM {Config.ORDER_FETCH_LOG_TABLE} WHERE source_date = ? "
                     "ORDER BY source_date DESC LIMIT ?",
                     (source_date, limit),
                 )
             else:
                 cursor = conn.execute(
                     "SELECT order_id, source_date "
-                    "FROM order_fetch_log "
+                    f"FROM {Config.ORDER_FETCH_LOG_TABLE} "
                     "ORDER BY source_date DESC LIMIT ?",
                     (limit,),
                 )

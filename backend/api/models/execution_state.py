@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 
 from sqlalchemy import BigInteger, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy import JSON
-from sqlalchemy.dialects.postgresql import JSONB  # noqa: F401 保留兼容导入
 
 # 048：JSONB → 跨方言 JSON——SQLite 演练环境可用；PostgreSQL 上 JSON 类型
 # 同样有效（本仓库未使用 JSONB 操作符查询），既有 PG 表结构不受影响。

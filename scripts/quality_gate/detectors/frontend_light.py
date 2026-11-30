@@ -272,4 +272,8 @@ def _detect_component_bloat(rel: str, text: str) -> list[Finding]:
 def _is_exempt(rel: str) -> bool:
     """前端检测豁免：入口 / 注册表 / 类型声明。"""
     frontend_rel = rel[len("frontend/"):] if rel.startswith("frontend/") else rel
-    return frontend_rel in config.FRONTEND_EXEMPT_FILES or frontend_rel.endswith(".d.ts")
+    return (
+        frontend_rel in config.FRONTEND_EXEMPT_FILES
+        or frontend_rel.endswith("/module.registry.ts")
+        or frontend_rel.endswith(".d.ts")
+    )

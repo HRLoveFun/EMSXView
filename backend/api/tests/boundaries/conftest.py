@@ -19,7 +19,6 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = PROJECT_ROOT.parent
 VIOLATIONS_LOG = PROJECT_ROOT / "tests" / "boundaries" / ".scan_log.jsonl"
-BASELINE_FILE = PROJECT_ROOT / "tests" / "boundaries" / "baseline_violations.json"
 
 # 强制模式: "record"（仅记录）| "warn"（黄色告警）| "block"（红色阻断）
 ENFORCEMENT_MODE = "block"

@@ -40,7 +40,7 @@ DAILY_CONFIRM_TIMEZONE = ZoneInfo("Asia/Hong_Kong")
 
 
 def load_policy_bundle(path: str | None = None) -> PolicyBundle:
-    """加载 JSON 策略（券商准入由运营库并入，见 with_broker_policy）。
+    """加载 JSON 策略（券商准入由 load_broker_market_policy 并入）。
 
     JSON 结构：
       {"traders": {"TRD_1": {"markets": ["US", "JP"], "portfolios": ["*"]}},

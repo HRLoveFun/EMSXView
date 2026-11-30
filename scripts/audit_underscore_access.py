@@ -28,9 +28,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # 跨域调用方扫描根 (platform_data 自身内部访问 _ 前缀不视为越界)
 SCAN_ROOTS: list[tuple[Path, str]] = [
     (REPO_ROOT / "backend", "*.py"),
-    (REPO_ROOT / "frontend" / "src", "*.ts"),
+    (REPO_ROOT / "frontend" / "src", "*.ts*"),
     (REPO_ROOT / "CostView" / "src", "*.py"),
-    (REPO_ROOT / "DataPipeline", "*.py"),
 ]
 
 # 下划线私有成员访问模式: platform_data.<module>._private (点后紧跟下划线)

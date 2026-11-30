@@ -36,8 +36,8 @@ _session_factory: async_sessionmaker[AsyncSession] | None = None
 def get_database_url() -> str:
     """运营库连接串解析（DL-02/060）。
 
-    优先级：env DATABASE_URL 显式值 → SQLite（EMSXVIEW_OPS_DB_DIR 或默认目录）
-    → PG 默认兜底。显式值路径保证 docker-compose 部署行为不变。
+    优先级：env DATABASE_URL 显式值 → SQLite（EMSXVIEW_OPS_DB_DIR 或默认目录）。
+    显式值路径保证 docker-compose 部署行为不变。
     """
     env_url = os.getenv("DATABASE_URL")
     if env_url:

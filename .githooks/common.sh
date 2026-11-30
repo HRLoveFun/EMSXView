@@ -6,8 +6,12 @@ DEPENDENCY_FILES=(
     # npm workspaces：lockfile 收敛到仓库根（frontend 与 ExecutionView 共用）
     "package-lock.json"
     "backend/api/requirements.txt"
-    "CostView/requirements.txt"
+    "CostView/api/requirements.txt"
+    "CostView/pyproject.toml"
+    "platform_data/pyproject.toml"
     "MarketView/requirements.txt"
+    "MarketView/requirements-dev.txt"
+    "ExecutionView/package.json"
 )
 
 # 输出 hook 提示信息（统一前缀）

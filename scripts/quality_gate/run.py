@@ -28,6 +28,7 @@ from .store import GateStore
 
 def main(argv: list[str] | None = None) -> int:
     """CLI 入口。"""
+    _force_utf8_stdout()
     args = _parse_args(argv)
     if args.suppress:
         return _run_suppress(args)

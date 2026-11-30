@@ -157,7 +157,7 @@ class EMSXRequestHandler:
             return messages
 
     async def _send_request_async(self, request: Request) -> List[Message]:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, self._send_request, request)
 
     @staticmethod

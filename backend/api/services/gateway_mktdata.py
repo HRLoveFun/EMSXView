@@ -184,14 +184,6 @@ class GatewayMktdataFeed:
         return bool(self._connected_chunks)
 
     @property
-    def last_alive_at(self) -> Optional[float]:
-        return self._last_alive_at
-
-    @property
-    def reconnect_attempts(self) -> int:
-        return self._reconnect_attempts
-
-    @property
     def dropped_tickers(self) -> frozenset[str]:
         return frozenset(self._dropped)
 

@@ -12,7 +12,6 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SCAN_DIRS = [
     REPO_ROOT / "backend" / "api",
-    REPO_ROOT / "DataPipeline",
     REPO_ROOT / "CostView" / "src",
 ]
 ALLOWLIST_FILES = {"config.py", "schemas.py", "__init__.py"}

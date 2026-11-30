@@ -38,8 +38,17 @@ def _write(text: str) -> None:
     stream.flush()
 
 
+_INFO_ARGS = {"--version", "-V", "--help", "-h"}
+
+
 def _is_full_repo_run(config) -> bool:
     """判定是否「仓库根、未指定路径」的全仓调用。"""
+    if _INFO_ARGS.intersection(config.args):
+        return False
+    # --version / --help 由 pytest 在 conftest 之前消费，args 可能为空；
+    # 信息型参数必须直接交回 pytest 默认流程。
+    if getattr(config.option, "version", False) or getattr(config.option, "help", False):
+        return False
     try:
         if Path.cwd().resolve() != REPO_ROOT:
             return False

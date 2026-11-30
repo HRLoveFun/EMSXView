@@ -1,7 +1,7 @@
 """DB 路径硬编码审计 (AP-04)。
 
 扫描业务代码中的 ``*.db`` 字符串字面量 — DB 路径必须从
-``DataPipeline.config.Config`` 读取, 禁止绕过 Config 硬编码。
+``data_access.config.Config`` 读取, 禁止绕过 Config 硬编码。
 
 用法::
 
@@ -28,30 +28,21 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # 扫描根: 业务代码目录 (配置层文件经 EXEMPT_FILES 豁免)
 SCAN_ROOTS: list[tuple[Path, str]] = [
     (REPO_ROOT / "backend" / "api", "*.py"),
-    (REPO_ROOT / "DataPipeline", "*.py"),
     (REPO_ROOT / "CostView" / "src", "*.py"),
     (REPO_ROOT / "platform_data", "*.py"),
 ]
 
 # 豁免文件 (相对 REPO_ROOT, posix 风格) — 配置层/DDL/常量定义允许引用 .db 名称
 EXEMPT_FILES = {
-    "DataPipeline/config.py",
-    # 后端运营库配置层（DL-02/060, ADR-0022）：库文件名常量声明处，与
-    # DataPipeline/config.py 同性质；目录路径走 EMSXVIEW_OPS_DB_DIR 环境变量
+    # 后端运营库配置层（DL-02/060, ADR-0022）：库文件名常量声明处；
+    # 目录路径走 EMSXVIEW_OPS_DB_DIR 环境变量
     "backend/api/config.py",
     # 盘中库契约层（DL-06/065, ADR-0023）：分文件模板常量声明处；实际路径由
     # data_access.config.Config.INTRADAY_DIR + intraday_db_path() 派生
     "platform_data/contracts/intraday_store_contracts.py",
-    "DataPipeline/storage/connection.py",   # DB 注册表 (从 Config 派生)
-    "DataPipeline/storage/schema/inline_ddl.py",
-    "DataPipeline/storage/schema/columns.py",
     "platform_data/contracts/db_constants.py",
-    # 备份/归档工具的通用文件模式处理 (glob/f-string 模板), 非路径硬编码
-    "DataPipeline/storage/backup.py",
-    "DataPipeline/storage/archiver.py",
-    # CLI 菜单文案 (显示用文件名, 非路径) 与诊断模块 fallback 默认值
+    # CLI 菜单文案 (显示用文件名, 非路径)
     "CostView/src/__main__.py",
-    "platform_data/database_diagnostics.py",
 }
 
 # 豁免目录: 测试代码允许使用临时 .db 字面量
@@ -115,7 +106,7 @@ def main() -> int:
         print(f"[AP-04] 发现 {len(violations)} 处 DB 路径硬编码:")
         for v in violations:
             print(f"  {v['path']}:{v['line']} -> '{v['literal']}'")
-        print("修复: 改用 DataPipeline.config.Config 中的路径属性")
+        print("修复: 改用 data_access.config.Config 中的路径属性")
     else:
         print("[AP-04] DB 路径审计通过, 无硬编码")
 

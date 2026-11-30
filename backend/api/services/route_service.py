@@ -10,14 +10,11 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from fastapi import HTTPException
 
 from schemas import RouteOrderRequest, ModifyRouteRequest
-
-if TYPE_CHECKING:
-    from services.bloomberg_interface import BloombergEMSXAdapterInterface
 
 logger = logging.getLogger(__name__)
 

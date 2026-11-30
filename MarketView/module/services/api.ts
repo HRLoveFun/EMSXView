@@ -1,4 +1,3 @@
-import type { MarketSnapshotPayload, MarketSnapshotRequest } from '../types';
 import type { PreTradeOrdersPayload } from '../types';
 import type { MarketStateSnapshot, PreTradeBoardPayload } from '../types';
 import type { PoolBoardPayload } from '../types';
@@ -43,63 +42,6 @@ async function readError(response: Response): Promise<string> {
     return 'MarketView service unavailable — start it with "python MarketView/main.py" (or emsxview.bat start)';
   }
   return text || `Request failed: ${response.status}`;
-}
-
-const DEFAULT_MARKET_SNAPSHOT_REQUEST: Required<
-  Pick<
-    MarketSnapshotRequest,
-    'limit' | 'pool_id' | 'sort_by' | 'sort_direction' | 'liquidity_alert' | 'volatility_alert'
-  >
-> = {
-  limit: 40,
-  pool_id: 'all',
-  sort_by: 'total_volume',
-  sort_direction: 'desc',
-  liquidity_alert: 'all',
-  volatility_alert: 'all',
-};
-
-function appendNumberParam(params: URLSearchParams, key: string, value: number | undefined): void {
-  if (value == null || !Number.isFinite(value)) {
-    return;
-  }
-  params.set(key, String(value));
-}
-
-export async function fetchMarketSnapshot(request: MarketSnapshotRequest = {}): Promise<MarketSnapshotPayload> {
-  const normalized = {
-    ...DEFAULT_MARKET_SNAPSHOT_REQUEST,
-    ...request,
-  };
-
-  const params = new URLSearchParams({
-    limit: String(normalized.limit),
-    pool_id: normalized.pool_id,
-    liquidity_alert: normalized.liquidity_alert,
-    volatility_alert: normalized.volatility_alert,
-    sort_by: normalized.sort_by,
-    sort_direction: normalized.sort_direction,
-  });
-
-  if (normalized.trade_date) {
-    params.set('trade_date', normalized.trade_date);
-  }
-
-  appendNumberParam(params, 'min_adv_20d', normalized.min_adv_20d);
-  appendNumberParam(params, 'min_total_volume', normalized.min_total_volume);
-  appendNumberParam(params, 'min_daily_volatility', normalized.min_daily_volatility);
-  appendNumberParam(params, 'min_intraday_volatility', normalized.min_intraday_volatility);
-
-  const response = await fetch(`${API_BASE_URL}/api/marketview/snapshot?${params.toString()}`, {
-    headers: getAuthHeaders(),
-  });
-
-  if (!response.ok) {
-    throw new Error(await readError(response));
-  }
-
-  const json = await response.json();
-  return json.data as MarketSnapshotPayload;
 }
 
 // EMSX 导出盘前单（057 DL-01）：只读收件箱最新一份导出，无查询参数
@@ -236,15 +178,14 @@ export async function fetchTickerDetail(
   return json.data as TickerDetailPayload;
 }
 
-// 057 DL-29 增强：向 core 注册池内标的 mktdata 订阅（实时价）
-export interface SubscribeResult {
+interface SubscribeResult {
   accepted: string[];
   rejected: number;
   total_extra: number;
 }
 
-// ── 参考数据：中文简称（core 的 refdata 端点，进程内缓存）──────────────────
-export interface SecurityNamesPayload {
+// ── 参考数据：英文短名（core 的 refdata 端点，进程内缓存）──────────────────
+interface SecurityNamesPayload {
   names: Record<string, string>;
   missing: string[];
   field: string;
@@ -263,6 +204,7 @@ export async function fetchSecurityNames(tickers: string[]): Promise<SecurityNam
   return body.data;
 }
 
+// 057 DL-29 增强：向 core 注册池内标的 mktdata 订阅（实时价）
 export async function subscribeMarketState(tickers: string[]): Promise<SubscribeResult> {
   const response = await fetch(`${API_BASE_URL}/api/market-state/subscribe`, {
     method: 'POST',

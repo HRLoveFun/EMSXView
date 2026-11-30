@@ -12,7 +12,7 @@
 | `"warn"` | 测试输出黄色告警，仍不阻断 |
 | `"block"` | 阻断 CI（仅在 baseline 全部清零后启用） |
 
-**当前默认**：`"record"`（阶段 1 - 1.5：识别期 + 修复期）
+**当前默认**：`"block"`（违规即失败，CI 生效）
 
 ## 当前测试
 
@@ -22,6 +22,9 @@
 | `test_router_api_response.py` | router 端点 ApiResponse 包装 | AP-05 |
 | `test_db_path_from_config.py` | 数据库路径硬编码 | AP-04 |
 | `test_module_registry_consistency.py` | 模块注册与文档一致性 | DOC-DRIFT |
+| `test_ps1_encoding.py` | PowerShell 脚本 UTF-8 BOM | — |
+| `test_frontend_module_layout.py` | 前端模块目录布局 | — |
+| `test_pre_trade_checks_single_entry.py` | 下单前检查单入口 | AP-02 |
 
 ## 执行
 
@@ -34,28 +37,12 @@ pytest backend/api/tests/boundaries/test_cross_module_imports.py -v
 
 # 查看违规清单（test summary 末尾）
 pytest backend/api/tests/boundaries/ -v -s
-
-# 生成 baseline（首次执行）
-python backend/api/tests/boundaries/scripts/generate_baseline.py
 ```
 
-## 违规生命周期
+## 违规处理
 
-```
-阶段 1: 纯记录期
-  └─ pytest -v → 显示违规清单（黄色 section），不阻断
-  └─ 违规写入 .scan_log.jsonl
-  └─ 目标: 收集所有现存违规
-
-阶段 1.5: 批量修复期
-  └─ 按严重度（critical → high → medium → low）分批修
-  └─ 修复后 baseline -1
-  └─ 此阶段仍然不阻断，但禁止新增违规
-
-阶段 2: 严格期（按 git diff 区分新旧）
-  └─ 区分 baseline（已知）/ new（本次 PR 引入）
-  └─ 仅 new 阻断
-```
+当前为 `block` 模式：检测到违规即失败。违规明细同时写入
+`.scan_log.jsonl`（本地诊断用，不入库）。修复后直接重跑，无需维护基线文件。
 
 详见 `docs/spec/memory.md` 与 `.codebuddy/rules/module-boundary.md` 顶部。
 

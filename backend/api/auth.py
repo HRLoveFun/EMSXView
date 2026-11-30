@@ -137,11 +137,6 @@ class AuthManager:
         return pwd_context.verify(plain_password, hashed_password)
     
     @classmethod
-    def get_password_hash(cls, password: str) -> str:
-        """Generate password hash"""
-        return pwd_context.hash(password)
-    
-    @classmethod
     def authenticate_user(cls, username: str, password: str) -> Optional[User]:
         """Authenticate user credentials (S10/040, S15/055)。
 
