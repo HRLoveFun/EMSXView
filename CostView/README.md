@@ -132,7 +132,7 @@ python main.py
 | 组件 | 适用 | 关键行为 |
 | --- | --- | --- |
 | `components/SegmentedField.tsx` | 2–6 个短枚举（方向 / 粒度 / 质量 / 排序 / 导出格式等） | 平铺按钮，点击即切换；多选模式再点取消，`clearValue` 提供「全部」 |
-| `components/SearchableSelect.tsx` | 选项 > 6 或多选（交易员 / 标的 / Broker / 算法 / 市场） | 输入即过滤（多关键词 AND）、↑↓/Enter/Esc、已选/最近/全部分组、已选 chip 可直接移除、`allowCustom` 支持自由输入 |
+| `components/SearchableSelect.tsx` | 选项 > 6 或多选（交易员 / 标的 / Broker / 算法 / 市场） | 输入即过滤（多关键词 AND）、↑↓/Enter/Esc、已选/最近/全部分组、已选 chip 可直接移除（`showSelectedChips={false}` 时交给页面级摘要条）、`allowCustom` 支持自由输入 |
 | `components/FilterSummaryBar.tsx` | 页面级筛选栏底部 | 每条已选条件一个可移除 chip，附「清空全部」 |
 | `components/SavedViewBar.tsx` | 高频复用的整组筛选 | 命名保存 / 一键套用 / 删除；按 scope 存 localStorage（`lib/saved-views.ts`，带 schema 版本） |
 
@@ -142,6 +142,7 @@ python main.py
 - 多选控件不因选择而关闭，允许连续勾选；单选控件选中即关闭。
 - 最近使用值按 scope 记录（`lib/recent-values.ts`），同一作用域最多 6 个，列表顶部置顶。
 - 筛选变更立即生效；页码统一由 `lib/trader-filters.ts` 的 `traderFiltersToQuery` 换算，非翻页变更回到第 1 页。
+- **Brief 是暂存式筛选**：维度选择不立即查询，点击「生成简报」才生效；已选标签统一由 `FilterSummaryBar` 在筛选区底部展示（`SearchableSelect` 传 `showSelectedChips={false}`），不在每个下拉框下方堆叠 chip 挤动布局。草稿与已生效口径不一致时按钮旁提示「筛选已修改，生成后生效」。
 
 ## 指标口径（2026-11-27 起）
 
@@ -210,5 +211,5 @@ location /api/tca/ {
 ---
 
 *Status: Independent microservice with Redis handoff to main EMSXView service.*
-*Last updated: 2026-11-30（Overview 页退役：默认落地页改为 Brief，数据新鲜度并入 Brief 头部、Regime 分布并入 Report、上次导出移入 ExportDialog；Analysis 成为唯一带筛选的查询页，历史 `overview` 页签自动迁移到 Brief）。此前：2026-11-27（口径一致性：订单级新增 `fill_pct`、`par_rate` 改为组内最大参与率；Trader/Brief 异常阈值随 Configure 下发；新增 `report-filter-options` 端点避免首屏二次聚合；评估结果按筛选+DB 签名缓存；Report/Monitoring 覆盖率改用后端微平均；补齐异常清单的连续参与率/连续盈亏/RPM 判定；Scorecard 修正 fill/ADV20/daily vol/price move 公式并披露逐指标覆盖率；Pnl VWAP 按页面统一命名与 tooltip，Overview/Analysis 同时展示未加权与成交额加权值。此前：2026-11-04（210 PR-10 CSV 导出：订单汇总 / 成交明细，服务端流式输出 + UTF-8-SIG + 版本注释 + 注入防护 + 首块前判定行数上限；F1 前端补充：Analysis 订单表成交金额改 `fill×p_avg`、`Amount` 单列「委托股数」；2026-11-03：210 PR-0a/0b F1 `Amount` 语义纠正 + F2 参与率拆分；210 PR-1 订单列表 / 筛选项；210 PR-2 订单详情端点，桶和=总成交、参与率比值 0.99–1.01、残差 <0.5bps 实测达标）*
+*Last updated: 2026-11-30（Brief 筛选修复：表单复数键 → 请求单数键映射补齐，维度筛选真正下发；已选标签改用 `FilterSummaryBar` 汇总展示，不再逐下拉堆叠 chip。同日此前：Overview 页退役：默认落地页改为 Brief，数据新鲜度并入 Brief 头部、Regime 分布并入 Report、上次导出移入 ExportDialog；Analysis 成为唯一带筛选的查询页，历史 `overview` 页签自动迁移到 Brief）。此前：2026-11-27（口径一致性：订单级新增 `fill_pct`、`par_rate` 改为组内最大参与率；Trader/Brief 异常阈值随 Configure 下发；新增 `report-filter-options` 端点避免首屏二次聚合；评估结果按筛选+DB 签名缓存；Report/Monitoring 覆盖率改用后端微平均；补齐异常清单的连续参与率/连续盈亏/RPM 判定；Scorecard 修正 fill/ADV20/daily vol/price move 公式并披露逐指标覆盖率；Pnl VWAP 按页面统一命名与 tooltip，Overview/Analysis 同时展示未加权与成交额加权值。此前：2026-11-04（210 PR-10 CSV 导出：订单汇总 / 成交明细，服务端流式输出 + UTF-8-SIG + 版本注释 + 注入防护 + 首块前判定行数上限；F1 前端补充：Analysis 订单表成交金额改 `fill×p_avg`、`Amount` 单列「委托股数」；2026-11-03：210 PR-0a/0b F1 `Amount` 语义纠正 + F2 参与率拆分；210 PR-1 订单列表 / 筛选项；210 PR-2 订单详情端点，桶和=总成交、参与率比值 0.99–1.01、残差 <0.5bps 实测达标）*
 *Last verified: 2026-09-15（端点清单与行号提取自 `api/routers/` 源码；测试计数经 grep `def test_` 统计并与 pytest 实际收集数比对；`python -m pytest CostView/tests/` 实测 217 passed。**未做运行时验证**——服务启动响应、端口连通性与查询延迟未在本轮测量）*

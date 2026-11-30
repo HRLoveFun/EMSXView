@@ -165,6 +165,55 @@ describe('ExecutionBriefView', () => {
     ));
   });
 
+  it('维度筛选按单数契约传给接口，并集中展示在「已选」摘要条', async () => {
+    render(<ExecutionBriefView />);
+    await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '交易员' }));
+    fireEvent.click(await screen.findByRole('option', { name: /HRCHEN/ }));
+
+    // 标签不再挂在单个下拉框下方，而是汇总到筛选区底部的摘要条
+    expect(screen.getByText('交易员：HRCHEN')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '移除 HRCHEN' })).not.toBeInTheDocument();
+    expect(screen.getByText('筛选已修改，生成后生效')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '生成简报' }));
+
+    await waitFor(() => expect(mockFetchBrief).toHaveBeenLastCalledWith(
+      expect.objectContaining({ trader: ['HRCHEN'] }),
+    ));
+    await waitFor(() => expect(screen.queryByText('筛选已修改，生成后生效')).not.toBeInTheDocument());
+  });
+
+  it('切换相对期间时一并下发当前维度筛选，摘要与结果保持一致', async () => {
+    render(<ExecutionBriefView />);
+    await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '交易员' }));
+    fireEvent.click(await screen.findByRole('option', { name: /HRCHEN/ }));
+    fireEvent.click(screen.getByRole('button', { name: '每周' }));
+
+    await waitFor(() => expect(mockFetchBrief).toHaveBeenLastCalledWith(
+      expect.objectContaining({ preset: 'week', trader: ['HRCHEN'] }),
+    ));
+    expect(screen.queryByText('筛选已修改，生成后生效')).not.toBeInTheDocument();
+  });
+
+  it('条数变更在生成后同步生效，提示随之消失', async () => {
+    render(<ExecutionBriefView />);
+    await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Top 5' }));
+    expect(screen.getByText('筛选已修改，生成后生效')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '生成简报' }));
+
+    await waitFor(() => expect(mockFetchBrief).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topN: 5 }),
+    ));
+    await waitFor(() => expect(screen.queryByText('筛选已修改，生成后生效')).not.toBeInTheDocument());
+  });
+
   it('自定义期间缺日期时不发请求并提示', async () => {
     render(<ExecutionBriefView />);
     await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());

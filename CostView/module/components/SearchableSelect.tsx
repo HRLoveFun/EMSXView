@@ -26,6 +26,8 @@ interface SearchableSelectProps {
   ariaLabel?: string;
   /** 选项网格列数（2–4），用于 Broker / Exchange 等长列表 */
   columns?: number;
+  /** 是否在触发框下方展示已选 chip；关闭后由外层统一渲染「已选」摘要条 */
+  showSelectedChips?: boolean;
   disabled?: boolean;
   className?: string;
   triggerClassName?: string;
@@ -68,6 +70,7 @@ export function SearchableSelect({
   emptyLabel = '全部',
   ariaLabel,
   columns = 1,
+  showSelectedChips = true,
   disabled = false,
   className,
   triggerClassName,
@@ -350,7 +353,7 @@ export function SearchableSelect({
           </div>
         </PopoverContent>
       </Popover>
-      {multiple && value.length > 0 ? (
+      {showSelectedChips && multiple && value.length > 0 ? (
         <div className="flex max-w-full flex-wrap gap-1">
           {value.slice(0, MAX_VISIBLE_CHIPS).map((item) => (
             <Badge key={item} variant="secondary" className="gap-1 pr-1 text-[10px]">
