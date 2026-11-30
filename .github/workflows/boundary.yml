@@ -35,9 +35,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: 安装审计依赖 (audit 脚本经 platform_data.contracts 依赖 pydantic)
+      - name: 安装审计依赖 (platform_data/data_access 依赖 numpy/pandas/pydantic)
         run: |
-          pip install pydantic python-dateutil
+          pip install numpy pandas pydantic python-dateutil
       - name: 运行边界审计脚本
         run: |
           # 真正的边界违规 (AP-01/AP-08/AP-04) 硬失败阻断
