@@ -21,7 +21,7 @@
 
 | 级别 | 触发 | 行为 |
 |---|---|---|
-| L1 上游 | ``tca_route_summary`` 已有 ``p_route_arrival`` / ``algo_latency_sec`` 列 | 取上游物化值（``resolve_arrival_fields`` 标注 ``upstream``） |
+| L1 上游 | ``tca_route_summary`` 已有 ``p_route_arrival`` / ``algo_latency_sec`` 列 | 仅用于 `reconcile_route_arrival.py` 对账；读取路径尚未接入 L1 |
 | L2 自给 | 上游列不存在或该行缺失 | 本模块按上述口径派生（标注 ``self``） |
 | L3 不可得 | 两者皆缺 | None，由 ``arrival_coverage`` 披露可得率 |
 
@@ -147,20 +147,6 @@ def latency_seconds(
     if start is None or end is None or end < start:
         return None
     return float(end - start)
-
-
-def resolve_arrival_fields(
-    upstream: Optional[float], selfsup: Optional[float],
-) -> tuple[Optional[float], str]:
-    """三级降级链取值：L1 上游优先，L2 自给兜底，L3 不可得。
-
-    返回 (值, 来源标签)；来源为 ``upstream`` / ``self`` / ``missing``。
-    """
-    if upstream is not None:
-        return (float(upstream), "upstream")
-    if selfsup is not None:
-        return (float(selfsup), "self")
-    return (None, "missing")
 
 
 def reconcile_arrival(

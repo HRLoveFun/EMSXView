@@ -18,6 +18,8 @@ from data_access.config import Config
 from data_access.storage.connection import AccessTier, ConnectionManager
 from platform_data.contracts import TcaFilters
 
+from .monitoring import _common
+
 logger = logging.getLogger(__name__)
 
 
@@ -30,12 +32,7 @@ def _fill_bdib_conn(mgr: ConnectionManager) -> sqlite3.Connection:
     return mgr.get_connection("fill_bdib", AccessTier.READ)
 
 
-def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
-    cursor = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? LIMIT 1",
-        [table_name],
-    )
-    return cursor.fetchone() is not None
+# 表存在性检查统一走 monitoring._common.table_exists（唯一实现源）。
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -134,7 +131,7 @@ def get_tca_route_summaries(
         # 只读模式下 fill_bdib.db 缺失 → tca_route_summary 无数据（降级为空页, 009）
         return [], 0
     try:
-        if not _table_exists(conn, Config.TCA_ROUTE_SUMMARY_TABLE):
+        if not _common.table_exists(conn, Config.TCA_ROUTE_SUMMARY_TABLE):
             return [], 0
 
         base_sql = f"""

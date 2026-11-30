@@ -40,7 +40,8 @@ MarketView/                      # Independent microservice
 │   ├── pretrade.py              # pretrade-board（意图 + 基线 + 状态 + 成本）
 │   ├── baseline.py              # daily-baseline（60 日稳健分布）
 │   ├── regime.py                # market-regime（事件与市场状态）
-│   └── pool_board.py            # pool-board（固定池量价/难度/成本同屏，DL-29）
+│   ├── pool_board.py            # pool-board（固定池量价/难度/成本同屏，DL-29）
+│   └── monitor_board.py         # pools / monitor-board / ticker-detail（节点一监控台）
 ├── module/                      # 前端模块（仓库根级，与 frontend/ 平级）
 └── tests/                       # 测试规模跑命令看，不写死数字
 ```
@@ -68,7 +69,12 @@ python main.py                    # Starts on :8001
 | `GET /api/marketview/daily-baseline` | 60 日稳健个股基线（DL-10） |
 | `GET /api/marketview/market-regime` | 市场级状态与事件标记（DL-11） |
 | `GET /api/marketview/pool-board` | 固定池池板：量价 + 难度分位 + 成本参考值（DL-29） |
+| `GET /api/marketview/pools` | 可用固定池清单与摘要 |
+| `GET /api/marketview/monitor-board` | 监控台高亮面板 + 监控表（节点一） |
+| `GET /api/marketview/ticker-detail` | 行详情三联图数据（价格量分布 / 累计量 / 累计量占比） |
 | `POST /api/marketview/handoff/execution` | 向 ExecutionView 发布提示性候选（不触发下单） |
+
+> 实时状态与证券简称由 core backend 提供：`GET/POST /api/market-state/*`、`GET /api/securities/names`（本服务不重复实现）。
 
 ## Local dev with the React shell
 
@@ -103,7 +109,7 @@ bdib_daily_summary / bdib_market_snapshot / 盘中库（SQLite，只读）
   → platform_data/adapters/（market / baseline / events）
     → MarketView/routers/*.py（FastAPI endpoint）
       → MarketView/module/MarketViewModule.tsx（UI，仓库根级模块）
-        → handoff 提示性候选 → ExecutionView
+        → Shell 共享层 handoff-api 发布提示性候选 → ExecutionView
 ```
 
 ## Nginx Routing
