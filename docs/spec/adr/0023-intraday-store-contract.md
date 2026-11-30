@@ -15,7 +15,7 @@
 3. **写入方不变**：管道是盘中库唯一写入方（ADR-0016 对称）；本侧零写入路径（G0）。保留期满**整文件清理**（WRITE 层禁止 DELETE，不在库内删行），v0 定值 30 天。
 4. **读侧规则**：`formal-first`——正式库已有该日就用正式数据，否则用盘中库；盘中数据一律标 provisional，临时与正式的差异进守恒审计（沿用已解释缺口机制）；排名/对外结论只用正式数据。
 5. **日更复用不碰缺口判定**：J1 不写 `raw_fills`/`fetch_log`，J2 不写 `raw_bdib`——提前写正式表会让当日被当成已完成而跳过（父计划 §4.0 冻结条款）。
-6. **库键登记**：`data_access/config.py`（`DB_INTRADAY` / `INTRADAY_DIR` / `INTRADAY_MANIFEST_FILE` / `intraday_db_path()`），两仓常量由契约测试互锁（本侧 `backend/api/tests/test_intraday_store_contract.py` 镜像断言）。
+6. **库键登记**：`data_access/config.py`（`INTRADAY_DIR` / `INTRADAY_MANIFEST_FILE` / `intraday_db_path()`），两仓常量由契约测试互锁（本侧 `backend/api/tests/test_intraday_store_contract.py` 镜像断言）。盘中库按交易日分文件，不进入 `DB_*` 逻辑库键注册表。
 
 ## 后果 (Consequences)
 

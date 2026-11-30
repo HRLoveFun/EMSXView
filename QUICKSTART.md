@@ -64,7 +64,7 @@ EMSXView/
 ├── relaunch_service.bat     # One-click restart (double-click)
 ├── package.json            # npm workspaces 根（frontend + ExecutionView 共用依赖树，lockfile 在仓库根）
 ├── ExecutionView/          # ExecutionView 模块（根级独立目录：module/ + standalone/）
-├── frontend/               # React frontend（Shell + 共享层 + costview/marketview 模块）
+├── frontend/               # React frontend（Shell + 共享层；业务模块在仓库根级目录）
 ├── backend/                # Python backend
 │   └── api/                # FastAPI application
 ├── scripts/
@@ -77,6 +77,6 @@ EMSXView/
 
 - Full documentation: `docs/ops/service-management.md`
 - API documentation: `backend/README.md`
-- Frontend docs: `frontend/README.md`
+- 模块文档：`ExecutionView/README.md`、`CostView/README.md`、`MarketView/README.md`
 
 

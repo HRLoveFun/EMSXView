@@ -13,9 +13,9 @@ and broker recommendation services. It runs as an independent FastAPI service,
 is a **read-only consumer** of the analytical SQLite stores (via `data_access/`,
 all connections `mode=ro`), and never writes to any database.
 
-> 成熟度分级定义见主 [README.md §0](../README.md#0-模块成熟度分级契约定义)。定级 **Beta** 的证据：`python -m pytest CostView/tests/ -q` 全绿（含 CLI 入口与黄金样本回归）；已知限制清单公开发布；**20 个** API 端点全部可追溯到代码。欠缺（诚实列出）：测试覆盖率未量化（`pyproject.toml` 已配 pytest + coverage 但未设 `--cov-fail-under` 门槛）、无 CostView 专项运维手册（`docs/ops/service-management.md` 未覆盖本模块，故不进 GA）、黄金样本回归依赖冻结快照与 golden 基线（缺失时自动 skip）。
+> 成熟度分级定义见主 [README.md §0](../README.md#0-模块成熟度分级契约定义)。定级 **Beta** 的证据：`python -m pytest CostView/tests/ -q` 全绿（含 CLI 入口与黄金样本回归）；已知限制清单公开发布；**22 个** API 端点全部可追溯到代码。欠缺（诚实列出）：测试覆盖率未量化（`pyproject.toml` 已配 pytest + coverage 但未设 `--cov-fail-under` 门槛）、无 CostView 专项运维手册（`docs/ops/service-management.md` 未覆盖本模块，故不进 GA）、黄金样本回归依赖冻结快照与 golden 基线（缺失时自动 skip）。
 
-> **执行简报（230）**：前端 `CostView → Brief`，端点 `GET /api/tca/brief`，期间可选每日 / 每周 / 每月 / 每季 / 每年 / 自定义区间；以订单为主粒度输出概览、买卖拆分、完成分桶、成本、重点订单、异常与数据缺口。口径与数据边界见 [`specs/230-execution-brief/plan.md`](../specs/230-execution-brief/plan.md)。
+> **执行简报（230）**：前端 `CostView → Brief`，端点 `GET /api/tca/brief`，期间可选每日 / 每周 / 每月 / 每季 / 每年 / 自定义区间；以订单为主粒度输出概览、买卖拆分、完成分桶、成本、重点订单、异常与数据缺口。口径与数据边界以 `CostView/src/execution_brief.py` 的模块文档与 `docs/report-tca-known-limitations.md` 为准。
 
 ## Architecture
 

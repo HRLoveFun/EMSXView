@@ -29,8 +29,8 @@
 | 模块 | 等级 | 判定证据 | 已知欠缺 |
 |------|------|----------|----------|
 | **ExecutionView**（`backend/api/` + `ExecutionView/module/`） | **GA** | 真实成交数据持续入库（`raw_fills.db` 7.15 GB、`execution_history.db` 6.54 GB，实测 2026-10-20）；订单/路由/合规/调度均有测试（`cd backend/api && python -m pytest tests/ -q`）；运维手册 [docs/ops/service-management.md](./docs/ops/service-management.md) | 无正式 SLA 文档；无独立端到端集成测试套件（依赖 mock Bloomberg）；执行区间量价视图已实现（DL-30），待用户复核 |
-| **CostView**（`CostView/` + `CostView/module/`） | **Beta** | 测试含 CLI 入口与黄金样本回归（`python -m pytest CostView/tests/ -q`）；14 个 API 端点全部可追溯到代码；已知限制清单 [docs/report-tca-known-limitations.md](./docs/report-tca-known-limitations.md) | 覆盖率未量化（已配 coverage 但未设 `--cov-fail-under`）；无本模块专项运维手册（`docs/ops/` 未覆盖，故不进 GA） |
-| **MarketView**（`MarketView/`） | **Beta** | 8 个端点（快照 / 盘中特征 / handoff / 盘前单导出 / 盘前单装配 / 日度基线 / 事件与状态 / pool-board）；测试见 `python -m pytest MarketView/tests/ -q`；已知限制见 [节点一交付说明](docs/milestone-1-pretrade-board.md) | 池内量价/难度/成本同屏已实现（DL-29，待用户复核）；SLA/运维文档未实现；实时列依赖开关 |
+| **CostView**（`CostView/` + `CostView/module/`） | **Beta** | 测试含 CLI 入口与黄金样本回归（`python -m pytest CostView/tests/ -q`）；22 个 API 端点全部可追溯到代码；已知限制清单 [docs/report-tca-known-limitations.md](./docs/report-tca-known-limitations.md) | 覆盖率未量化（已配 coverage 但未设 `--cov-fail-under`）；无本模块专项运维手册（`docs/ops/` 未覆盖，故不进 GA） |
+| **MarketView**（`MarketView/`） | **Beta** | 11 个端点（快照 / 盘中特征 / handoff / 盘前单导出 / 盘前单装配 / 日度基线 / 市场 regime / pool-board / pools / monitor-board / ticker-detail）；测试见 `python -m pytest MarketView/tests/ -q`；已知限制见 [节点一交付说明](docs/milestone-1-pretrade-board.md) | 池内量价/难度/成本同屏已实现（DL-29，待用户复核）；SLA/运维文档未实现；实时列依赖开关 |
 | **frontend/**（React 壳） | **Beta** | vitest 覆盖壳层与三模块（`npm test`）；三模块注册完整 | 覆盖率未量化 |
 | **data_access/**（只读数据层） | **Beta** | 契约测试锁定两仓常量一致（`data_access/config.py` 模块 docstring）；`mode=ro` 连接层 | 无自身测试目录 |
 | **platform_data/**（跨模块适配层） | **Beta（部分规划中）** | handoff/contracts/tests 均有实现 | 部分 Adapter 为规划中、尚未实现，见 [ADR-0013](./docs/spec/adr/0013-platform-data-adapter-current-state.md)，禁止按符号 import |
@@ -154,7 +154,7 @@ npm run build:execution | build:costview | build:marketview | build:all-modules
 ```bash
 cd <repo-root>/backend/api && pip install -r requirements.txt && python main.py   # Core :<API_PORT>
 cd <repo-root>/MarketView && pip install -r requirements.txt && python main.py    # :<MARKETVIEW_PORT>
-cd <repo-root>/CostView/api && pip install -r ../requirements.txt && python main.py  # :<COSTVIEW_PORT>
+cd <repo-root>/CostView/api && pip install -r requirements.txt && python main.py  # :<COSTVIEW_PORT>
 
 # CostView 只读巡检 CLI（退出码 0 / 2 数据源不可用 / 3 空结果）
 python -m CostView.src --query summary --date 20260408
