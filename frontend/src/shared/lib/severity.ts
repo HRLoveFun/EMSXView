@@ -1,6 +1,6 @@
 /** 跨模块共用的告警严重度展示口径（CostView / MarketView 同一套色板与文案）。 */
 
-export type Severity = 'none' | 'normal' | 'warning' | 'critical';
+type Severity = 'none' | 'normal' | 'warning' | 'critical';
 
 export const getSeverityTone = (severity: Severity): string => {
   switch (severity) {
