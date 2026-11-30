@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { loadCostViewConfig } from './storage';
+import { loadCostViewConfig, loadCostViewViewState } from './storage';
 
 const CONFIG_KEY = 'emsx_costview_config_v1';
+const VIEW_KEY = 'emsx_costview_view_v1';
 
 describe('CostView storage rule-key migration', () => {
   beforeEach(() => {
@@ -133,5 +134,28 @@ describe('CostView storage rule-key migration', () => {
 
     // v2 配置里 mode: above 属用户显式选择（改回含边界语义）→ 不覆盖
     expect(config.rules.overfill_pct.mode).toBe('above');
+  });
+});
+
+describe('CostView 默认页签', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('无历史状态时默认 Brief', () => {
+    expect(loadCostViewViewState().activeTab).toBe('brief');
+  });
+
+  it('历史 overview 迁移到 Brief', () => {
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ activeTab: 'overview' }));
+    expect(loadCostViewViewState().activeTab).toBe('brief');
+  });
+
+  it('保留合法页签，脏值回退 Brief', () => {
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ activeTab: 'analysis' }));
+    expect(loadCostViewViewState().activeTab).toBe('analysis');
+
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ activeTab: 'not-a-tab' }));
+    expect(loadCostViewViewState().activeTab).toBe('brief');
   });
 });

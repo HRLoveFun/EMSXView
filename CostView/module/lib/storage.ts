@@ -34,8 +34,14 @@ export const DEFAULT_FILTER_FORM_STATE: CostViewFilterFormState = {
 };
 
 const DEFAULT_VIEW_STATE: CostViewViewState = {
-  activeTab: 'overview',
+  // 2026-11-30：Overview 页退役，Brief 成为默认落地页。
+  activeTab: 'brief',
 };
+
+/** 合法页签白名单：过滤历史脏值与已退役页签（如 'overview'）。 */
+const VALID_TABS: readonly CostViewModuleTab[] = [
+  'brief', 'analysis', 'trader', 'scorecard', 'evaluation', 'report', 'monitoring', 'configure',
+];
 
 const DEFAULT_EXPORT_STATE: CostViewExportState = {
   lastExportAt: null,
@@ -180,13 +186,17 @@ export function saveCostViewFilters(filters: CostViewFilterFormState): void {
 
 export function loadCostViewViewState(): CostViewViewState {
   if (typeof window === 'undefined') return DEFAULT_VIEW_STATE;
-  return {
-    ...DEFAULT_VIEW_STATE,
-    ...safeParse<Partial<CostViewViewState>>(
-      localStorage.getItem(COSTVIEW_VIEW_KEY),
-      DEFAULT_VIEW_STATE,
-    ),
-  };
+  const parsed = safeParse<Partial<CostViewViewState>>(
+    localStorage.getItem(COSTVIEW_VIEW_KEY),
+    DEFAULT_VIEW_STATE,
+  );
+  // 历史 'overview' 及任何非白名单值统一回退到默认页签（Brief），
+  // 避免退役页签或脏值让 Tabs 渲染成空白。
+  const stored = parsed.activeTab as string | undefined;
+  const activeTab = stored && (VALID_TABS as readonly string[]).includes(stored)
+    ? (stored as CostViewModuleTab)
+    : DEFAULT_VIEW_STATE.activeTab;
+  return { activeTab };
 }
 
 export function saveCostViewActiveTab(activeTab: CostViewModuleTab): void {

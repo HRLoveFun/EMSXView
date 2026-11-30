@@ -5,9 +5,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { FileText, Loader2, RefreshCw } from 'lucide-react';
 import {
+  fetchDataFreshness,
   fetchExecutionBrief,
   fetchTraderFilterOptions,
   type ExecutionBriefQuery,
+  type TcaDataFreshness,
 } from '../../services/api';
 import { createDefaultCostViewConfig, thresholdsToPayload } from '../../lib/thresholds';
 import type { BriefPeriodPreset, CostViewConfig } from '../../types';
@@ -36,6 +38,26 @@ const TOP_N_OPTIONS = [
   { value: '10', label: 'Top 10' },
   { value: '20', label: 'Top 20' },
 ];
+
+const FRESHNESS_LABELS: Record<TcaDataFreshness['status'], string> = {
+  ok: '正常',
+  warn: '滞后',
+  fail: '异常',
+};
+
+const FRESHNESS_TONES: Record<TcaDataFreshness['status'], string> = {
+  ok: 'text-emerald-600',
+  warn: 'text-amber-600',
+  fail: 'text-red-600',
+};
+
+/** ``YYYYMMDD`` → ``YYYY-MM-DD``；其它值原样展示。 */
+function formatFreshnessDate(value: string | null): string {
+  if (!value) return '—';
+  return /^\d{8}$/.test(value)
+    ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`
+    : value;
+}
 
 type OrderMetric = 'by_arrival' | 'by_unfilled' | 'by_opportunity';
 
@@ -72,6 +94,8 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
   const [formError, setFormError] = useState<string | null>(null);
 
   const options = useAsyncData('brief-filter-options', () => fetchTraderFilterOptions());
+  // 数据就绪标识：走独立的新鲜度端点，不继承 Analysis 的筛选条件。
+  const freshness = useAsyncData('tca-data-freshness', () => fetchDataFreshness());
   const queryKey = applied.preset === 'custom'
     && (!applied.startDate || !applied.endDate)
     ? null
@@ -130,6 +154,23 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
               </div>
               <div className="mt-1 text-xs text-muted-foreground">
                 订单级执行摘要：概览、完成、成本、待处理订单与数据缺口。期间可选每日 / 每周 / 每月 / 每季 / 每年或自定义区间。
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">数据新鲜度</span>
+                {freshness.isLoading ? (
+                  <span>加载中…</span>
+                ) : freshness.error || !freshness.data ? (
+                  <span className="text-amber-600">不可用</span>
+                ) : (
+                  <>
+                    <span className={FRESHNESS_TONES[freshness.data.status]}>
+                      {FRESHNESS_LABELS[freshness.data.status]}
+                    </span>
+                    <span>最新 {formatFreshnessDate(freshness.data.latest_date)}</span>
+                    <span>滞后 {freshness.data.lag_business_days ?? '—'} 个交易日</span>
+                    <span>· 检查于 {new Date(freshness.data.checked_at).toLocaleTimeString()}</span>
+                  </>
+                )}
               </div>
             </div>
             <Button onClick={generate} disabled={loading}>

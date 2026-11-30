@@ -13,15 +13,24 @@ vi.mock('../services/api', () => ({
   fetchTcaReportSummary: vi.fn(),
   fetchReportFilterOptions: vi.fn(),
   fetchExportHtml: vi.fn(),
+  fetchRegimeDistribution: vi.fn(),
 }));
 
-import { fetchBdibHealth, fetchExportHtml, fetchMetricCoverage, fetchReportFilterOptions, fetchTcaReportSummary } from '../services/api';
+import {
+  fetchBdibHealth,
+  fetchExportHtml,
+  fetchMetricCoverage,
+  fetchRegimeDistribution,
+  fetchReportFilterOptions,
+  fetchTcaReportSummary,
+} from '../services/api';
 
 const mockFetchBdibHealth = vi.mocked(fetchBdibHealth);
 const mockFetchMetricCoverage = vi.mocked(fetchMetricCoverage);
 const mockFetchReportFilterOptions = vi.mocked(fetchReportFilterOptions);
 const mockFetchReportSummary = vi.mocked(fetchTcaReportSummary);
 const mockFetchExportHtml = vi.mocked(fetchExportHtml);
+const mockFetchRegimeDistribution = vi.mocked(fetchRegimeDistribution);
 
 // ── 测试数据 ──
 
@@ -244,6 +253,16 @@ describe('ReportView', () => {
     mockFetchReportFilterOptions.mockResolvedValue(
       reportSummary.filter_options ?? { brokers: [], algos: [], symbols: [], exchanges: [] },
     );
+    // Overview 退役后，Regime 分布并入 Report
+    mockFetchRegimeDistribution.mockResolvedValue({
+      success: true,
+      rows: [],
+      regime_dim: 'vol_regime',
+      config_version: null,
+      start_date: '2026-10-31',
+      end_date: '2026-11-30',
+      latest_date: '2026-04-28',
+    });
   });
 
   it('加载后渲染 KPI 卡片', async () => {
@@ -251,6 +270,7 @@ describe('ReportView', () => {
     await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
     expect(screen.getByText('1,232')).toBeInTheDocument();
     expect(screen.getByText('133.14M')).toBeInTheDocument();
+    expect(screen.getByText('Regime distribution')).toBeInTheDocument();
     expect(mockFetchReportSummary).toHaveBeenCalledWith(
       expect.objectContaining({ last: 'day' }),
     );

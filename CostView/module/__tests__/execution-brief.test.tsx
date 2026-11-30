@@ -4,14 +4,16 @@ import { ExecutionBriefView } from '../components/brief/ExecutionBriefView';
 import type { ExecutionBriefPayload } from '../types';
 
 vi.mock('../services/api', () => ({
+  fetchDataFreshness: vi.fn(),
   fetchExecutionBrief: vi.fn(),
   fetchTraderFilterOptions: vi.fn(),
 }));
 
-import { fetchExecutionBrief, fetchTraderFilterOptions } from '../services/api';
+import { fetchDataFreshness, fetchExecutionBrief, fetchTraderFilterOptions } from '../services/api';
 
 const mockFetchBrief = vi.mocked(fetchExecutionBrief);
 const mockFetchOptions = vi.mocked(fetchTraderFilterOptions);
+const mockFetchFreshness = vi.mocked(fetchDataFreshness);
 
 const block = {
   orders: 2,
@@ -123,6 +125,13 @@ beforeEach(() => {
     brokers: ['BROKER_A'], algos: ['vwap'], exchanges: ['US'],
   });
   mockFetchBrief.mockResolvedValue(brief);
+  mockFetchFreshness.mockResolvedValue({
+    latest_date: '20261127',
+    lag_business_days: 0,
+    status: 'ok',
+    thresholds: { warn: 1, fail: 3 },
+    checked_at: '2026-11-30T21:00:00',
+  });
 });
 
 describe('ExecutionBriefView', () => {
@@ -136,6 +145,10 @@ describe('ExecutionBriefView', () => {
     expect(screen.getByText('零成交')).toBeInTheDocument();
     expect(screen.getByText('组合 / 账户维度')).toBeInTheDocument();
     expect(screen.getByText('未覆盖')).toBeInTheDocument();
+    // Overview 退役后，数据就绪标识并入 Brief 头部
+    expect(screen.getByText('数据新鲜度')).toBeInTheDocument();
+    expect(screen.getByText(/最新 2026-11-27/)).toBeInTheDocument();
+    expect(mockFetchFreshness).toHaveBeenCalled();
     expect(mockFetchBrief).toHaveBeenCalledWith(
       expect.objectContaining({ preset: 'day' }),
     );

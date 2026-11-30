@@ -1,4 +1,4 @@
-export type CostViewModuleTab = 'overview' | 'analysis' | 'scorecard' | 'evaluation' | 'report' | 'monitoring' | 'trader' | 'brief' | 'configure';
+export type CostViewModuleTab = 'analysis' | 'scorecard' | 'evaluation' | 'report' | 'monitoring' | 'trader' | 'brief' | 'configure';
 
 export type ExportFormat = 'csv' | 'excel' | 'pdf';
 export type ExportScope = 'current-page' | 'all-filtered' | 'selected-order';

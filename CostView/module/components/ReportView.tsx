@@ -26,6 +26,7 @@ import { SearchableSelect } from './SearchableSelect';
 import { SegmentedField } from './SegmentedField';
 import { AnomalyTable } from './report/AnomalyTable';
 import { BdibHealthAppendix } from './report/BdibHealthAppendix';
+import { RegimeDistributionPanel } from './RegimeDistributionPanel';
 import { CoverageTable } from './report/CoverageTable';
 import { EvaluationSummary } from './report/EvaluationSummary';
 import { ImpactBreakdownTable } from './report/ImpactBreakdownTable';
@@ -89,6 +90,16 @@ const formatReportDate = (value: string): string => {
 };
 
 export function ReportView() {
+  // Regime 标签按固定 30 天窗口展示（与报告筛选无关，属市场环境上下文）。
+  const regimeWindow = (() => {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(start.getDate() - 30);
+    return {
+      startDate: start.toISOString().slice(0, 10),
+      endDate: end.toISOString().slice(0, 10),
+    };
+  })();
   // 初始表单在挂载时构建一次（读取 Configure 中的默认交易所范围）；用 state 固定，
   // 既作 useState 初值、又供「重置」复用（原先用 ref 承载，会在渲染期读 ref）
   const [initialForm] = useState<ReportFormState>(() => buildInitialReportForm());
@@ -363,6 +374,11 @@ export function ReportView() {
           <EvaluationSummary evaluation={report.evaluation} />
           <CoverageTable coverage={report.metric_coverage} />
           <BdibHealthAppendix health={health} />
+          {/* 市场环境上下文：固定 30 天窗口，不随报告筛选变化 */}
+          <RegimeDistributionPanel
+            startDate={regimeWindow.startDate}
+            endDate={regimeWindow.endDate}
+          />
 
           {/* 独立 HTML 导出提示 */}
           <Card>

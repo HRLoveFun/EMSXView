@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { SegmentedField, type SegmentedOption } from './SegmentedField';
-import type { CostViewConfig, ExportFormat, ExportScope } from '../types';
+import type { CostViewConfig, CostViewExportState, ExportFormat, ExportScope } from '../types';
 
 const FORMAT_OPTIONS: Array<SegmentedOption<ExportFormat>> = [
   { value: 'csv', label: 'CSV' },
@@ -23,16 +23,24 @@ const SCOPE_OPTIONS: Array<SegmentedOption<ExportScope>> = [
   { value: 'selected-order', label: '选中路由' },
 ];
 
+const SCOPE_LABELS: Record<ExportScope, string> = {
+  'current-page': '当前页',
+  'all-filtered': '全部筛选',
+  'selected-order': '选中路由',
+};
+
 interface ExportDialogProps {
   config: CostViewConfig;
   isExporting: boolean;
   open: boolean;
   selectedOrderAvailable: boolean;
+  /** 本浏览器上一次导出的格式/范围/时间；Overview 页退役后在此展示 */
+  lastExport?: CostViewExportState;
   onExport: (format: ExportFormat, scope: ExportScope) => Promise<boolean>;
   onOpenChange: (open: boolean) => void;
 }
 
-export function ExportDialog({ config, isExporting, open, selectedOrderAvailable, onExport, onOpenChange }: ExportDialogProps) {
+export function ExportDialog({ config, isExporting, open, selectedOrderAvailable, lastExport, onExport, onOpenChange }: ExportDialogProps) {
   const [format, setFormat] = useState<ExportFormat>(config.exportDefaults.format);
   const [scope, setScope] = useState<ExportScope>(config.exportDefaults.scope);
 
@@ -73,6 +81,11 @@ export function ExportDialog({ config, isExporting, open, selectedOrderAvailable
           <div className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
             CSV exports flat tabular data. Excel adds multi-sheet summary and thresholds. PDF opens a print-friendly report that can be saved as PDF from the browser.
           </div>
+          <p className="text-xs text-muted-foreground">
+            {lastExport?.lastExportAt
+              ? `上次导出：${lastExport.lastExportFormat?.toUpperCase() ?? '—'} · ${lastExport.lastExportScope ? SCOPE_LABELS[lastExport.lastExportScope] : '—'} · ${new Date(lastExport.lastExportAt).toLocaleString()}`
+              : '本浏览器尚未导出。'}
+          </p>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>

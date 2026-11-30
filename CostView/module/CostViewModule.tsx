@@ -1,5 +1,5 @@
 import { Suspense, lazy, startTransition, useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, BarChart3, ClipboardList, FileBarChart, FileText, HeartPulse, Scale, Settings2, Trophy } from 'lucide-react';
+import { BarChart3, ClipboardList, FileBarChart, FileText, HeartPulse, Scale, Settings2, Trophy } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   DEFAULT_FILTER_FORM_STATE,
@@ -28,7 +28,6 @@ import type {
   TcaRouteSummary,
 } from './types';
 import { ExportDialog } from './components/ExportDialog';
-import { OverviewView } from './components/OverviewView';
 
 const LazyAnalysisView = lazy(async () => {
   const module = await import('./components/AnalysisView');
@@ -87,7 +86,7 @@ function formToPayload(form: CostViewFilterFormState): TcaFilterPayload {
   return payload;
 }
 
-export default function CostViewModule({ onNavigateToDatabase }: { onNavigateToDatabase?: () => void } = {}) {
+export default function CostViewModule() {
   const [activeTab, setActiveTab] = useState<CostViewModuleTab>(() => loadCostViewViewState().activeTab);
   const [config, setConfig] = useState<CostViewConfig>(() => loadCostViewConfig());
   const [filterForm, setFilterForm] = useState<CostViewFilterFormState>(() => loadCostViewFilters());
@@ -222,10 +221,6 @@ export default function CostViewModule({ onNavigateToDatabase }: { onNavigateToD
     void fetchReport(filterForm, 0);
   }, [fetchReport, filterForm]);
 
-  const handleOpenAnalysis = useCallback(() => {
-    setActiveTab('analysis');
-  }, []);
-
   const handleRunSearch = useCallback(() => {
     void fetchReport(filterForm, 0);
   }, [fetchReport, filterForm]);
@@ -298,8 +293,7 @@ export default function CostViewModule({ onNavigateToDatabase }: { onNavigateToD
   return (
     <div className="space-y-4">
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as CostViewModuleTab)}>
-        <TabsList className="grid h-auto w-full grid-cols-4 gap-2 rounded-xl bg-muted/60 p-1 lg:w-fit lg:grid-cols-9">
-          <TabsTrigger value="overview"><Activity className="h-4 w-4" />Overview</TabsTrigger>
+        <TabsList className="grid h-auto w-full grid-cols-4 gap-2 rounded-xl bg-muted/60 p-1 lg:w-fit lg:grid-cols-8">
           <TabsTrigger value="brief"><FileText className="h-4 w-4" />Brief</TabsTrigger>
           <TabsTrigger value="analysis"><BarChart3 className="h-4 w-4" />Analysis</TabsTrigger>
           <TabsTrigger value="trader"><ClipboardList className="h-4 w-4" />Trader</TabsTrigger>
@@ -309,22 +303,6 @@ export default function CostViewModule({ onNavigateToDatabase }: { onNavigateToD
           <TabsTrigger value="monitoring"><HeartPulse className="h-4 w-4" />Monitoring</TabsTrigger>
           <TabsTrigger value="configure"><Settings2 className="h-4 w-4" />Configure</TabsTrigger>
         </TabsList>
-
-        <TabsContent value="overview" className="mt-4">
-          <OverviewView
-            config={config}
-            error={error}
-            exportState={exportState}
-            filterForm={filterForm}
-            isLoading={isLoading}
-            report={report}
-            onClearFilters={handleResetFilters}
-            onGoToAnalysis={handleOpenAnalysis}
-            onOpenExport={() => setIsExportDialogOpen(true)}
-            onRefresh={() => void fetchReport(filterForm, 0)}
-            onNavigateToDatabase={onNavigateToDatabase}
-          />
-        </TabsContent>
 
         <TabsContent value="brief" className="mt-4">
           <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading execution brief…</div>}>
@@ -402,6 +380,7 @@ export default function CostViewModule({ onNavigateToDatabase }: { onNavigateToD
       <ExportDialog
         config={config}
         isExporting={isExporting}
+        lastExport={exportState}
         open={isExportDialogOpen}
         selectedOrderAvailable={Boolean(selectedRoute)}
         onExport={handleExport}

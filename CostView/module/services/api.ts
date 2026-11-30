@@ -328,6 +328,21 @@ export async function fetchAnomalyThresholds(): Promise<AnomalyThresholdsRespons
   );
 }
 
+/** `/api/tca/data-freshness`：tca_route_summary 新鲜度分级（与管道 SLA 同口径）。
+ *
+ *  独立于任何 TCA 查询，因此可作为 Brief 的数据就绪标识，不必继承 Analysis 筛选。 */
+export interface TcaDataFreshness {
+  latest_date: string | null;
+  lag_business_days: number | null;
+  status: 'ok' | 'warn' | 'fail';
+  thresholds: { warn: number; fail: number };
+  checked_at: string;
+}
+
+export async function fetchDataFreshness(): Promise<TcaDataFreshness> {
+  return fetchMonitoringJson<TcaDataFreshness>('/api/tca/data-freshness');
+}
+
 interface ExportHtmlQuery extends MonitoringQuery {
   broker?: string | string[];
   algo?: string | string[];
