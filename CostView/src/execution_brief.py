@@ -169,7 +169,7 @@ BRIEF_NOTES: tuple[str, ...] = (
     "完成率 = Σfill / ΣRouteShares；完成分桶按订单级聚合后的完成率划分。",
     "多路由订单的交易员 / 方向 / 算法 / 券商 / 策略维度取成交股数最大路由（dominant route）。",
     "加权指标为成交额加权（fill × p_avg）；不可得显示「—」，不按 0 解读。",
-    "机会成本沿用上游有符号原值；待处理订单按绝对规模排序，不改变符号，也不套用 arrival/IS 的红绿语义。",
+    "机会成本沿用上游有符号原值；重点订单按绝对规模排序，不改变符号，也不套用 arrival/IS 的红绿语义。",
 )
 
 
@@ -568,7 +568,7 @@ def _dimension_rows(rows: list[dict[str, Any]], field: str, limit: int) -> list[
 
 
 def _top_orders(rows: list[dict[str, Any]], top_n: int) -> dict[str, list[dict[str, Any]]]:
-    """待处理订单 Top N：成本最不利 / 未成交金额最大 / 机会成本最不利。"""
+    """重点订单 Top N：成本最不利 / 未成交金额最大 / 机会成本最不利。"""
 
     def serialize(row: dict[str, Any]) -> dict[str, Any]:
         return {

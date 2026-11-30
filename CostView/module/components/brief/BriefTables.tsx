@@ -207,7 +207,7 @@ function orderMetricValue(row: ExecutionBriefOrderRow, metric: OrderMetric): str
   return formatMoney(row.opportunity_cost_usd);
 }
 
-/** 待处理订单 Top N：按成本 / 未成交 / 机会成本切换同一张表。 */
+/** 重点订单 Top N：按成本 / 未成交 / 机会成本切换同一张表。 */
 export function TopOrdersTable({
   topOrders,
   metric,
@@ -221,10 +221,10 @@ export function TopOrdersTable({
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-sm">待处理订单</CardTitle>
+        <CardTitle className="text-sm">重点订单</CardTitle>
         <SegmentedField
           label="排序口径"
-          ariaLabel="待处理订单排序口径"
+          ariaLabel="重点订单排序口径"
           options={ORDER_METRIC_OPTIONS}
           value={metric}
           onChange={(value) => onMetricChange(value as OrderMetric)}

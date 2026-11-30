@@ -123,7 +123,7 @@ function filtersToQuery(filters: BriefFilterForm): Pick<
   };
 }
 
-/** 执行简报主视图（230）：期间选择 + 订单级摘要 + 待处理订单 + 数据缺口。 */
+/** 执行简报主视图（230）：期间选择 + 订单级摘要 + 重点订单 + 数据缺口。 */
 export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {}) {
   const rules = useMemo(
     () => config?.rules ?? createDefaultCostViewConfig().rules,
@@ -232,7 +232,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
                 执行简报
               </div>
               <div className="mt-1 text-xs text-muted-foreground">
-                订单级执行摘要：概览、完成、成本、待处理订单与数据缺口。期间可选每日 / 每周 / 每月 / 每季 / 每年或自定义区间。
+                订单级执行摘要：概览、完成、成本、重点订单与数据缺口。期间可选每日 / 每周 / 每月 / 每季 / 每年或自定义区间。
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span className="font-medium text-foreground">数据新鲜度</span>
