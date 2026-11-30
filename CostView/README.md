@@ -15,7 +15,7 @@ all connections `mode=ro`), and never writes to any database.
 
 > 成熟度分级定义见主 [README.md §0](../README.md#0-模块成熟度分级契约定义)。定级 **Beta** 的证据：`python -m pytest CostView/tests/ -q` 全绿（含 CLI 入口与黄金样本回归）；已知限制清单公开发布；**20 个** API 端点全部可追溯到代码。欠缺（诚实列出）：测试覆盖率未量化（`pyproject.toml` 已配 pytest + coverage 但未设 `--cov-fail-under` 门槛）、无 CostView 专项运维手册（`docs/ops/service-management.md` 未覆盖本模块，故不进 GA）、黄金样本回归依赖冻结快照与 golden 基线（缺失时自动 skip）。
 
-> **执行简报（230）**：前端 `CostView → Brief`，端点 `GET /api/tca/brief`，期间可选每日 / 每周 / 每月 / 每季 / 每年 / 自定义区间；以订单为主粒度输出概览、买卖拆分、完成分桶、成本、待处理订单、异常与数据缺口。口径与数据边界见 [`specs/230-execution-brief/plan.md`](../specs/230-execution-brief/plan.md)。
+> **执行简报（230）**：前端 `CostView → Brief`，端点 `GET /api/tca/brief`，期间可选每日 / 每周 / 每月 / 每季 / 每年 / 自定义区间；以订单为主粒度输出概览、买卖拆分、完成分桶、成本、重点订单、异常与数据缺口。口径与数据边界见 [`specs/230-execution-brief/plan.md`](../specs/230-execution-brief/plan.md)。
 
 ## Architecture
 
@@ -110,7 +110,7 @@ python main.py
 | `GET /api/tca/trader/orders/{order_id}/peer` | 同类 peer 分位（8 维指纹 + 两级口径 + 延迟 p90；样本不足不给分位） | `api/routers/trader.py:131` |
 | `GET /api/tca/trader/export` | CSV 导出（订单汇总 / 成交明细；服务端流式输出，UTF-8-SIG + 3 行 `#` 注释 + 公式注入防护；orders 50k / fills 500k 上限在首块前判定 → 422） | `api/routers/trader.py:164` |
 | `GET /api/tca/trader/filter-options` | 交易员筛选下拉（traders/strategy_types + 维度表；含市场 `exchanges`，维度表缺失时回退 `Exchange` DISTINCT） | `api/routers/trader.py:240` |
-| `GET /api/tca/brief` | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 待处理订单 / 异常 / 数据缺口；期间 `day/week/month/quarter/year` 或显式 `start_date/end_date`） | `api/routers/brief.py:35` |
+| `GET /api/tca/brief` | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 重点订单 / 异常 / 数据缺口；期间 `day/week/month/quarter/year` 或显式 `start_date/end_date`） | `api/routers/brief.py:35` |
 
 > 报告口径缺陷清单见 [`docs/report-tca-known-limitations.md`](../docs/report-tca-known-limitations.md)（§一 硬缺口 / §三 口径脚注）。
 >
@@ -211,5 +211,5 @@ location /api/tca/ {
 ---
 
 *Status: Independent microservice with Redis handoff to main EMSXView service.*
-*Last updated: 2026-11-30（Brief 筛选修复：表单复数键 → 请求单数键映射补齐，维度筛选真正下发；已选标签改用 `FilterSummaryBar` 汇总展示，不再逐下拉堆叠 chip。同日此前：Overview 页退役：默认落地页改为 Brief，数据新鲜度并入 Brief 头部、Regime 分布并入 Report、上次导出移入 ExportDialog；Analysis 成为唯一带筛选的查询页，历史 `overview` 页签自动迁移到 Brief）。此前：2026-11-27（口径一致性：订单级新增 `fill_pct`、`par_rate` 改为组内最大参与率；Trader/Brief 异常阈值随 Configure 下发；新增 `report-filter-options` 端点避免首屏二次聚合；评估结果按筛选+DB 签名缓存；Report/Monitoring 覆盖率改用后端微平均；补齐异常清单的连续参与率/连续盈亏/RPM 判定；Scorecard 修正 fill/ADV20/daily vol/price move 公式并披露逐指标覆盖率；Pnl VWAP 按页面统一命名与 tooltip，Overview/Analysis 同时展示未加权与成交额加权值。此前：2026-11-04（210 PR-10 CSV 导出：订单汇总 / 成交明细，服务端流式输出 + UTF-8-SIG + 版本注释 + 注入防护 + 首块前判定行数上限；F1 前端补充：Analysis 订单表成交金额改 `fill×p_avg`、`Amount` 单列「委托股数」；2026-11-03：210 PR-0a/0b F1 `Amount` 语义纠正 + F2 参与率拆分；210 PR-1 订单列表 / 筛选项；210 PR-2 订单详情端点，桶和=总成交、参与率比值 0.99–1.01、残差 <0.5bps 实测达标）*
+*Last updated: 2026-12-01（Brief「待处理订单」统一更名为「重点订单」，仅展示名与文档，接口与字段不变）。此前：2026-11-30（Brief 筛选修复：表单复数键 → 请求单数键映射补齐，维度筛选真正下发；已选标签改用 `FilterSummaryBar` 汇总展示，不再逐下拉堆叠 chip。同日此前：Overview 页退役：默认落地页改为 Brief，数据新鲜度并入 Brief 头部、Regime 分布并入 Report、上次导出移入 ExportDialog；Analysis 成为唯一带筛选的查询页，历史 `overview` 页签自动迁移到 Brief）。此前：2026-11-27（口径一致性：订单级新增 `fill_pct`、`par_rate` 改为组内最大参与率；Trader/Brief 异常阈值随 Configure 下发；新增 `report-filter-options` 端点避免首屏二次聚合；评估结果按筛选+DB 签名缓存；Report/Monitoring 覆盖率改用后端微平均；补齐异常清单的连续参与率/连续盈亏/RPM 判定；Scorecard 修正 fill/ADV20/daily vol/price move 公式并披露逐指标覆盖率；Pnl VWAP 按页面统一命名与 tooltip，Overview/Analysis 同时展示未加权与成交额加权值。此前：2026-11-04（210 PR-10 CSV 导出：订单汇总 / 成交明细，服务端流式输出 + UTF-8-SIG + 版本注释 + 注入防护 + 首块前判定行数上限；F1 前端补充：Analysis 订单表成交金额改 `fill×p_avg`、`Amount` 单列「委托股数」；2026-11-03：210 PR-0a/0b F1 `Amount` 语义纠正 + F2 参与率拆分；210 PR-1 订单列表 / 筛选项；210 PR-2 订单详情端点，桶和=总成交、参与率比值 0.99–1.01、残差 <0.5bps 实测达标）*
 *Last verified: 2026-09-15（端点清单与行号提取自 `api/routers/` 源码；测试计数经 grep `def test_` 统计并与 pytest 实际收集数比对；`python -m pytest CostView/tests/` 实测 217 passed。**未做运行时验证**——服务启动响应、端口连通性与查询延迟未在本轮测量）*
