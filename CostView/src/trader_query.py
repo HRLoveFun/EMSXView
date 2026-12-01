@@ -516,18 +516,10 @@ PEER_WIDE_WINDOW_DAYS = 90
 PEER_WIDE_MIN_SAMPLE = 50
 
 
-def peer_orders_sql(where_clause: str) -> str:
-    """同类订单聚合 SQL（与列表/摘要同一订单口径，不另写一套聚合）。
-
-    ``where_clause`` 含 ``WHERE`` 关键字（同 ``trader_summary_sql`` 约定）。
-    """
-    return _order_rows_sql(where_clause)
-
-
 def query_peer_orders(conn, where_clause: str, params: list[Any]) -> list[dict[str, Any]]:
     """执行同类订单聚合；失败（表缺失/旧 schema）降级为空列表。"""
     try:
-        cursor = conn.execute(peer_orders_sql(where_clause), params)
+        cursor = conn.execute(_order_rows_sql(where_clause), params)
     except Exception as exc:  # 009：缺表/旧 schema → 空样本（UI 显示「样本不足」）
         logger.warning("peer 样本查询失败（返回空列表）: %s", exc)
         return []

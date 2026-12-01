@@ -13,10 +13,7 @@ import logging
 from typing import Any
 
 from platform_data.contracts import (
-    DEFAULT_MAX_NOTIONAL_USD,
     ReverseOrderDecision,
-    SplitPlan,
-    plan_notional_split,
     reverse_order_decision,
 )
 
@@ -262,21 +259,3 @@ def algo_params_enforced() -> bool:
     return os.getenv("EMSXVIEW_ALGO_PARAMS_ENFORCED", "").strip().lower() in {"1", "true", "yes"}
 
 
-def build_split_plan(
-    *,
-    order_id: str,
-    remaining_qty: int,
-    price: float | None,
-    fx_rate: float | None,
-    broker: str,
-    max_notional_usd: float = DEFAULT_MAX_NOTIONAL_USD,
-) -> SplitPlan:
-    """金额上限拆分计划（数量守恒，子路由而非新订单）。"""
-    return plan_notional_split(
-        order_id=order_id,
-        remaining_qty=remaining_qty,
-        price=price,
-        fx_rate=fx_rate,
-        max_notional_usd=max_notional_usd,
-        broker=broker,
-    )
