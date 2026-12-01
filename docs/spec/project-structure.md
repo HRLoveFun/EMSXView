@@ -322,7 +322,7 @@ Responsibilities:
 - `adapters/tca_bridge.py` 的 `get_tca_query_service()` 提供 TCA / scorecard 查询（读取 `tca_route_summary` 汇总表）
 - 执行历史读取由 `CostView/src/tca_query_builder.py` 直接 SQL 提供（原平行实现 `execution_history_service.py` 已于 2026-08-26 移除，见 ADR-0014）
 - DatabaseView 诊断查询入口（`platform_data/repositories.py`）已随 010-extract-pipeline 移除
-- `CostViewDatabaseAdapter` / `CostViewAnalyticsAdapter` 尚未实现（规划中，见 `docs/spec/adr/0013-platform-data-adapter-current-state.md`）
+- `CostViewDatabaseAdapter` / `CostViewAnalyticsAdapter` 不排期（YAGNI）；如需新增按 `docs/spec/module-onboarding.md` §B，见 [ADR-0013](docs/spec/adr/0013-platform-data-adapter-current-state.md)
 
 ---
 
@@ -378,7 +378,7 @@ Current entry points:
 
 - `CostView/src/tca_query_service.py`（读取 `tca_route_summary` 汇总表）
 - `platform_data.adapters.get_tca_query_service()` — 跨模块 TCA 查询工厂
-- `build_platform_data_access()` 尚未实现（规划中）
+- 不设统一入口 `build_platform_data_access()`（YAGNI，非待办）
 
 Current storage model:
 
@@ -529,7 +529,7 @@ Cross-domain access should follow this order of preference:
 ### 8.6 platform_data/（跨模块共享适配层）— Beta（部分规划中）
 
 - **已实现**：`HandoffExchangeAdapter` / `RedisHandoffExchangeAdapter`（§3.1）、`TcaBridge`（TCA 服务注册路由）、`MarketReferenceDataAdapter`、`DailyBaselineAdapter`、`EventRegimeAdapter`、`ExchangeSessionAdapter`、`MarketMonitorAdapter`、契约文件、`ConnectionManagerProtocol`/`ConfigProtocol`。
-- **规划中（未实现，禁止按符号 import）**：`CostViewAnalyticsAdapter`、`CostViewDatabaseAdapter`、`ExecutionHistoryAdapter`、`DataPlatformIngestionAdapter`、`build_platform_data_access()`——现状与恢复计划见 [ADR-0013](adr/0013-platform-data-adapter-current-state.md)。
+- **不排期（YAGNI，禁止按符号 import）**：`CostViewAnalyticsAdapter`、`CostViewDatabaseAdapter`、`ExecutionHistoryAdapter`、`DataPlatformIngestionAdapter`、`build_platform_data_access()`；如出现明确需求，按 [module-onboarding](module-onboarding.md) §B 新增，不设统一入口/工厂。见 [ADR-0013](adr/0013-platform-data-adapter-current-state.md)。
 
 ---
 

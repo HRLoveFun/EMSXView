@@ -177,7 +177,7 @@ Current contracts (actual files, verified 2026-09-11):
 - `platform_data/contracts/tca_contracts.py` — TCA 契约（`SCORECARD_COHORTS` tuple）
 - `platform_data/contracts/market_contracts.py` — market snapshot 契约
 - `platform_data/contracts/intraday_contracts.py` — intraday feature 契约（bucket 选项/上限）
-- `platform_data/contracts/data_access.py` / `db_constants.py` / `protocols.py` / `tca_service_protocol.py` / `boundary_registry.py` — 数据访问、库常量、接口协议、边界注册
+- `platform_data/contracts/db_constants.py` / `protocols.py` / `tca_service_protocol.py` / `boundary_registry.py` — 库常量、接口协议、边界注册
 
 > 历史说明：v3.3 及之前列出的 `fill_contracts.py`（内容并入 `tca_contracts.py`）、`market_data_contracts.py`、`regime_contracts.py`、`data_platform_contracts.py`（`IngestionConfig`/`PipelineState`/`IngestionResult` 已随 010-extract-pipeline 移除）、`evaluation_contracts.py` 均已不存在。
 
@@ -215,14 +215,16 @@ The shared code entry is:
 | `get_tca_query_service()` | TCA 查询服务工厂 | platform_data | 业务模块 |
 | `register_tca_service_impl(impl)` | TCA 实现注入 | platform_data | CostView / 启动钩子 |
 
-#### 待实现（v3.2 描述但代码尚未提供）
+#### 历史规划（不排期，YAGNI）
+
+> 下列条目来自 v3.2 描述，当前**不排期**。如出现明确需求，按 `module-onboarding.md` §B 新增；不设统一 PlatformDataAccess / 工厂。
 
 - `ExecutionOperationalDataAdapter` — live execution state (owner: ExecutionView)
 - `CostViewAnalyticsAdapter` — TCA and scorecard reports (owner: CostView) — 当前通过 `get_tca_query_service()` 间接获得
 - `CostViewDatabaseAdapter` — read-only database queries via `DatabaseFacade` (owner: CostView)
 - `ExecutionHistoryAdapter` — fill/order/route history (owner: Data Platform, consumed by CostView) — 契约类型已存在 `platform_data.contracts.execution_contracts`
 - `DataPlatformIngestionAdapter` — ingestion trigger and pipeline status
-- `PlatformDataAccess` — unified entry point holding all adapters
+- `PlatformDataAccess` — 不设统一入口（YAGNI）
 - `AlgorithmEvaluationAdapter` — model-driven evaluation output
 
 新增适配器需走 [module-onboarding.md §B](module-onboarding.md) 流程。
