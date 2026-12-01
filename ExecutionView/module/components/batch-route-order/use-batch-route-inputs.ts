@@ -8,7 +8,7 @@
 import { useState } from 'react';
 import type { TimeInForce } from '@execution/types';
 
-export interface BatchRouteInputsState {
+interface BatchRouteInputsState {
   tif: TimeInForce;
   setTif: (v: TimeInForce) => void;
   notes: string;

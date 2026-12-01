@@ -25,7 +25,7 @@ import { type AllocState, type Phase, type RowState } from './types';
 import type { FieldSetter, ParamsBuilder } from './types';
 import { clientKeyOf, computeAllocQty } from './utils';
 
-export interface UseBatchRouteWorkflowArgs {
+interface UseBatchRouteWorkflowArgs {
   orders: Order[];
   selectedOrders: Order[];
   selectedBrokers: string[];

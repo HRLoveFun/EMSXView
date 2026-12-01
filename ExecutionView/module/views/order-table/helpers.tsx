@@ -2,8 +2,8 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { ORDER_TYPE_OPTIONS, STATUS_OPTIONS, type OrderGroupByValue } from '@execution/lib';
 import type { Order, OrderSide, OrderStatus } from '@execution/types';
 
-export type SortField = keyof Order | null;
-export type SortDirection = 'asc' | 'desc';
+type SortField = keyof Order | null;
+type SortDirection = 'asc' | 'desc';
 
 export interface SortConfig {
   field: SortField;
