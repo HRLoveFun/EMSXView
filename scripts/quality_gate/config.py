@@ -51,6 +51,15 @@ DEAD_MODULE_EXEMPT: set[str] = set()
 # ── OE-02 过度抽象阈值 ────────────────────────────────────────────
 MAX_SINGLE_IMPL_LOC: int = 50       # 单实现抽象类的唯一实现行数上限
 
+# OE-02 传递函数豁免：(posix 相对路径, 符号) → 理由。
+# 仅用于「显式保留的 API 边界 / 测试 seam」，须在 ADR 或质量门禁文档留痕。
+OE02_WRAPPER_EXEMPT: dict[tuple[str, str], str] = {
+    ("CostView/src/query_cli.py", "query_order_fetch_log"):
+        "ADR-0013：对外公共查询方法；CLI 不应直接访问 raw_fills_read 内部实现",
+    ("MarketView/routers/pretrade.py", "_reader_for"):
+        "ADR-0013：测试 seam，测试通过 monkeypatch 替换 IntradayStoreReader",
+}
+
 # ── OE-03 设计模式阈值 ────────────────────────────────────────────
 MAX_INHERIT_DEPTH: int = 3          # 继承链最大边数（D→C→B→A 为 3 边；超过即报）
 

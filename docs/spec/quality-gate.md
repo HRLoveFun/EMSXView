@@ -116,3 +116,44 @@ python scripts/quality_gate.py --suppress <fingerprint> --note "理由"
 | 质量门禁 | `python scripts/quality_gate.py [--report\|--staged]` | 本文档 AP + OE 规则 |
 
 CI（`.github/workflows/boundary.yml`，job `boundary-protection`）三组：**audit**（四个审计脚本）、**backend-tests**（boundaries + 后端全量 + CostView 全量 + MarketView 全量 + 门禁工具自测，全部硬阻断；`quality_gate.py --report` 为建议性）、**frontend-tests**（typecheck + lint + lint:modules + vitest）。另有 `doc-drift-report.yml`（周报）与 `cleanup-report.yml`。
+
+## 豁免政策（2026-12-01）
+
+豁免只用于「显式保留的设计」或「规则不适用」，不用于掩盖可修复债务：
+
+| 类别 | 处理方式 | 理由 / 复查 |
+|------|----------|-------------|
+| OE-02 1:1 传递函数 | `config.OE02_WRAPPER_EXEMPT` 代码级白名单（路径 + 符号 + 理由） | 仅限 ADR-0013 保留的公共查询方法与测试 seam；新增条目须在本文档留痕 |
+| OE-05 参数个数 | 公开 API 签名不强制收敛；在 `--suppress` 备注中注明「公开签名，破坏性变更不划算」 | 内部辅助函数/构造器仍应收拢为配置对象；季度复查一次 |
+| OE-07 测试文件 | 检测器豁免 `__tests__/` 与 `*.test.ts(x)` | 用例数量自然增长，拆分 describe 无维护收益；业务组件阈值不变 |
+| OE-05 复杂度 | 存量 15–24 不强制清零，只要求「不恶化」；25+ 按 churn × 影响面排期 | 新增代码仍由 guard 模式阻断 |
+
+**技术债预算（持续）**
+
+- 每个迭代至少清偿 1 个 CC≥25 的热点函数，或 1 个前端状态/大文件热点。
+- 触及 CC≥25 函数时执行 boy-scout：至少不提高复杂度，能拆则拆。
+- 新增依赖/新模块不得引入新的 OE finding；AP 始终零容忍。
+- 每季度复盘 `--report` 的 open/suppressed 列表，删除已不成立的豁免。
+
+## 性能基线
+
+静态 PF 候选不是工作单；先实测再决定。基线脚本：
+
+```bash
+python scripts/devtools/profile_critical_paths.py --iterations 5
+python scripts/devtools/profile_critical_paths.py --case market --json
+```
+
+覆盖三条链路：MarketView 快照、TCA 报告构建、订单富化 + 过滤。
+结果为当前机器与 DB 的参考值，不进入 CI 断言；换机器/换库后重跑。
+
+2026-12-01 开发机参考值（3 次，仅用于趋势对比）：
+
+| 链路 | p50 | p95 |
+|------|-----|-----|
+| market_snapshot(limit=25) | 49 ms | 53 ms |
+| tca_report(limit=200) | 80 ms | 98 ms |
+| orders_enrich_filter(1500) | 6.4 ms | 7.2 ms |
+
+PF 静态候选的处置：PROFILE 后确认非热点的项用 `cleanup.py --suppress` 豁免并注明
+「已 profile 验证非热点」；只有实测 Top 3 才进入排期。

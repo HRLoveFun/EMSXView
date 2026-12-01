@@ -11,7 +11,7 @@ from __future__ import annotations
 import fnmatch
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Optional
 
 from models.parent_child_orders import ScheduleType
 from models.route_plan import (
@@ -68,56 +68,52 @@ class RouteEngine:
         matched.sort(key=lambda x: (-x[0], -(x[1].created_at.timestamp() if x[1].created_at else 0)))
         return [plan for _, plan in matched]
 
+    @staticmethod
+    def _match_market(order: Order, plan: RoutePlan) -> bool:
+        """REQUIRED：plan.market 非空时须与订单 exchange 精确匹配。"""
+        plan_market = (getattr(plan, "match_market", "") or "").strip().upper()
+        if not plan_market:
+            return True
+        return (order.exchange or "").strip().upper() == plan_market
+
+    @staticmethod
+    def _match_symbol(order: Order, plan: RoutePlan) -> bool:
+        """Symbol：fnmatch 通配；空模式匹配全部。"""
+        if not (plan.match_symbol and plan.match_symbol.strip()):
+            return True
+        pattern = plan.match_symbol.strip().upper()
+        return fnmatch.fnmatch((order.symbol or "").upper(), pattern)
+
+    @staticmethod
+    def _match_side(order: Order, plan: RoutePlan) -> bool:
+        if not plan.match_side or plan.match_side == "BOTH":
+            return True
+        return (order.side or "").upper() == plan.match_side.upper()
+
+    @staticmethod
+    def _match_contains(value: Optional[str], pattern: Optional[str]) -> bool:
+        """大小写不敏感子串匹配；空模式匹配全部。"""
+        if not (pattern and pattern.strip()):
+            return True
+        return pattern.strip().upper() in (value or "").upper()
+
+    @staticmethod
+    def _match_currency(order: Order, plan: RoutePlan) -> bool:
+        if not (plan.match_currency and plan.match_currency.strip()):
+            return True
+        return plan.match_currency.strip().upper() == (order.currency or "").strip().upper()
+
     def _order_matches_plan(self, order: Order, plan: RoutePlan) -> bool:
         """Check if a single order matches a single plan's criteria."""
-        # Market: REQUIRED — plan always has market, must match order's exchange
-        plan_market = (getattr(plan, "match_market", "") or "").strip().upper()
-        if plan_market:
-            order_exchange = (order.exchange or "").strip().upper()
-            if order_exchange != plan_market:
-                return False
-
-        # Symbol: fnmatch with wildcard support
-        if plan.match_symbol and plan.match_symbol.strip():
-            pattern = plan.match_symbol.strip().upper()
-            symbol = (order.symbol or "").upper()
-            if not fnmatch.fnmatch(symbol, pattern):
-                return False
-
-        # Side
-        if plan.match_side and plan.match_side != "BOTH":
-            if (order.side or "").upper() != plan.match_side.upper():
-                return False
-
-        # Portfolio
-        if plan.match_portfolio and plan.match_portfolio.strip():
-            pattern = plan.match_portfolio.strip().upper()
-            portfolio = (order.portfolio or "").upper()
-            if pattern not in portfolio:
-                return False
-
-        # Trader
-        if plan.match_trader and plan.match_trader.strip():
-            pattern = plan.match_trader.strip().upper()
-            trader = (order.trader or "").upper()
-            if pattern not in trader:
-                return False
-
-        # Exchange
-        if plan.match_exchange and plan.match_exchange.strip():
-            pattern = plan.match_exchange.strip().upper()
-            exchange = (order.exchange or "").upper()
-            if pattern not in exchange:
-                return False
-
-        # Currency: optional exact match
-        if plan.match_currency and plan.match_currency.strip():
-            plan_ccy = plan.match_currency.strip().upper()
-            order_ccy = (order.currency or "").strip().upper()
-            if plan_ccy != order_ccy:
-                return False
-
-        return True
+        return (
+            self._match_market(order, plan)
+            and self._match_symbol(order, plan)
+            and self._match_side(order, plan)
+            and self._match_contains(order.portfolio, plan.match_portfolio)
+            and self._match_contains(order.trader, plan.match_trader)
+            and self._match_contains(order.exchange, plan.match_exchange)
+            and self._match_currency(order, plan)
+        )
 
     # ------------------------------------------------------------------
     # Proposal generation

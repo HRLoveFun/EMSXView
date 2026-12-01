@@ -5,18 +5,18 @@ import {
   DEFAULT_FILTER_FORM_STATE,
   hasSavedCostViewConfig,
   loadCostViewConfig,
-  loadCostViewExportState,
   loadCostViewFilters,
   loadCostViewViewState,
   saveCostViewActiveTab,
   saveCostViewConfig,
-  saveCostViewExportState,
   saveCostViewFilters,
 } from './lib/storage';
+import { useCostViewExport } from './hooks/use-cost-view-export';
+import { useCostViewWorkspace } from './hooks/use-cost-view-workspace';
 import { mergeBackendThresholds } from './lib/thresholds';
 import { fetchAnomalyThresholds } from './services/api';
 import { applyCostViewClientFilters, buildWarningOnlyPage } from './lib/report-state';
-import { analyzeTca, analyzeTcaOrders, fetchAllFilteredOrders, type TcaOrderReport } from './services/api';
+import { analyzeTca, analyzeTcaOrders, fetchAllFilteredOrders } from './services/api';
 import type {
   CostViewConfig,
   CostViewFilterFormState,
@@ -24,8 +24,6 @@ import type {
   ExportFormat,
   ExportScope,
   TcaFilterPayload,
-  TcaReport,
-  TcaRouteSummary,
 } from './types';
 import { ExportDialog } from './components/ExportDialog';
 
@@ -90,16 +88,20 @@ export default function CostViewModule() {
   const [activeTab, setActiveTab] = useState<CostViewModuleTab>(() => loadCostViewViewState().activeTab);
   const [config, setConfig] = useState<CostViewConfig>(() => loadCostViewConfig());
   const [filterForm, setFilterForm] = useState<CostViewFilterFormState>(() => loadCostViewFilters());
-  const [report, setReport] = useState<TcaReport | null>(null);
-  const [orderReport, setOrderReport] = useState<TcaOrderReport | null>(null);
-  const [viewMode, setViewMode] = useState<'routes' | 'orders'>('routes');
-  const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
-  const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
-  const [exportState, setExportState] = useState(() => loadCostViewExportState());
-  const [selectedRoute, setSelectedRoute] = useState<TcaRouteSummary | null>(null);
-  const [fullResultReport, setFullResultReport] = useState<TcaReport | null>(null);
+  const {
+    report, setReport,
+    orderReport, setOrderReport,
+    viewMode, setViewMode,
+    error, setError,
+    isLoading, setIsLoading,
+    selectedRoute, setSelectedRoute,
+    fullResultReport, setFullResultReport,
+  } = useCostViewWorkspace();
+  const {
+    isExporting, setIsExporting,
+    isExportDialogOpen, setIsExportDialogOpen,
+    exportState, setExportState,
+  } = useCostViewExport();
   const hasLoadedInitialRef = useRef(false);
 
   useEffect(() => {
@@ -113,10 +115,6 @@ export default function CostViewModule() {
   useEffect(() => {
     saveCostViewConfig(config);
   }, [config]);
-
-  useEffect(() => {
-    saveCostViewExportState(exportState);
-  }, [exportState]);
 
   // 008: 首装（localStorage 无已存配置）时从后端拉取异常路由判定默认阈值，
   // 后端为唯一真相源；已有用户配置则保留，不覆盖。

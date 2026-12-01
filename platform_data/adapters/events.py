@@ -183,8 +183,10 @@ class EventRegimeAdapter:
         try:
             rows = conn.execute(
                 "SELECT event_type, severity, window_days, description FROM ref_macro_event_calendar "
-                "WHERE market_code = ? AND date(event_date, '-' || window_days || ' days') <= date(?) "
-                "AND date(event_date) >= date(?)",
+                # event_date 为 YYYY-MM-DD 且带 CHECK：直接比较可走
+                # (market_code, event_date) 索引；date() 只保留给逐行的窗口下界。
+                "WHERE market_code = ? AND event_date >= ? "
+                "AND date(event_date, '-' || window_days || ' days') <= ?",
                 (market, iso, iso),
             ).fetchall()
         finally:

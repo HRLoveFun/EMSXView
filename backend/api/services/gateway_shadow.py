@@ -107,6 +107,36 @@ def _is_placeholder_zero(value: Any) -> bool:
     return _is_numeric(value) and float(value) == 0.0
 
 
+def _blank_reason(value: Any, missing_reason: str, invalid_reason: str) -> Optional[str]:
+    """单侧无值归因：None → missing，占位 0.0 → invalid。"""
+    if value is None:
+        return missing_reason
+    if _is_placeholder_zero(value):
+        return invalid_reason
+    return None
+
+
+def _mismatch(reason: Optional[str], rel_diff: Optional[float] = None) -> dict:
+    return {"match": False, "rel_diff": rel_diff, "reason": reason}
+
+
+def _compare_numeric(direct: Any, gateway: Any, tolerance: float) -> dict:
+    direct_f, gateway_f = float(direct), float(gateway)
+    # NaN 不等于任何值（含自身）：两侧都 NaN 视为一致，单侧 NaN 视为不一致
+    if direct_f != direct_f or gateway_f != gateway_f:
+        same = direct_f != direct_f and gateway_f != gateway_f
+        return {"match": same, "rel_diff": None, "reason": None if same else "value_diff"}
+    scale = max(abs(direct_f), abs(gateway_f), 1e-12)
+    rel_diff = abs(direct_f - gateway_f) / scale
+    match = rel_diff <= tolerance
+    return {"match": match, "rel_diff": rel_diff, "reason": None if match else "value_diff"}
+
+
+def _compare_string(direct: str, gateway: str) -> dict:
+    match = direct.strip() == gateway.strip()
+    return {"match": match, "rel_diff": None, "reason": None if match else "value_diff"}
+
+
 def compare_value(direct: Any, gateway: Any, tolerance: float = DEFAULT_TOLERANCE) -> dict:
     """比较两侧取值，返回 `{match, rel_diff, reason}`（纯函数，单测覆盖）。
 
@@ -122,49 +152,24 @@ def compare_value(direct: Any, gateway: Any, tolerance: float = DEFAULT_TOLERANC
     # 「无值」= None 或占位 0.0。两侧都无值才算一致；单侧无值按该侧归因。
     # 注意「直连 0.0 vs 网关 None」两侧都无值但归因不同，不能并成一个分支：
     # 先判双侧 None（旧口径），再判双侧占位 0.0，最后才走单侧归因。
-    gateway_blank = gateway is None or _is_placeholder_zero(gateway)
-    direct_blank = direct is None or _is_placeholder_zero(direct)
-    if gateway is None and direct is None:
+    if direct is None and gateway is None:
         return {"match": True, "rel_diff": 0.0, "reason": None}
-    if _is_placeholder_zero(gateway) and _is_placeholder_zero(direct):
+    if _is_placeholder_zero(direct) and _is_placeholder_zero(gateway):
         return {"match": True, "rel_diff": 0.0, "reason": None}
-    if gateway_blank:
-        # None 沿用旧归因 gateway_missing；占位 0.0 单独记 gateway_invalid
-        return {
-            "match": False,
-            "rel_diff": None,
-            "reason": "gateway_missing" if gateway is None else "gateway_invalid",
-        }
-    if direct_blank:
-        return {
-            "match": False,
-            "rel_diff": None,
-            "reason": "direct_missing" if direct is None else "direct_invalid",
-        }
 
-    both_numeric = (
-        isinstance(direct, (int, float))
-        and isinstance(gateway, (int, float))
-        and not isinstance(direct, bool)
-        and not isinstance(gateway, bool)
-    )
-    if both_numeric:
-        direct_f, gateway_f = float(direct), float(gateway)
-        # NaN 不等于任何值（含自身）：两侧都 NaN 视为一致，单侧 NaN 视为不一致
-        if direct_f != direct_f or gateway_f != gateway_f:
-            same = direct_f != direct_f and gateway_f != gateway_f
-            return {"match": same, "rel_diff": None, "reason": None if same else "value_diff"}
-        scale = max(abs(direct_f), abs(gateway_f), 1e-12)
-        rel_diff = abs(direct_f - gateway_f) / scale
-        match = rel_diff <= tolerance
-        return {"match": match, "rel_diff": rel_diff, "reason": None if match else "value_diff"}
+    gateway_reason = _blank_reason(gateway, "gateway_missing", "gateway_invalid")
+    if gateway_reason is not None:
+        return _mismatch(gateway_reason)
+    direct_reason = _blank_reason(direct, "direct_missing", "direct_invalid")
+    if direct_reason is not None:
+        return _mismatch(direct_reason)
 
+    if _is_numeric(direct) and _is_numeric(gateway):
+        return _compare_numeric(direct, gateway, tolerance)
     if isinstance(direct, str) and isinstance(gateway, str):
-        match = direct.strip() == gateway.strip()
-        return {"match": match, "rel_diff": None, "reason": None if match else "value_diff"}
-
-    if type(direct) is not type(gateway) and not both_numeric:
-        return {"match": False, "rel_diff": None, "reason": "type_mismatch"}
+        return _compare_string(direct, gateway)
+    if type(direct) is not type(gateway):
+        return _mismatch("type_mismatch")
     match = direct == gateway
     return {"match": match, "rel_diff": None, "reason": None if match else "value_diff"}
 

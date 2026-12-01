@@ -337,6 +337,77 @@ class EMSXRequestHandler:
             logger.error(f"Error cancelling route {request_data.routeId}: {e}")
             raise HTTPException(500, f"Failed to cancel route: {str(e)}")
 
+    @staticmethod
+    def _modify_amount(request, request_data: ModifyRouteRequest, cached) -> None:
+        if request_data.amount is not None:
+            request.set("EMSX_AMOUNT", request_data.amount)
+            return
+        if cached:
+            request.set("EMSX_AMOUNT", cached.amount)
+            return
+        raise HTTPException(400, "Amount is required for route modification")
+
+    def _modify_order_type(
+        self, request, request_data: ModifyRouteRequest, cached,
+    ) -> tuple[str, str]:
+        order_type = self._normalize_emsx_order_type(
+            request_data.orderType or (cached.orderType if cached else "")
+        )
+        if order_type:
+            request.set("EMSX_ORDER_TYPE", order_type)
+        else:
+            raise HTTPException(400, "Order type is required for route modification")
+        cached_order_type = self._normalize_emsx_order_type(
+            cached.orderType if cached else ""
+        )
+        return order_type, cached_order_type
+
+    @staticmethod
+    def _modify_limit_price(
+        request, request_data: ModifyRouteRequest, order_type: str, cached_order_type: str,
+    ) -> None:
+        if "limitPrice" in request_data.model_fields_set:
+            request.set(
+                "EMSX_LIMIT_PRICE",
+                -99999 if request_data.limitPrice is None else request_data.limitPrice,
+            )
+            return
+        if (
+            cached_order_type
+            and order_type_uses_limit_price(cached_order_type)
+            and not order_type_uses_limit_price(order_type)
+        ):
+            request.set("EMSX_LIMIT_PRICE", -99999)
+
+    @staticmethod
+    def _modify_stop_price(
+        request, request_data: ModifyRouteRequest, order_type: str, cached_order_type: str,
+    ) -> None:
+        if "stopPrice" in request_data.model_fields_set:
+            request.set(
+                "EMSX_STOP_PRICE",
+                -1 if request_data.stopPrice is None else request_data.stopPrice,
+            )
+            return
+        if (
+            cached_order_type
+            and order_type_uses_stop_price(cached_order_type)
+            and not order_type_uses_stop_price(order_type)
+        ):
+            request.set("EMSX_STOP_PRICE", -1)
+
+    @staticmethod
+    def _validate_broker_change(request_data: ModifyRouteRequest, cached) -> None:
+        if not request_data.broker:
+            return
+        cached_broker = ((cached.broker if cached else "") or "").strip().upper()
+        if request_data.broker.strip().upper() != cached_broker:
+            raise HTTPException(
+                400,
+                "EMSX does not support changing the broker on an existing route. "
+                "Cancel this route and create a new route to the desired broker.",
+            )
+
     async def modify_route(self, request_data: ModifyRouteRequest) -> bool:
         try:
             request = self._req_service.createRequest("ModifyRouteEx")
@@ -347,61 +418,16 @@ class EMSXRequestHandler:
             with self._subscription_engine.data_lock:
                 cached = self._subscription_engine.routes.get(route_key)
 
-            if request_data.amount is not None:
-                request.set("EMSX_AMOUNT", request_data.amount)
-            elif cached:
-                request.set("EMSX_AMOUNT", cached.amount)
-            else:
-                raise HTTPException(400, "Amount is required for route modification")
-
-            order_type = self._normalize_emsx_order_type(
-                request_data.orderType or (cached.orderType if cached else "")
-            )
-            if order_type:
-                request.set("EMSX_ORDER_TYPE", order_type)
-            else:
-                raise HTTPException(400, "Order type is required for route modification")
-            cached_order_type = self._normalize_emsx_order_type(
-                cached.orderType if cached else ""
-            )
+            self._modify_amount(request, request_data, cached)
+            order_type, cached_order_type = self._modify_order_type(request, request_data, cached)
 
             tif = request_data.tif or (cached.tif if cached else "DAY")
             request.set("EMSX_TIF", tif)
 
-            limit_price_provided = "limitPrice" in request_data.model_fields_set
-            stop_price_provided = "stopPrice" in request_data.model_fields_set
-            if limit_price_provided:
-                request.set(
-                    "EMSX_LIMIT_PRICE",
-                    -99999 if request_data.limitPrice is None else request_data.limitPrice,
-                )
-            elif (
-                cached_order_type
-                and order_type_uses_limit_price(cached_order_type)
-                and not order_type_uses_limit_price(order_type)
-            ):
-                request.set("EMSX_LIMIT_PRICE", -99999)
+            self._modify_limit_price(request, request_data, order_type, cached_order_type)
+            self._modify_stop_price(request, request_data, order_type, cached_order_type)
+            self._validate_broker_change(request_data, cached)
 
-            if stop_price_provided:
-                request.set(
-                    "EMSX_STOP_PRICE",
-                    -1 if request_data.stopPrice is None else request_data.stopPrice,
-                )
-            elif (
-                cached_order_type
-                and order_type_uses_stop_price(cached_order_type)
-                and not order_type_uses_stop_price(order_type)
-            ):
-                request.set("EMSX_STOP_PRICE", -1)
-
-            if request_data.broker:
-                cached_broker = (cached.broker if cached else "") or ""
-                if request_data.broker.strip().upper() != cached_broker.strip().upper():
-                    raise HTTPException(
-                        400,
-                        "EMSX does not support changing the broker on an existing route. "
-                        "Cancel this route and create a new route to the desired broker.",
-                    )
             if request_data.exchangeDestination:
                 request.set("EMSX_EXCHANGE_DESTINATION", request_data.exchangeDestination)
             if request_data.notes:
