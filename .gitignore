@@ -105,6 +105,10 @@ scripts/reports/cleanup/
 CostView/data/
 /data/
 backend/api/data/
+# backend/api/data/ 只放**生成/运行时**产物（broker_algorithms.json 刷新缓存、
+# market_broker_mapping.json 运行时状态、fills/ 等）。手工维护的配置真相源在
+# backend/api/config/（入库）；data/ 下的同名文件视为运维覆盖层，优先于 config/。
+# 见 docs/spec/config-vs-generated-data.md。
 # --- 迁移数据目录（带时间戳 data.migrated.<ts>，运行产物，勿入版本库；数据应外置 D:\db） ---
 CostView/data.migrated.*/
 

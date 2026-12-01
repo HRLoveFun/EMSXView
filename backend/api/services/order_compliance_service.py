@@ -134,6 +134,20 @@ def _broker_algorithms_path() -> Path:
     return Path(__file__).resolve().parent.parent / "data" / "broker_algorithms.json"
 
 
+def _manual_config_path(filename: str) -> Path:
+    """手工配置路径：`backend/api/config/`（入库真相源）优先，`data/` 为运维覆盖层。
+
+    见 docs/spec/config-vs-generated-data.md。
+    """
+    from pathlib import Path
+
+    api_root = Path(__file__).resolve().parent.parent
+    override = api_root / "data" / filename
+    if override.exists():
+        return override
+    return api_root / "config" / filename
+
+
 def load_volume_cap_mapping(path: str | None = None) -> dict[str, str]:
     """券商 → volume cap 参数名映射（每券商 JSON 记录，hand_instruction 同款）。
 
@@ -164,9 +178,7 @@ def load_volume_cap_mapping(path: str | None = None) -> dict[str, str]:
             logger.warning("broker_algorithms.json 解析失败，回落手工映射", exc_info=True)
 
     # ② 手工记录（与 broker_hand_instruction.json 同款模式）
-    record_path = path or str(
-        Path(__file__).resolve().parent.parent / "data" / "broker_volume_cap_params.json"
-    )
+    record_path = path or str(_manual_config_path("broker_volume_cap_params.json"))
     if Path(record_path).exists():
         try:
             record = json.loads(Path(record_path).read_text(encoding="utf-8"))

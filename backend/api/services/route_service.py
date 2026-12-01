@@ -23,26 +23,40 @@ ROUTABLE_STATUSES = frozenset({"NEW", "ASSIGN", "WORKING", "PARTIAL", "SENT", "Q
 LIMIT_PRICE_RESET_SENTINEL = -99999
 STOP_PRICE_RESET_SENTINEL = -1
 
-# Per-broker EMSX_HAND_INSTRUCTION defaults — loaded once from JSON config
-_HI_CONFIG_PATH = Path(__file__).resolve().parent.parent / "data" / "broker_hand_instruction.json"
+# Per-broker EMSX_HAND_INSTRUCTION defaults — loaded once from JSON config.
+# 手工配置（入库真相源）在 `backend/api/config/`；`data/` 下同名文件为运维覆盖层
+# （git-ignored，不随代码分发），存在即优先。见 docs/spec/config-vs-generated-data.md。
+_HI_CONFIG_DIRS = (
+    Path(__file__).resolve().parent.parent / "data",
+    Path(__file__).resolve().parent.parent / "config",
+)
 _hand_instruction_map: dict[str, str] = {}
+
+
+def _hand_instruction_config_path() -> Path | None:
+    for directory in _HI_CONFIG_DIRS:
+        candidate = directory / "broker_hand_instruction.json"
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def _load_hand_instruction_map() -> dict[str, str]:
     try:
-        if _HI_CONFIG_PATH.exists():
-            with _HI_CONFIG_PATH.open("r", encoding="utf-8") as f:
+        config_path = _hand_instruction_config_path()
+        if config_path is not None:
+            with config_path.open("r", encoding="utf-8") as f:
                 raw = json.load(f)
             return {k.strip().upper(): str(v).strip() for k, v in raw.items() if k[0] != "_" and v}
         else:
             logger.warning(
-                "EMSX_HAND_INSTRUCTION config file not found: %s — all brokers will default to 'ANY'",
-                _HI_CONFIG_PATH,
+                "EMSX_HAND_INSTRUCTION config file not found in %s — all brokers will default to 'ANY'",
+                _HI_CONFIG_DIRS,
             )
     except (OSError, json.JSONDecodeError):
         logger.error(
             "Failed to load EMSX_HAND_INSTRUCTION config from %s — all brokers will default to 'ANY'",
-            _HI_CONFIG_PATH,
+            _HI_CONFIG_DIRS,
             exc_info=True,
         )
     return {}
@@ -59,7 +73,7 @@ def _resolve_hand_instruction(broker: str) -> str:
         "Broker '%s' not found in EMSX_HAND_INSTRUCTION config (%s) — defaulting to 'ANY'. "
         "Edit the JSON file to add an entry for this broker.",
         key,
-        _HI_CONFIG_PATH,
+        _hand_instruction_config_path() or _HI_CONFIG_DIRS,
     )
     return "ANY"
 
