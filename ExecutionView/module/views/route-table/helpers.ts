@@ -81,12 +81,12 @@ export function sortRoutes(routes: Route[], config: SortConfig): Route[] {
   });
 }
 
-interface RouteSubGroup {
+export interface RouteSubGroup {
   key: string;
   routes: Route[];
 }
 
-interface RouteGroup {
+export interface RouteGroup {
   key: string;
   routes: Route[];
   subGroups: RouteSubGroup[] | null;

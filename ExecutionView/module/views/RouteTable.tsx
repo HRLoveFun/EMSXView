@@ -1,30 +1,17 @@
-import { useState, useCallback, useMemo, useEffect, useRef, Fragment } from 'react';
-import {
-  ArrowUpDown,
-  ArrowUp,
-  ArrowDown,
-  AlertCircle,
-  Layers,
-  ChevronDown,
-  ChevronRight,
-  RotateCcw,
-} from 'lucide-react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ROUTE_GROUP_BY_OPTIONS, ROUTE_GROUP_BY_LABELS, type RouteGroupByValue } from '@execution/lib';
-import { TextFilterPopover } from '@execution/components/filters/TextFilterPopover';
-import { MultiSelectFilterPopover } from '@execution/components/filters/MultiSelectFilterPopover';
-import { CancelRouteDialog } from '@execution/components/cancel-route-dialog';
-import { UnifiedModifyRouteDialog } from '@execution/components/unified-modify-route-dialog';
-import { RateDiagnosticDialog } from '@execution/components/rate-diagnostic-dialog';
-import { BatchCancelDialog, BatchModifyDialog } from '@execution/components/batch-operation-dialogs';
-import type { Route, CancelRouteRequest, ModifyRouteRequest } from '@execution/types'
-import { TOTAL_COLS, STABLE_ROUTE_STATUSES, filterRoutes, sortRoutes, groupRoutes,
-  type GroupConfig, type GroupLevel, type SortConfig, type SortField } from './route-table/helpers';
+import type { Route, CancelRouteRequest, ModifyRouteRequest } from '@execution/types';
+import { groupRoutes, sortRoutes, type GroupConfig, type GroupLevel, type SortConfig, type SortField } from './route-table/helpers';
 import { RouteTableRow } from './route-table/route-row';
-import { SubGroupHeader } from './route-table/group-header';
-
+import { useRouteFilters } from './route-table/use-route-filters';
+import { useRouteSelection } from './route-table/use-route-selection';
+import { useRouteReplaceTracking } from './route-table/use-route-replace-tracking';
+import { RouteToolbar } from './route-table/route-toolbar';
+import { RouteTableHeader } from './route-table/route-table-header';
+import { RouteTableBody } from './route-table/route-table-body';
+import { RouteTableFooter } from './route-table/route-table-footer';
+import { RouteDialogs } from './route-table/route-dialogs';
 
 interface RouteTableProps {
   routes: Route[];
@@ -35,124 +22,21 @@ interface RouteTableProps {
   onRefresh?: () => Promise<void>;
 }
 
-
 export function RouteTable({ routes, isLoading, currentTrader, onCancelRoute, onModifyRoute, onRefresh }: RouteTableProps) {
   const [sortConfig, setSortConfig] = useState<SortConfig>({ field: 'sequence', direction: 'desc' });
   // Default: group by exchange, subgroup by ticker
   const [groupConfig, setGroupConfig] = useState<GroupConfig>({ primary: 'exchange', secondary: 'ticker' });
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
-  const [statusFilter, setStatusFilter] = useState<string[]>([]);
-  const [statusFilterMode, setStatusFilterMode] = useState<'include' | 'exclude'>('include');
-  const [brokerFilter, setBrokerFilter] = useState<string[]>([]);
-  const [brokerFilterMode, setBrokerFilterMode] = useState<'include' | 'exclude'>('include');
-  const [traderFilter, setTraderFilter] = useState<string[]>([]);
-  const [traderFilterMode, setTraderFilterMode] = useState<'include' | 'exclude'>('include');
-  const [tickerFilter, setTickerFilter] = useState('');
 
-  // Optimistic "replacing" set — marked immediately after a modify is submitted so the
-  // UI does not appear silently disabled during the brief window before Bloomberg pushes
-  // the CXLRPRQ/CXLREP transition. Entries are cleared automatically once the route
-  // reaches a stable status, or after a 6s safety timeout.
-  const [rawReplacingRouteIds, setReplacingRouteIds] = useState<Set<string>>(new Set());
-  // Pending poll timers keyed by route id so we can cancel remaining polls once a
-  // stable status has been observed. Avoids redundant REST calls after the route
-  // is already settled.
-  const pollTimersRef = useRef<Map<string, number[]>>(new Map());
-
-  const cancelPollsFor = useCallback((routeId: string) => {
-    const timers = pollTimersRef.current.get(routeId);
-    if (timers) {
-      timers.forEach(id => window.clearTimeout(id));
-      pollTimersRef.current.delete(routeId);
-    }
-  }, []);
-
-  const markReplacing = useCallback((routeId: string) => {
-    setReplacingRouteIds(prev => {
-      const next = new Set(prev);
-      next.add(routeId);
-      return next;
-    });
-    // Cancel any in-flight polls from a prior modify for the same route.
-    cancelPollsFor(routeId);
-    // Active polling — Bloomberg completes CxlRprQ -> CxlRep -> WORKING in ~200ms.
-    // Schedule staged REST refreshes so the post-replace status appears within one
-    // second. Each timer is tracked so we can stop the remaining polls the moment
-    // the route reaches a stable status.
-    const timers: number[] = [];
-    [300, 900, 2000, 4000].forEach((delay) => {
-      const id = window.setTimeout(() => {
-        if (onRefresh) void onRefresh();
-      }, delay);
-      timers.push(id);
-    });
-    // Safety: drop the optimistic flag after 6s even if nothing cleared it.
-    const safetyId = window.setTimeout(() => {
-      setReplacingRouteIds(prev => {
-        if (!prev.has(routeId)) return prev;
-        const next = new Set(prev);
-        next.delete(routeId);
-        return next;
-      });
-      pollTimersRef.current.delete(routeId);
-    }, 6000);
-    timers.push(safetyId);
-    pollTimersRef.current.set(routeId, timers);
-  }, [onRefresh, cancelPollsFor]);
-
-  // 「已收敛」的乐观标记在读侧派生（route 达到稳定态即视为清除），
-  // 取代原先在 effect 内同步 setState 修剪 —— 避免级联渲染，语义等价
-  const replacingRouteIds = useMemo(
-    () => new Set([...rawReplacingRouteIds].filter((id) => {
-      const r = routes.find((x) => x.id === id);
-      return !r || !STABLE_ROUTE_STATUSES.has(r.status);
-    })),
-    [rawReplacingRouteIds, routes],
-  );
-
-  // Auto-clear the optimistic flag once a route reaches a stable (non-transient)
-  // status, AND cancel any remaining polls for that route。
-  // 本 effect 只做「定时器清理」这类外部副作用（不 setState，避免级联渲染）。
-  useEffect(() => {
-    if (replacingRouteIds.size === 0) return;
-    const toClear: string[] = [];
-    for (const r of routes) {
-      if (replacingRouteIds.has(r.id) && STABLE_ROUTE_STATUSES.has(r.status)) toClear.push(r.id);
-    }
-    if (toClear.length === 0) return;
-    toClear.forEach(id => cancelPollsFor(id));
-  }, [routes, replacingRouteIds, cancelPollsFor]);
-
-  // Cleanup timers on unmount to avoid leaks
-  useEffect(() => {
-    const pending = pollTimersRef.current;
-    return () => {
-      pending.forEach(timers => timers.forEach(id => window.clearTimeout(id)));
-      pending.clear();
-    };
-  }, []);
+  const filters = useRouteFilters(routes);
+  const selection = useRouteSelection();
+  const { replacingRouteIds, markReplacing } = useRouteReplaceTracking(routes, onRefresh);
 
   // Dialog states
   const [selectedRoute, setSelectedRoute] = useState<Route | null>(null);
   const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
   const [isModifyDialogOpen, setIsModifyDialogOpen] = useState(false);
   const [isRateDiagnosticOpen, setIsRateDiagnosticOpen] = useState(false);
-
-  // ---------- Batch selection ----------
-  // A set of route.id for routes the user has checked for batch operations.
-  const [selectedRouteIds, setSelectedRouteIds] = useState<Set<string>>(new Set());
-  const [isBatchCancelOpen, setIsBatchCancelOpen] = useState(false);
-  const [isBatchModifyOpen, setIsBatchModifyOpen] = useState(false);
-
-  const toggleRouteSelection = useCallback((routeId: string) => {
-    setSelectedRouteIds(prev => {
-      const next = new Set(prev);
-      if (next.has(routeId)) next.delete(routeId); else next.add(routeId);
-      return next;
-    });
-  }, []);
-
-  const clearSelection = useCallback(() => setSelectedRouteIds(new Set()), []);
 
   const toggleGroup = useCallback((key: string) => {
     setExpandedGroups(prev => {
@@ -163,11 +47,8 @@ export function RouteTable({ routes, isLoading, currentTrader, onCancelRoute, on
     });
   }, []);
 
-  const handleGroupByChange = useCallback((level: GroupLevel, value: RouteGroupByValue) => {
-    setGroupConfig(prev => ({
-      ...prev,
-      [level]: value,
-    }));
+  const handleGroupByChange = useCallback((level: GroupLevel, value: string) => {
+    setGroupConfig(prev => ({ ...prev, [level]: value }) as GroupConfig);
     setExpandedGroups(new Set());
   }, []);
 
@@ -178,55 +59,9 @@ export function RouteTable({ routes, isLoading, currentTrader, onCancelRoute, on
     }));
   }, []);
 
-  // Filtered routes with include/exclude mode for status
-  const filteredRoutes = useMemo(
-    () => filterRoutes(routes, {
-      status: statusFilter,
-      statusMode: statusFilterMode,
-      broker: brokerFilter,
-      brokerMode: brokerFilterMode,
-      trader: traderFilter,
-      traderMode: traderFilterMode,
-      ticker: tickerFilter,
-    }),
-    [routes, statusFilter, statusFilterMode, brokerFilter, brokerFilterMode, traderFilter, traderFilterMode, tickerFilter],
-  );
-
-  const sortedRoutes = useMemo(() => sortRoutes(filteredRoutes, sortConfig), [filteredRoutes, sortConfig]);
-
-  // Two-level grouping
+  const sortedRoutes = useMemo(() => sortRoutes(filters.filteredRoutes, sortConfig), [filters.filteredRoutes, sortConfig]);
   const groupedRoutes = useMemo(() => groupRoutes(sortedRoutes, groupConfig), [sortedRoutes, groupConfig]);
 
-  const getSortIcon = (field: SortField) => {
-    if (sortConfig.field !== field) {
-      return <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground/50" />;
-    }
-    return sortConfig.direction === 'asc'
-      ? <ArrowUp className="h-3.5 w-3.5 text-primary" />
-      : <ArrowDown className="h-3.5 w-3.5 text-primary" />;
-  };
-
-  const hasActiveFilters = statusFilter.length > 0 || brokerFilter.length > 0 || traderFilter.length > 0 || !!tickerFilter;
-
-  // Get unique values from current routes for filters
-  const availableStatuses = useMemo(() => {
-    const statuses = new Set(routes.map(r => r.status).filter(Boolean));
-    return Array.from(statuses).sort();
-  }, [routes]);
-
-  const availableBrokers = useMemo(() => {
-    const brokers = new Set(routes.map(r => r.broker).filter(Boolean));
-    return Array.from(brokers).sort();
-  }, [routes]);
-
-  const availableTraders = useMemo(() => {
-    const traders = new Set(routes.map(r => r.trader).filter(Boolean));
-    return Array.from(traders).sort();
-  }, [routes]);
-
-  // Shared filter components in components/filters/
-
-  // Action handlers
   // Per-route in-flight guard: a user double-clicking "Cancel Route" while
   // the network is slow would otherwise dispatch the request twice. The
   // second call wastes a round-trip and emits a duplicate "already
@@ -260,8 +95,8 @@ export function RouteTable({ routes, isLoading, currentTrader, onCancelRoute, on
         route={route}
         effectiveRoute={effectiveRoute}
         currentTrader={currentTrader}
-        selected={selectedRouteIds.has(route.id)}
-        onToggleSelection={toggleRouteSelection}
+        selected={selection.selectedRouteIds.has(route.id)}
+        onToggleSelection={selection.toggleRouteSelection}
         onCancel={(r) => { setSelectedRoute(r); setIsCancelDialogOpen(true); }}
         onModify={(r) => { setSelectedRoute(r); setIsModifyDialogOpen(true); }}
       />
@@ -274,365 +109,86 @@ export function RouteTable({ routes, isLoading, currentTrader, onCancelRoute, on
   return (
     <TooltipProvider>
       <div className="bg-card border border-border rounded-lg overflow-hidden flex flex-col h-full min-h-0">
-        {/* Group-by bar with primary and secondary grouping */}
-        <div className="border-b border-border px-4 py-1.5 bg-secondary/30 flex items-center gap-3 text-xs text-muted-foreground shrink-0">
-          <Layers className="h-3.5 w-3.5" />
-          <span>Group by</span>
-          {/* Primary group */}
-          <Select value={groupConfig.primary} onValueChange={(v) => handleGroupByChange('primary', v as RouteGroupByValue)}>
-            <SelectTrigger className="h-6 text-xs w-28 border-0 bg-transparent focus:ring-0 p-0">
-              <SelectValue placeholder="Primary..." />
-            </SelectTrigger>
-            <SelectContent>
-              {ROUTE_GROUP_BY_OPTIONS.map(opt => (
-                <SelectItem key={opt.value} value={opt.value} className="text-xs">{opt.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <span className="text-muted-foreground/50">then</span>
-          {/* Secondary group */}
-          <Select value={groupConfig.secondary} onValueChange={(v) => handleGroupByChange('secondary', v as RouteGroupByValue)}>
-            <SelectTrigger className="h-6 text-xs w-28 border-0 bg-transparent focus:ring-0 p-0">
-              <SelectValue placeholder="Secondary..." />
-            </SelectTrigger>
-            <SelectContent>
-              {ROUTE_GROUP_BY_OPTIONS.map(opt => (
-                <SelectItem key={opt.value} value={opt.value} className="text-xs">{opt.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {hasActiveFilters && (
-            <button
-              onClick={() => { setStatusFilter([]); setBrokerFilter([]); setTraderFilter([]); setTickerFilter(''); }}
-              className="ml-auto flex items-center gap-1 text-primary hover:underline"
-            >
-              <RotateCcw className="h-3 w-3" />Reset filters
-            </button>
-          )}
-          <button
-            onClick={() => setIsRateDiagnosticOpen(true)}
-            className={`${hasActiveFilters ? '' : 'ml-auto'} flex items-center gap-1 text-xs px-2 py-0.5 border border-border rounded hover:bg-secondary transition-colors`}
-            title="Diagnose routes with missing strategy Rate field"
-          >
-            Diagnose Rate
-          </button>
-        </div>
-
-        {/* Batch action bar — visible only when at least one route is selected */}
-        {selectedRouteIds.size > 0 && (
-          <div className="flex items-center gap-3 px-3 py-1.5 bg-primary/5 border-t border-b border-primary/20 text-xs">
-            <span className="font-semibold text-primary">
-              {selectedRouteIds.size} route{selectedRouteIds.size === 1 ? '' : 's'} selected
-            </span>
-            {hasModifyCapability && (
-              <>
-                <button
-                  onClick={() => setIsBatchModifyOpen(true)}
-                  className="px-2 py-0.5 rounded border border-primary/40 bg-primary/10 hover:bg-primary/20 transition-colors"
-                  title="Apply the same modification to all selected routes"
-                >
-                  Batch Modify…
-                </button>
-                <button
-                  onClick={() => setIsBatchCancelOpen(true)}
-                  className="px-2 py-0.5 rounded border border-destructive/40 bg-destructive/10 hover:bg-destructive/20 text-destructive transition-colors"
-                  title="Cancel all selected routes"
-                >
-                  Batch Cancel…
-                </button>
-              </>
-            )}
-            <button onClick={clearSelection} className="ml-auto text-muted-foreground hover:text-foreground">
-              Clear selection
-            </button>
-          </div>
-        )}
+        <RouteToolbar
+          groupConfig={groupConfig}
+          onGroupByChange={handleGroupByChange}
+          hasActiveFilters={filters.hasActiveFilters}
+          onResetFilters={filters.clearFilters}
+          onDiagnose={() => setIsRateDiagnosticOpen(true)}
+          selectedCount={selection.selectedRouteIds.size}
+          hasModifyCapability={hasModifyCapability}
+          onBatchModify={() => selection.setIsBatchModifyOpen(true)}
+          onBatchCancel={() => selection.setIsBatchCancelOpen(true)}
+          onClearSelection={selection.clearSelection}
+        />
 
         <ScrollArea className="flex-1 min-h-0">
           <div className="text-[10px] text-muted-foreground/60 px-3 py-0.5 italic" aria-hidden="true">
             ↔ scroll horizontally for more columns (Shift + mouse wheel)
           </div>
           <table className="trading-table min-w-max">
-            <thead className="sticky top-0 z-10">
-              <tr>
-                {/* Select-all checkbox */}
-                <th className="w-8 text-center">
-                  <input
-                    type="checkbox"
-                    aria-label="Select all visible routes"
-                    checked={filteredRoutes.length > 0 && filteredRoutes.every(r => selectedRouteIds.has(r.id))}
-                    ref={(el) => {
-                      if (el) {
-                        const someSelected = filteredRoutes.some(r => selectedRouteIds.has(r.id));
-                        const allSelected = filteredRoutes.length > 0 && filteredRoutes.every(r => selectedRouteIds.has(r.id));
-                        el.indeterminate = someSelected && !allSelected;
-                      }
-                    }}
-                    onChange={(e) => {
-                      if (e.target.checked) {
-                        setSelectedRouteIds(new Set(filteredRoutes.map(r => r.id)));
-                      } else {
-                        clearSelection();
-                      }
-                    }}
-                  />
-                </th>
-                {/* Actions */}
-                <th className="w-10 text-center">Actions</th>
-                {/* Order# */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('sequence')}>
-                  <div className="flex items-center gap-1">Order#{getSortIcon('sequence')}</div>
-                </th>
-                {/* Route# */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('routeId')}>
-                  <div className="flex items-center gap-1">Route#{getSortIcon('routeId')}</div>
-                </th>
-                {/* Ticker */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors">
-                  <div className="flex items-center gap-1">
-                    <span onClick={() => handleSort('ticker')}>Ticker{getSortIcon('ticker')}</span>
-                    <TextFilterPopover value={tickerFilter} onChange={setTickerFilter} placeholder="Filter ticker..." />
-                  </div>
-                </th>
-                {/* Exchange */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('exchange')}>
-                  <div className="flex items-center gap-1">Exchange{getSortIcon('exchange')}</div>
-                </th>
-                {/* Side */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('side')}>
-                  <div className="flex items-center gap-1">Side{getSortIcon('side')}</div>
-                </th>
-                {/* Status */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors">
-                  <div className="flex items-center gap-1">
-                    <span onClick={() => handleSort('status')}>Status{getSortIcon('status')}</span>
-                    <MultiSelectFilterPopover label="status" options={availableStatuses} selected={statusFilter} onChange={setStatusFilter} mode={statusFilterMode} onModeChange={setStatusFilterMode} />
-                  </div>
-                </th>
-                {/* Type */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('orderType')}>
-                  <div className="flex items-center gap-1">Type{getSortIcon('orderType')}</div>
-                </th>
-                {/* Qty */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors text-right" onClick={() => handleSort('amount')}>
-                  <div className="flex items-center justify-end gap-1">Qty{getSortIcon('amount')}</div>
-                </th>
-                {/* %Filled */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors text-right">
-                  <div className="flex items-center justify-end gap-1">%Filled</div>
-                </th>
-                {/* Filled */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors text-right" onClick={() => handleSort('filled')}>
-                  <div className="flex items-center justify-end gap-1">Filled{getSortIcon('filled')}</div>
-                </th>
-                {/* Working */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors text-right" onClick={() => handleSort('working')}>
-                  <div className="flex items-center justify-end gap-1">Working{getSortIcon('working')}</div>
-                </th>
-                {/* Avg Px */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors text-right" onClick={() => handleSort('avgPrice')}>
-                  <div className="flex items-center justify-end gap-1">Avg Px{getSortIcon('avgPrice')}</div>
-                </th>
-                {/* Limit Px */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors text-right" onClick={() => handleSort('limitPrice')}>
-                  <div className="flex items-center justify-end gap-1">Limit Px{getSortIcon('limitPrice')}</div>
-                </th>
-                {/* Last Px */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors text-right" onClick={() => handleSort('lastPrice')}>
-                  <div className="flex items-center justify-end gap-1">Last Px{getSortIcon('lastPrice')}</div>
-                </th>
-                {/* Last Shr */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors text-right" onClick={() => handleSort('lastShares')}>
-                  <div className="flex items-center justify-end gap-1">Last Shr{getSortIcon('lastShares')}</div>
-                </th>
-                {/* Broker */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors">
-                  <div className="flex items-center gap-1">
-                    <span onClick={() => handleSort('broker')}>Broker{getSortIcon('broker')}</span>
-                    <MultiSelectFilterPopover label="broker" options={availableBrokers} selected={brokerFilter} onChange={setBrokerFilter} mode={brokerFilterMode} onModeChange={setBrokerFilterMode} />
-                  </div>
-                </th>
-                {/* Trader */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors">
-                  <div className="flex items-center gap-1">
-                    <span onClick={() => handleSort('trader')}>Trader{getSortIcon('trader')}</span>
-                    <MultiSelectFilterPopover label="trader" options={availableTraders} selected={traderFilter} onChange={setTraderFilter} mode={traderFilterMode} onModeChange={setTraderFilterMode} />
-                  </div>
-                </th>
-                {/* Strategy */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('strategyType')}>
-                  <div className="flex items-center gap-1">Strategy{getSortIcon('strategyType')}</div>
-                </th>
-                {/* Strat Params */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('strategyPartRate1')}>
-                  <div className="flex items-center gap-1">Strat Params{getSortIcon('strategyPartRate1')}</div>
-                </th>
-                {/* Slice */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('sliceIndex')}>
-                  <div className="flex items-center gap-1">Slice{getSortIcon('sliceIndex')}</div>
-                </th>
-                {/* Slice Status */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('sliceStatus')}>
-                  <div className="flex items-center gap-1">Slice Status{getSortIcon('sliceStatus')}</div>
-                </th>
-                {/* Schedule */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('scheduledStart')}>
-                  <div className="flex items-center gap-1">Schedule{getSortIcon('scheduledStart')}</div>
-                </th>
-                {/* Notes */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('notes')}>
-                  <div className="flex items-center gap-1">Notes{getSortIcon('notes')}</div>
-                </th>
-                {/* Reason */}
-                <th className="cursor-pointer hover:bg-secondary/70 transition-colors" onClick={() => handleSort('reasonCode')}>
-                  <div className="flex items-center gap-1">Reason{getSortIcon('reasonCode')}</div>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading && filteredRoutes.length === 0 ? (
-                <tr>
-                  <td colSpan={TOTAL_COLS} className="text-center py-12 text-muted-foreground">
-                    <div className="flex flex-col items-center gap-2">
-                      <AlertCircle className="h-8 w-8 opacity-40" />
-                      <span className="text-sm">Loading routes...</span>
-                    </div>
-                  </td>
-                </tr>
-              ) : filteredRoutes.length === 0 ? (
-                <tr>
-                  <td colSpan={TOTAL_COLS} className="text-center py-12 text-muted-foreground">
-                    <div className="flex flex-col items-center gap-2">
-                      <AlertCircle className="h-8 w-8 opacity-40" />
-                      <span className="text-sm">No routes found matching your criteria</span>
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                groupedRoutes.map(group => (
-                  <Fragment key={group.key}>
-                    {/* Primary group header */}
-                    {groupConfig.primary !== 'none' && (
-                      <tr
-                        className="bg-secondary/40 border-y border-border/60 cursor-pointer select-none"
-                        onClick={() => toggleGroup(group.key)}
-                      >
-                        <td colSpan={TOTAL_COLS} className="px-4 py-1.5 text-xs font-semibold">
-                          <div className="flex items-center gap-1.5">
-                            {expandedGroups.has(group.key)
-                              ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                              : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
-                            <span className="text-primary">{ROUTE_GROUP_BY_LABELS[groupConfig.primary]}:</span>{' '}
-                            {group.key}
-                            <span className="ml-2 text-muted-foreground/60">
-                              ({group.subGroups 
-                                ? group.subGroups.reduce((sum, sg) => sum + sg.routes.length, 0)
-                                : group.routes.length
-                              })
-                            </span>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                    {/* Secondary groups or direct rows */}
-                    {(groupConfig.primary === 'none' || expandedGroups.has(group.key)) && (
-                      group.subGroups ? (
-                        group.subGroups.map(subGroup => (
-                          <Fragment key={`${group.key}-${subGroup.key}`}>
-                            <SubGroupHeader
-                              primaryKey={group.key}
-                              subKey={subGroup.key}
-                              subRoutes={subGroup.routes}
-                              isExpanded={expandedGroups.has(`${group.key}-${subGroup.key}`)}
-                              secondary={groupConfig.secondary}
-                              onToggle={toggleGroup}
-                            />
-                            {(expandedGroups.has(`${group.key}-${subGroup.key}`)) && subGroup.routes.map(renderRow)}
-                          </Fragment>
-                        ))
-                      ) : (
-                        group.routes.map(renderRow)
-                      )
-                    )}
-                  </Fragment>
-                ))
-              )}
-            </tbody>
+            <RouteTableHeader
+              filteredRoutes={filters.filteredRoutes}
+              selectedRouteIds={selection.selectedRouteIds}
+              onSelectAll={selection.selectAll}
+              onClearSelection={selection.clearSelection}
+              sortConfig={sortConfig}
+              onSort={handleSort}
+              filters={filters.filters}
+              setStatus={filters.setStatus}
+              setStatusMode={filters.setStatusMode}
+              setBroker={filters.setBroker}
+              setBrokerMode={filters.setBrokerMode}
+              setTrader={filters.setTrader}
+              setTraderMode={filters.setTraderMode}
+              setTicker={filters.setTicker}
+              availableStatuses={filters.availableStatuses}
+              availableBrokers={filters.availableBrokers}
+              availableTraders={filters.availableTraders}
+            />
+            <RouteTableBody
+              isLoading={isLoading}
+              filteredRoutes={filters.filteredRoutes}
+              groupedRoutes={groupedRoutes}
+              groupConfig={groupConfig}
+              expandedGroups={expandedGroups}
+              onToggleGroup={toggleGroup}
+              renderRow={renderRow}
+            />
           </table>
         </ScrollArea>
 
-        {/* Table Footer */}
-        <div className="border-t border-border px-4 py-2 bg-secondary/30 flex items-center justify-between text-xs text-muted-foreground shrink-0">
-          <div className="flex items-center gap-3">
-            <span>Showing {filteredRoutes.length} of {routes.length} route{filteredRoutes.length !== 1 ? 's' : ''}</span>
-            {groupConfig.primary !== 'none' && (
-              <span className="text-primary">{groupedRoutes.length} group{groupedRoutes.length !== 1 ? 's' : ''}</span>
-            )}
-            {statusFilter.length > 0 && (
-              <span className={`text-xs ${statusFilterMode === 'exclude' ? 'text-destructive' : 'text-primary'}`}>
-                Status {statusFilterMode === 'include' ? '⊃' : '⊄'} [{statusFilter.join(', ')}]
-              </span>
-            )}
-            {brokerFilter.length > 0 && (
-              <span className={`text-xs ${brokerFilterMode === 'exclude' ? 'text-destructive' : 'text-primary'}`}>
-                Broker {brokerFilterMode === 'include' ? '⊃' : '⊄'} [{brokerFilter.join(', ')}]
-              </span>
-            )}
-            {traderFilter.length > 0 && (
-              <span className={`text-xs ${traderFilterMode === 'exclude' ? 'text-destructive' : 'text-primary'}`}>
-                Trader {traderFilterMode === 'include' ? '⊃' : '⊄'} [{traderFilter.join(', ')}]
-              </span>
-            )}
-          </div>
-        </div>
+        <RouteTableFooter
+          filteredCount={filters.filteredRoutes.length}
+          totalCount={routes.length}
+          groupConfig={groupConfig}
+          groupCount={groupedRoutes.length}
+          filters={filters.filters}
+        />
       </div>
 
-      {/* Modification Dialogs */}
-      {hasModifyCapability && (
-        <>
-          <CancelRouteDialog
-            route={selectedRoute}
-            open={isCancelDialogOpen}
-            onOpenChange={setIsCancelDialogOpen}
-            onConfirm={handleCancel}
-          />
-          {/* key: 打开 / 切换路由时重挂载 → 修改表单回到该路由的原值 */}
-          <UnifiedModifyRouteDialog
-            key={`${selectedRoute?.id ?? 'none'}:${isModifyDialogOpen}`}
-            route={selectedRoute}
-            open={isModifyDialogOpen}
-            onOpenChange={setIsModifyDialogOpen}
-            onSubmit={async (req) => {
-              if (!onModifyRoute) return;
-              await onModifyRoute(req);
-              if (selectedRoute) markReplacing(selectedRoute.id);
-              if (onRefresh) await onRefresh();
-            }}
-          />
-        </>
-      )}
-      <RateDiagnosticDialog open={isRateDiagnosticOpen} onOpenChange={setIsRateDiagnosticOpen} />
-
-      {/* Batch operation dialogs */}
-      {hasModifyCapability && (
-        <>
-          <BatchCancelDialog
-            routes={filteredRoutes.filter(r => selectedRouteIds.has(r.id))}
-            open={isBatchCancelOpen}
-            onOpenChange={setIsBatchCancelOpen}
-            onSubmit={async (req) => { if (onCancelRoute) await onCancelRoute(req); }}
-            onEachSubmitted={(r) => markReplacing(r.id)}
-            onComplete={async () => { clearSelection(); if (onRefresh) await onRefresh(); }}
-          />
-          <BatchModifyDialog
-            routes={filteredRoutes.filter(r => selectedRouteIds.has(r.id))}
-            open={isBatchModifyOpen}
-            onOpenChange={setIsBatchModifyOpen}
-            onEachSubmitted={(r) => markReplacing(r.id)}
-            onComplete={async () => { clearSelection(); if (onRefresh) await onRefresh(); }}
-          />
-        </>
-      )}
+      <RouteDialogs
+        hasModifyCapability={hasModifyCapability}
+        selectedRoute={selectedRoute}
+        isCancelDialogOpen={isCancelDialogOpen}
+        onCancelDialogOpenChange={setIsCancelDialogOpen}
+        onCancel={handleCancel}
+        isModifyDialogOpen={isModifyDialogOpen}
+        onModifyDialogOpenChange={setIsModifyDialogOpen}
+        onModifyRoute={onModifyRoute}
+        markReplacing={markReplacing}
+        onRefresh={onRefresh}
+        isRateDiagnosticOpen={isRateDiagnosticOpen}
+        onRateDiagnosticOpenChange={setIsRateDiagnosticOpen}
+        filteredRoutes={filters.filteredRoutes}
+        selectedRouteIds={selection.selectedRouteIds}
+        isBatchCancelOpen={selection.isBatchCancelOpen}
+        onBatchCancelOpenChange={selection.setIsBatchCancelOpen}
+        isBatchModifyOpen={selection.isBatchModifyOpen}
+        onBatchModifyOpenChange={selection.setIsBatchModifyOpen}
+        onCancelRoute={onCancelRoute}
+        clearSelection={selection.clearSelection}
+      />
     </TooltipProvider>
   );
 }
