@@ -270,10 +270,18 @@ def _detect_component_bloat(rel: str, text: str) -> list[Finding]:
 
 
 def _is_exempt(rel: str) -> bool:
-    """前端检测豁免：入口 / 注册表 / 类型声明。"""
+    """前端检测豁免：入口 / 注册表 / 类型声明 / 测试夹具。
+
+    测试文件按用例数量自然增长，不受组件行数/useState 阈值约束；否则每次
+    增补用例都会触发重构提示，把它们拆成多个 describe 块并无维护收益。
+    """
     frontend_rel = rel[len("frontend/"):] if rel.startswith("frontend/") else rel
+    normalized = rel.replace("\\", "/")
     return (
         frontend_rel in config.FRONTEND_EXEMPT_FILES
         or frontend_rel.endswith("/module.registry.ts")
         or frontend_rel.endswith(".d.ts")
+        or "/__tests__/" in normalized
+        or normalized.endswith(".test.ts")
+        or normalized.endswith(".test.tsx")
     )

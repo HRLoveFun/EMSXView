@@ -1,4 +1,7 @@
-import { useState, useCallback, useMemo, useEffect, Fragment } from 'react';
+import { Fragment } from 'react';
+import { useMonitorBoardModel } from './monitor-board/use-monitor-board-model';
+import { formatDate, getPmNote, getStrategyDetail } from './monitor-board/utils';
+import type { SortConfig, SortField } from './monitor-board/types';
 import {
   ArrowUpDown,
   ArrowUp,
@@ -9,53 +12,32 @@ import {
   Layers,
   RotateCcw,
 } from 'lucide-react';
-import type { BoolConditionConfig, ConditionConfig } from '@execution/lib/monitor-conditions';
 import {
   HEALTH_PALETTE,
   HEALTH_RANK,
   getOrderHealth,
-  isLazyOrder,
-  computeIdleShareByOrder,
   type HealthLevel,
-  type LazyContext,
 } from '@execution/lib/health-palette';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { fmtNum, fmtInt, fmtDollar } from '@shared/lib/format-utils';
-import { ORDER_GROUP_BY_OPTIONS, ORDER_GROUP_BY_LABELS, type OrderGroupByValue } from '@execution/lib';
+import { ORDER_GROUP_BY_OPTIONS, type OrderGroupByValue } from '@execution/lib';
+import type { ConditionConfig } from '@execution/lib/monitor-conditions';
 import {
   CONDITION_DEFS,
-  DEFAULT_CONDITIONS,
-  matchesAnyCondition,
   getOrderFlags,
   type MonitorConditions,
-  type ConditionId,
 } from '@execution/lib/monitor-conditions';
 import { OrderStatusBadge } from '@execution/components/order-status-badge';
 import { IntervalSeriesPanel } from '@execution/components/IntervalSeriesPanel';
-import { buildPreviewOrder } from '@execution/lib/interval-series';
 import type { Order, Route } from '@execution/types'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 const TOTAL_COLS = 26; // Health strip + 25 data cols (see ColHeader list below)
 
 // ─── Types ───────────────────────────────────────────────────────────────────
-type SortField = keyof Order | 'flagCount' | null;
-type SortDirection = 'asc' | 'desc';
-interface SortConfig { field: SortField; direction: SortDirection }
-
-interface Subgroup { key: string; label: string; orders: Order[] }
-interface CondGroup {
-  conditionId: ConditionId;
-  label: string;
-  color: string;
-  bgColor: string;
-  count: number;
-  subgroups: Subgroup[];
-}
-
 // ─── 排序图标：根据当前排序状态渲染箭头或中性图标 ────────────────────────────
 function SortIcon({ field, sortConfig }: { field: SortField; sortConfig: SortConfig }) {
   if (sortConfig.field !== field) return <ArrowUpDown className="h-3 w-3 opacity-40" />;
@@ -105,223 +87,28 @@ export function MonitorBoard({
   onOpenConditionsSettings,
   onExceptionCountChange,
 }: MonitorBoardProps) {
-  // ── Condition helpers ──────────────────────────────────────────────────────
-  const resetConditions = useCallback(() => {
-    onConditionsChange(structuredClone(DEFAULT_CONDITIONS));
-  }, [onConditionsChange]);
 
-  // ── Sort / Subgroup state ─────────────────────────────────────────────────
-  const [sortConfig, setSortConfig] = useState<SortConfig>({ field: null, direction: 'asc' });
-  const [groupBy, setGroupBy] = useState<OrderGroupByValue>('exchange');
-  // 057 DL-30：点击 symbol 打开执行区间量价面板
-  const [intervalOrder, setIntervalOrder] = useState<Order | null>(null);
-  // 开发预览入口（仅 dev server；生产构建不显示）
-  const previewOrder = useMemo<Order | null>(
-    () => (import.meta.env.DEV ? buildPreviewOrder() : null),
-    [],
-  );
-  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
-    () => new Set([
-      'c:__critical__',
-      'c:__lazy__',
-      ...CONDITION_DEFS.map(d => `c:${d.id}`),
-    ]),
-  );
-
-  // ── Total unique alert count ──────────────────────────────────────────────
-  const totalAlerts = useMemo(
-    () => allOrders.filter(o => matchesAnyCondition(o, conditions)).length,
-    [allOrders, conditions],
-  );
-
-  // ── Lazy / critical context (shared across health resolution + synthetic groups) ──
-  // idle = 父单剩余量 − 在途路由量（Σ pending route.working）。
-  // 曾误用「总量 − route.amount」，会把已成交部分当成 idle，导致部分成交的
-  // 订单被误判为 Lazy。口径统一收敛到 computeIdleShareByOrder。
-  const idleShareByOrderId = useMemo(
-    () => computeIdleShareByOrder(allOrders, allRoutes),
-    [allOrders, allRoutes],
-  );
-
-  const lazyCtx = useMemo<LazyContext>(() => ({ idleShareByOrderId }), [idleShareByOrderId]);
-
-  const criticalOrders = useMemo(
-    () => allOrders.filter(o => o.status === 'REJECTED' || o.status === 'PENDING_CANCEL'),
-    [allOrders],
-  );
-  const lazyOrders = useMemo(
-    () => allOrders.filter(o => isLazyOrder(o, lazyCtx)),
-    [allOrders, lazyCtx],
-  );
-
-  // Report exception count upward (for Tab badges). Includes critical + condition-hit.
-  useEffect(() => {
-    if (!onExceptionCountChange) return;
-    const exceptions = new Set<string>();
-    for (const o of criticalOrders) exceptions.add(o.id);
-    for (const o of allOrders) if (matchesAnyCondition(o, conditions)) exceptions.add(o.id);
-    onExceptionCountChange(exceptions.size);
-  }, [criticalOrders, allOrders, conditions, onExceptionCountChange]);
-
-  // ── Sort all flagged orders once ──────────────────────────────────────────
-  const sortedFlagged = useMemo(() => {
-    const flagged = allOrders.filter(o => matchesAnyCondition(o, conditions));
-    const { field, direction } = sortConfig;
-    if (!field) return flagged;
-    return [...flagged].sort((a, b) => {
-      let va: unknown, vb: unknown;
-      if (field === 'flagCount') {
-        va = getOrderFlags(a, conditions).length;
-        vb = getOrderFlags(b, conditions).length;
-      } else {
-        va = a[field]; vb = b[field];
-      }
-      if (va == null && vb == null) return 0;
-      if (va == null) return 1;
-      if (vb == null) return -1;
-      if (typeof va === 'string' && typeof vb === 'string')
-        return direction === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
-      if (typeof va === 'number' && typeof vb === 'number')
-        return direction === 'asc' ? va - vb : vb - va;
-      return 0;
-    });
-  }, [allOrders, conditions, sortConfig]);
-
-  // ── Condition-first grouping with optional subgroups ──────────────────────
-  const condGroups = useMemo<CondGroup[]>(() => {
-    const result: CondGroup[] = [];
-
-    // ── Synthetic pinned groups (always first) ──
-    const makeSubgroups = (orders: Order[]): Subgroup[] => {
-      if (orders.length === 0) return [];
-      if (groupBy === 'none') return [{ key: '__all__', label: '', orders }];
-      const map = new Map<string, Order[]>();
-      for (const o of orders) {
-        const k = String((o as unknown as Record<string, unknown>)[groupBy] ?? '(empty)');
-        if (!map.has(k)) map.set(k, []);
-        map.get(k)!.push(o);
-      }
-      return Array.from(map.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, orders]) => ({ key, label: `${ORDER_GROUP_BY_LABELS[groupBy]}: ${key}`, orders }));
-    };
-    if (criticalOrders.length > 0) {
-      result.push({
-        conditionId: '__critical__' as ConditionId,
-        label: `\u26a0 Critical (REJECTED / PENDING_CANCEL)`,
-        color: 'text-red-700',
-        bgColor: 'bg-red-100',
-        count: criticalOrders.length,
-        subgroups: makeSubgroups(criticalOrders),
-      });
-    }
-    if (lazyOrders.length > 0 && conditions.lazy?.enabled) {
-      result.push({
-        conditionId: '__lazy__' as ConditionId,
-        label: `Lazy Orders (status not {WORKING, QUEUED, COMPLETED, FILLED, SUSPENDED} or idle share > 0)`,
-        color: 'text-sky-700',
-        bgColor: 'bg-sky-100',
-        count: lazyOrders.length,
-        subgroups: makeSubgroups(lazyOrders),
-      });
-    }
-
-    for (const def of CONDITION_DEFS) {
-      const cfg = conditions[def.id];
-      if (!cfg.enabled) continue;
-
-      const matching = sortedFlagged.filter(o => {
-        if (def.isBool) {
-          const boolCfg = cfg as BoolConditionConfig;
-          return def.test(o, 0, boolCfg.value);
-        }
-        return def.test(o, (cfg as ConditionConfig).threshold);
-      });
-      if (matching.length === 0) continue;
-
-      let subgroups: Subgroup[];
-      if (groupBy === 'none') {
-        subgroups = [{ key: '__all__', label: '', orders: matching }];
-      } else {
-        const map = new Map<string, Order[]>();
-        for (const o of matching) {
-          const k = String((o as unknown as Record<string, unknown>)[groupBy] ?? '(empty)');
-          if (!map.has(k)) map.set(k, []);
-          map.get(k)!.push(o);
-        }
-        subgroups = Array.from(map.entries())
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([key, orders]) => ({ key, label: `${ORDER_GROUP_BY_LABELS[groupBy]}: ${key}`, orders }));
-      }
-
-      result.push({
-        conditionId: def.id,
-        label: def.groupLabel((cfg as ConditionConfig).threshold),
-        color: def.color,
-        bgColor: def.bgColor,
-        count: matching.length,
-        subgroups,
-      });
-    }
-    return result;
-  }, [conditions, sortedFlagged, groupBy, criticalOrders, lazyOrders]);
-
-  // ── Expand / collapse ─────────────────────────────────────────────────────
-  const toggleKey = useCallback((key: string) => {
-    setExpandedKeys(prev => {
-      const n = new Set(prev);
-      if (n.has(key)) n.delete(key); else n.add(key);
-      return n;
-    });
-  }, []);
-
-  const handleGroupByChange = useCallback((v: OrderGroupByValue) => {
-    setGroupBy(v);
-    // Keep condition-level keys, drop subgroup keys
-    setExpandedKeys(prev => {
-      const n = new Set<string>();
-      for (const k of prev) { if (k.startsWith('c:')) n.add(k); }
-      return n;
-    });
-  }, []);
-
-  // ── Sort ──────────────────────────────────────────────────────────────────
-  const toggleSort = useCallback((field: SortField) => {
-    setSortConfig(prev =>
-      prev.field === field
-        ? { field, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
-        : { field, direction: 'asc' },
-    );
-  }, []);
-
-  // ── Helper functions ──────────────────────────────────────────────────────
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleString('en-US', {
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
-  const getPmNote = (order: Order) => {
-    const parts: string[] = [];
-    if (order.notes) parts.push(order.notes);
-    if (parts.length > 0) return parts.join('');
-    return order.execInstruction || order.customNote1 || order.customNote2
-      || order.customNote3 || order.customNote4 || order.customNote5 || '';
-  };
-
-  const getStrategyDetail = (order: Order) => {
-    if (!order.strategyType) return '';
-    const parts: string[] = [];
-    if (order.strategyPartRate != null) parts.push(`Rate: ${order.strategyPartRate.toFixed(0)}%`);
-    if (order.strategyStyle) parts.push(`Style: ${order.strategyStyle}`);
-    if (order.strategyStartTime) parts.push(`Start: ${order.strategyStartTime}`);
-    if (order.strategyEndTime) parts.push(`End: ${order.strategyEndTime}`);
-    return parts.join(' | ');
-  };
+  const {
+    sortConfig,
+    groupBy,
+    intervalOrder,
+    setIntervalOrder,
+    previewOrder,
+    expandedKeys,
+    totalAlerts,
+    lazyCtx,
+    condGroups,
+    toggleKey,
+    handleGroupByChange,
+    toggleSort,
+    resetConditions,
+  } = useMonitorBoardModel({
+    allOrders,
+    allRoutes,
+    conditions,
+    onConditionsChange,
+    onExceptionCountChange,
+  });
 
   // ── Order row renderer ────────────────────────────────────────────────────
   const renderOrderRow = (order: Order, keyPrefix: string) => {
