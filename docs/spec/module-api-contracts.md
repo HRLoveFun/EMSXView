@@ -348,8 +348,7 @@
 
 ## 平台适配器入口（`platform_data/`）
 
-> **当前实现 (2026-06-03)**：没有统一 `PlatformDataAccess` / `build_platform_data_access()`
-> 入口。**实际入口**为下列符号，分别从 `platform_data` 直接 import。
+> **当前实现（2026-12-01 复核）**：不设统一 `PlatformDataAccess` / `build_platform_data_access()` 入口（YAGNI，非待办）。**实际入口**为下列符号，分别从 `platform_data` 直接 import。
 
 | 入口 | 用途 |
 |---|---|

@@ -189,7 +189,7 @@ rg "\.db['\"]" backend/ data_access/ | rg -v "config\.py"
 
 ### 2.3 platform_data 内部适配器可见性
 
-> **状态说明**：`platform_data.adapters` 已拆分为子包（`handoff.py` / `market.py` / `redis_handoff.py` / `tca_bridge.py`）。`ExecutionOperationalDataAdapter`、`CostViewAnalyticsAdapter`、`CostViewDatabaseAdapter`、`ExecutionHistoryAdapter`、`DataPlatformIngestionAdapter` 与 `PlatformDataAccess` / `build_platform_data_access()` **为规划中、尚未实现**，禁止跨域 import 使用（详见 `docs/spec/adr/0013-platform-data-adapter-current-state.md`）。后续若实现新适配器，按 [module-onboarding.md §B](../../docs/spec/module-onboarding.md) 流程补登本表。
+> **状态说明**：`platform_data.adapters` 已拆分为子包（`handoff.py` / `market.py` / `redis_handoff.py` / `tca_bridge.py`）。`ExecutionOperationalDataAdapter`、`CostViewAnalyticsAdapter`、`CostViewDatabaseAdapter`、`ExecutionHistoryAdapter`、`DataPlatformIngestionAdapter` 与 `PlatformDataAccess` / `build_platform_data_access()` **不排期（YAGNI）**，禁止跨域 import 使用（详见 `docs/spec/adr/0013-platform-data-adapter-current-state.md`）。如出现明确需求，按 [module-onboarding.md §B](../../docs/spec/module-onboarding.md) 流程新增并补登本表；不设统一入口/工厂。
 
 每个 Adapter 类**显式区分**外部可见方法与内部私有方法。
 约定：内部方法以 `_` 开头，跨域**禁止**调用 `_` 前缀方法。
@@ -285,7 +285,7 @@ rg "\.db['\"]" backend/api/ | rg -v "config\.py"
 **CAN**:
 - 通过 `platform_data.adapters.get_tca_query_service()` 调用 TCA / scorecard 查询（读取 `tca_route_summary` 汇总表）
 - 通过 `platform_data.execution_history_service` 读取执行历史
-- （`CostViewDatabaseAdapter` / `CostViewAnalyticsAdapter` / `platform_data.database.*` / `platform_data.analytics.*` 为规划中，尚未实现）
+- （`CostViewDatabaseAdapter` / `CostViewAnalyticsAdapter` / `platform_data.database.*` / `platform_data.analytics.*` 不排期（YAGNI））
 
 **CANNOT**:
 - 直接 `from CostView.src.db.repositories.* import ...`（应走适配器）

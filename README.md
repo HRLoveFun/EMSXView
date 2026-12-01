@@ -33,7 +33,7 @@
 | **MarketView**（`MarketView/`） | **Beta** | 11 个端点（快照 / 盘中特征 / handoff / 盘前单导出 / 盘前单装配 / 日度基线 / 市场 regime / pool-board / pools / monitor-board / ticker-detail）；测试见 `python -m pytest MarketView/tests/ -q`；已知限制见 [节点一交付说明](docs/milestone-1-pretrade-board.md) | 池内量价/难度/成本同屏已实现（DL-29，待用户复核）；SLA/运维文档未实现；实时列依赖开关 |
 | **frontend/**（React 壳） | **Beta** | vitest 覆盖壳层与三模块（`npm test`）；三模块注册完整 | 覆盖率未量化 |
 | **data_access/**（只读数据层） | **Beta** | 契约测试锁定两仓常量一致（`data_access/config.py` 模块 docstring）；`mode=ro` 连接层 | 无自身测试目录 |
-| **platform_data/**（跨模块适配层） | **Beta（部分规划中）** | handoff/contracts/tests 均有实现 | 部分 Adapter 为规划中、尚未实现，见 [ADR-0013](./docs/spec/adr/0013-platform-data-adapter-current-state.md)，禁止按符号 import |
+| **platform_data/**（跨模块适配层） | **Beta（部分规划中）** | handoff/contracts/tests 均有实现 | 未实现的 Adapter 不排期（YAGNI）；如需新增按 `docs/spec/module-onboarding.md` §B，见 [ADR-0013](./docs/spec/adr/0013-platform-data-adapter-current-state.md)，禁止按符号 import |
 
 ---
 

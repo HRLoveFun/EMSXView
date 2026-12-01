@@ -58,12 +58,7 @@ RULE_TITLES: dict[str, str] = {
 
 # ── CL-01 冗余文件（包装 OE-01 算法，扫描范围更宽）────────────────
 # 人工审定的豁免清单（posix 相对路径）：静态零引用但有明确归属的保留项
-DEAD_FILE_EXEMPT: set[str] = {
-    # ADR-0013 声明的「规划中、尚未接线」的平台数据契约（5 个 ABC + DataAccessFactory）：
-    # 其实现（CostViewAnalyticsAdapter / build_platform_data_access 等）尚未落地，
-    # 删除会与 ADR-0013 及 AGENTS.md 的规划声明冲突 —— 待实现落地后重新评估。
-    "platform_data/contracts/data_access.py",
-}
+DEAD_FILE_EXEMPT: set[str] = set()  # 当前无豁免项；新增豁免须注明归属与理由
 
 # ── CL-02 过时符号 ────────────────────────────────────────────────
 # 框架入口 / 约定命名（静态零引用但由框架调用）

@@ -56,6 +56,13 @@ data-domain.md 与实际代码存在显著偏差，已误导 AI agent 与新成�
 - 方案 C: 立即实现所有缺失适配器
   - 否决原因: 暂无强驱动力；按 YAGNI 原则按需新建
 
+## 2026-12-01 复核（P0 拆分退役）
+
+- `platform_data/contracts/data_access.py`（5 个 ABC + `DataAccessFactory`）**并非本 ADR 的决策产物**：本 ADR 只记录适配器清单与代码的偏差，未要求实现该契约模块。
+- 该模块全仓零引用、零实现、未被 `platform_data.contracts` 导出，且 docstring 声称「业务逻辑依赖这些契约」与事实不符；已删除。
+- 「未来补齐」仍按本 ADR 的决策执行：新适配器按 `module-onboarding.md` §B 按需新建；**不设统一 `PlatformDataAccess` / `build_platform_data_access()` 入口，不预建 ABC/Factory**（YAGNI）。
+- 影响：OE-01 清零；OE-02 由 7 降至 2（仅保留 `QueryEngine.query_order_fetch_log` 公共方法与 `pretrade._reader_for` 测试 seam）。
+
 ## 相关 ADR
 
 - 引用: [ADR-0002](0002-platform-data-adapter-pattern.md)
