@@ -58,12 +58,8 @@ def route_payload(route: Any) -> dict:
     }
 
 
-def rewrite_reason(candidates: list[dict], actual_routes: list[dict]) -> str:
-    """实际 vs 建议的事后归类（不臆造交易员主观原因）。"""
-    if not candidates:
-        return REWRITE_UNCLASSIFIED
-    suggested = {str(item.get("broker") or "") for item in candidates}
-    actual = {str(item.get("broker") or "") for item in actual_routes}
+def _broker_set_reason(actual: set[str], suggested: set[str]) -> str | None:
+    """按券商集合覆盖关系归类；集合完全一致时返回 None。"""
     # 完全换券商（A→B）归 BROKER_CHANGED；在建议之外再加路由归 EXTRA_ROUTE
     if actual and suggested and not (actual & suggested):
         return REWRITE_BROKER_CHANGED
@@ -71,36 +67,62 @@ def rewrite_reason(candidates: list[dict], actual_routes: list[dict]) -> str:
         return REWRITE_EXTRA_ROUTE
     if suggested - actual:
         return REWRITE_BROKER_CHANGED
+    return None
 
-    suggested_by_broker = {
-        str(item.get("broker") or ""): int(item.get("quantity") or 0) for item in candidates
-    }
-    actual_by_broker = {
-        str(item.get("broker") or ""): int(item.get("quantity") or 0) for item in actual_routes
-    }
-    if suggested_by_broker != actual_by_broker:
-        return REWRITE_QUANTITY_CHANGED
 
+def _broker_totals(items: list[dict]) -> dict[str, int]:
+    return {
+        str(item.get("broker") or ""): int(item.get("quantity") or 0)
+        for item in items
+    }
+
+
+def _strategy_changed(item: dict, expected: dict) -> bool:
+    actual_strategy = str(item.get("strategy_type") or "").upper()
+    expected_strategy = str(
+        expected.get("strategy_type") or expected.get("StrategyType") or ""
+    ).upper()
+    return bool(
+        expected_strategy and actual_strategy and expected_strategy != actual_strategy
+    )
+
+
+def _limit_changed(item: dict, expected: dict) -> bool:
+    actual_limit = _finite(item.get("limit_price"))
+    expected_limit = _finite(expected.get("limit_price"))
+    return (
+        expected_limit is not None
+        and actual_limit is not None
+        and abs(expected_limit - actual_limit) > 1e-9
+    )
+
+
+def _params_changed(candidates: list[dict], actual_routes: list[dict]) -> bool:
     suggested_params = {
-        str(item.get("broker") or ""): item.get("strategy_params") or {} for item in candidates
+        str(item.get("broker") or ""): item.get("strategy_params") or {}
+        for item in candidates
     }
     for item in actual_routes:
         broker = str(item.get("broker") or "")
         expected = suggested_params.get(broker) or {}
-        actual_strategy = str(item.get("strategy_type") or "").upper()
-        expected_strategy = str(
-            expected.get("strategy_type") or expected.get("StrategyType") or ""
-        ).upper()
-        if expected_strategy and actual_strategy and expected_strategy != actual_strategy:
-            return REWRITE_PARAMS_CHANGED
-        actual_limit = _finite(item.get("limit_price"))
-        expected_limit = _finite(expected.get("limit_price"))
-        if (
-            expected_limit is not None
-            and actual_limit is not None
-            and abs(expected_limit - actual_limit) > 1e-9
-        ):
-            return REWRITE_PARAMS_CHANGED
+        if _strategy_changed(item, expected) or _limit_changed(item, expected):
+            return True
+    return False
+
+
+def rewrite_reason(candidates: list[dict], actual_routes: list[dict]) -> str:
+    """实际 vs 建议的事后归类（不臆造交易员主观原因）。"""
+    if not candidates:
+        return REWRITE_UNCLASSIFIED
+    suggested = {str(item.get("broker") or "") for item in candidates}
+    actual = {str(item.get("broker") or "") for item in actual_routes}
+    reason = _broker_set_reason(actual, suggested)
+    if reason:
+        return reason
+    if _broker_totals(candidates) != _broker_totals(actual_routes):
+        return REWRITE_QUANTITY_CHANGED
+    if _params_changed(candidates, actual_routes):
+        return REWRITE_PARAMS_CHANGED
     return REWRITE_UNCLASSIFIED
 
 

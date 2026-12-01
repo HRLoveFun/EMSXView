@@ -222,41 +222,65 @@ def _snapshot_row(src) -> MarketDailySnapshotRow:
     )
 
 
-def _apply_snapshot_filters(
+def _apply_pool_bucket(
+    rows: list[MarketDailySnapshotRow], pool_id: str,
+) -> list[MarketDailySnapshotRow]:
+    if pool_id == "volatility-watch":
+        return [r for r in rows if _severity_at_least(r.volatility_alert, "warning")]
+    if pool_id == "liquidity-watch":
+        return [r for r in rows if _severity_at_least(r.liquidity_alert, "warning")]
+    if pool_id == "active-names":
+        return [r for r in rows if (r.total_volume or 0) > 0]
+    return rows
+
+
+def _apply_threshold_filters(
     rows: list[MarketDailySnapshotRow],
     *,
-    pool_id: str,
     min_adv_20d: float | None,
     min_total_volume: float | None,
     min_daily_volatility: float | None,
     min_intraday_volatility: float | None,
-    liquidity_alert: str,
-    volatility_alert: str,
 ) -> list[MarketDailySnapshotRow]:
-    # Apply pool bucketing
-    if pool_id == "volatility-watch":
-        rows = [r for r in rows if _severity_at_least(r.volatility_alert, "warning")]
-    elif pool_id == "liquidity-watch":
-        rows = [r for r in rows if _severity_at_least(r.liquidity_alert, "warning")]
-    elif pool_id == "active-names":
-        rows = [r for r in rows if (r.total_volume or 0) > 0]
+    thresholds = (
+        (min_adv_20d, "adv_20d"),
+        (min_total_volume, "total_volume"),
+        (min_daily_volatility, "daily_volatility"),
+        (min_intraday_volatility, "intraday_volatility"),
+    )
+    for lower_bound, attr in thresholds:
+        if lower_bound is not None:
+            rows = [r for r in rows if (getattr(r, attr) or 0) >= lower_bound]
+    return rows
 
-    # Apply min-threshold filters
-    if min_adv_20d is not None:
-        rows = [r for r in rows if (r.adv_20d or 0) >= min_adv_20d]
-    if min_total_volume is not None:
-        rows = [r for r in rows if (r.total_volume or 0) >= min_total_volume]
-    if min_daily_volatility is not None:
-        rows = [r for r in rows if (r.daily_volatility or 0) >= min_daily_volatility]
-    if min_intraday_volatility is not None:
-        rows = [r for r in rows if (r.intraday_volatility or 0) >= min_intraday_volatility]
 
-    # Apply alert filters
+def _apply_alert_filters(
+    rows: list[MarketDailySnapshotRow], liquidity_alert: str, volatility_alert: str,
+) -> list[MarketDailySnapshotRow]:
     if liquidity_alert != "all":
         rows = [r for r in rows if _severity_at_least(r.liquidity_alert, liquidity_alert)]
     if volatility_alert != "all":
         rows = [r for r in rows if _severity_at_least(r.volatility_alert, volatility_alert)]
     return rows
+
+
+def _apply_snapshot_filters(
+    rows: list[MarketDailySnapshotRow],
+    *,
+    pool_id: str,
+    filters: MarketSnapshotFilters,
+    liquidity_alert: str,
+    volatility_alert: str,
+) -> list[MarketDailySnapshotRow]:
+    rows = _apply_pool_bucket(rows, pool_id)
+    rows = _apply_threshold_filters(
+        rows,
+        min_adv_20d=filters.min_adv_20d,
+        min_total_volume=filters.min_total_volume,
+        min_daily_volatility=filters.min_daily_volatility,
+        min_intraday_volatility=filters.min_intraday_volatility,
+    )
+    return _apply_alert_filters(rows, liquidity_alert, volatility_alert)
 
 
 def _build_candidate_payload(
@@ -401,10 +425,7 @@ class MarketReferenceDataAdapter:
         rows = _apply_snapshot_filters(
             rows,
             pool_id=pool_id,
-            min_adv_20d=min_adv_20d,
-            min_total_volume=min_total_volume,
-            min_daily_volatility=min_daily_volatility,
-            min_intraday_volatility=min_intraday_volatility,
+            filters=filters,
             liquidity_alert=liquidity_alert,
             volatility_alert=volatility_alert,
         )

@@ -15,6 +15,121 @@ from schemas import Order, OrderFilters
 logger = logging.getLogger("main")
 
 
+def _apply_derived_fields(
+    o: Order, updates: dict, ctx: dict,
+) -> tuple[Optional[int], Optional[float], Optional[float]]:
+    """交易所 / 行情 / 最新价 / 整手数：写入 updates 并返回后续步骤所需值。"""
+    if not o.exchange and o.symbol:
+        updates["exchange"] = ctx["derive_exchange"](o.symbol)
+
+    pct = ctx["price_changes"].get(o.symbol)
+    if pct is not None:
+        updates["pctChange"] = pct
+    adv = ctx["adv5d"].get(o.symbol)
+    if adv is not None:
+        updates["adv5d"] = adv
+    vwap = ctx["mkt_vwap"].get(o.symbol)
+    if vwap is not None:
+        updates["mktVwap"] = vwap
+
+    last_price = ctx["order_last_prices"].get(o.id)
+    if last_price is not None:
+        updates["lastPrice"] = last_price
+    effective_last = last_price if last_price is not None else o.lastPrice
+
+    # 缓存整手数供前端按行校验拆分取整，避免额外往返。
+    round_lot = ctx["round_lot_sizes"].get(o.symbol)
+    if round_lot is not None and round_lot > 0:
+        updates["roundLotSize"] = round_lot
+    return round_lot, vwap, effective_last
+
+
+def _apply_odd_lot(
+    o: Order,
+    updates: dict,
+    *,
+    round_lot: Optional[int],
+    effective_exchange: str,
+    odd_lot_markets: set,
+) -> None:
+    if effective_exchange.upper() not in odd_lot_markets:
+        updates["isOddLot"] = False
+        return
+    if round_lot is not None and round_lot > 0:
+        updates["isOddLot"] = (o.quantity % round_lot) != 0
+    else:
+        updates["isOddLot"] = None
+
+
+def _apply_currency(o: Order, updates: dict, ctx: dict) -> tuple[str, Optional[float]]:
+    """权威交易币种与 USD 汇率：写入 updates 并返回 (auth_ccy, fx_rate)。"""
+    auth_ccy = ctx["ticker_currencies"].get(o.symbol) or o.currency or ""
+    if auth_ccy and auth_ccy != o.currency:
+        updates["currency"] = auth_ccy
+
+    fx_rate: Optional[float] = None
+    if auth_ccy:
+        if auth_ccy == "USD":
+            fx_rate = 1.0
+        else:
+            fx_rate = ctx["fx_rates"].get(auth_ccy)
+        if fx_rate is not None:
+            updates["fxRate"] = round(fx_rate, 6) if fx_rate != 1.0 else 1.0
+    return auth_ccy, fx_rate
+
+
+def _best_price(o: Order, vwap: Optional[float], effective_last: Optional[float]) -> Optional[float]:
+    """按 vwap → 最新价 → 均价 → 限价 的顺序取首个正值。"""
+    for price in (vwap, effective_last, o.avgPrice, o.price):
+        if price and price > 0:
+            return price
+    return None
+
+
+def _apply_dollar_value(
+    o: Order,
+    updates: dict,
+    *,
+    best_price: Optional[float],
+    auth_ccy: str,
+    fx_rate: Optional[float],
+) -> None:
+    if not (best_price and o.quantity > 0):
+        return
+    if auth_ccy == "USD" or not auth_ccy:
+        updates["dollarValueUsd"] = round(best_price * o.quantity, 0)
+    elif fx_rate is not None and fx_rate > 0:
+        if auth_ccy in ("GBP", "ZAR"):
+            updates["dollarValueUsd"] = round(best_price * o.quantity * fx_rate / 100, 0)
+        else:
+            updates["dollarValueUsd"] = round(best_price * o.quantity * fx_rate, 0)
+
+
+def _enrich_order(o: Order, ctx: dict) -> tuple[dict, bool, str]:
+    """单订单增强；返回 (updates, 是否缺汇率, 权威币种)。"""
+    updates: dict = {}
+    round_lot, vwap, effective_last = _apply_derived_fields(o, updates, ctx)
+    effective_exchange = updates.get("exchange", o.exchange) or ""
+    _apply_odd_lot(
+        o,
+        updates,
+        round_lot=round_lot,
+        effective_exchange=effective_exchange,
+        odd_lot_markets=ctx["odd_lot_markets"],
+    )
+    auth_ccy, fx_rate = _apply_currency(o, updates, ctx)
+    fx_miss = bool(auth_ccy) and auth_ccy != "USD" and fx_rate is None
+    best_price = _best_price(o, vwap, effective_last)
+    _apply_dollar_value(
+        o,
+        updates,
+        best_price=best_price,
+        auth_ccy=auth_ccy,
+        fx_rate=fx_rate,
+    )
+    return updates, fx_miss, auth_ccy
+
+
 def enrich_orders(
     orders: List[Order],
     *,
@@ -53,95 +168,88 @@ def enrich_orders(
     derive_exchange : callable
         Function ``(ticker) -> exchange_code``.
     """
+    ctx = {
+        "price_changes": price_changes,
+        "adv5d": adv5d,
+        "mkt_vwap": mkt_vwap,
+        "fx_rates": fx_rates,
+        "ticker_currencies": ticker_currencies,
+        "round_lot_sizes": round_lot_sizes,
+        "order_last_prices": order_last_prices,
+        "odd_lot_markets": odd_lot_markets,
+        "derive_exchange": derive_exchange,
+    }
     enriched: List[Order] = []
     fx_miss_count = 0
 
     for o in orders:
-        updates: dict = {}
-
-        # Derive exchange from ticker if empty
-        if not o.exchange and o.symbol:
-            updates["exchange"] = derive_exchange(o.symbol)
-
-        # Market data enrichment
-        pct = price_changes.get(o.symbol)
-        if pct is not None:
-            updates["pctChange"] = pct
-        adv = adv5d.get(o.symbol)
-        if adv is not None:
-            updates["adv5d"] = adv
-        vwap = mkt_vwap.get(o.symbol)
-        if vwap is not None:
-            updates["mktVwap"] = vwap
-
-        # Last price from routes
-        lp = order_last_prices.get(o.id)
-        if lp is not None:
-            updates["lastPrice"] = lp
-        effective_last = lp if lp is not None else o.lastPrice
-
-        # Odd-lot detection + surface the cached round-lot size to the frontend
-        # so per-row UI can validate split-allocation rounding without an extra round-trip.
-        round_lot = round_lot_sizes.get(o.symbol)
-        if round_lot is not None and round_lot > 0:
-            updates["roundLotSize"] = round_lot
-        effective_exchange = updates.get("exchange", o.exchange) or ""
-        if effective_exchange.upper() in odd_lot_markets:
-            if round_lot is not None and round_lot > 0:
-                updates["isOddLot"] = (o.quantity % round_lot) != 0
-            else:
-                updates["isOddLot"] = None
-        else:
-            updates["isOddLot"] = False
-
-        # Authoritative trading currency
-        auth_ccy = ticker_currencies.get(o.symbol) or o.currency or ""
-        if auth_ccy and auth_ccy != o.currency:
-            updates["currency"] = auth_ccy
-
-        # FX rate
-        fx_rate: Optional[float] = None
-        if auth_ccy:
-            if auth_ccy == "USD":
-                fx_rate = 1.0
-            else:
-                fx_rate = fx_rates.get(auth_ccy)
-            if fx_rate is not None:
-                updates["fxRate"] = round(fx_rate, 6) if fx_rate != 1.0 else 1.0
-
-        if auth_ccy and auth_ccy != "USD" and fx_rate is None:
+        updates, fx_miss, auth_ccy = _enrich_order(o, ctx)
+        if fx_miss:
             fx_miss_count += 1
             if fx_miss_count <= 3:
                 logger.warning(
                     f"FX MISS: order {o.id} symbol={o.symbol} "
                     f"auth_ccy='{auth_ccy}' stored_ccy='{o.currency}'"
                 )
-
-        # Dollar value computation
-        effective_vwap = vwap if vwap is not None else o.mktVwap
-        best_price = (
-            effective_vwap if (effective_vwap and effective_vwap > 0) else
-            effective_last if (effective_last and effective_last > 0) else
-            o.avgPrice if (o.avgPrice and o.avgPrice > 0) else
-            o.price if (o.price and o.price > 0) else
-            None
-        )
-        if best_price and o.quantity > 0:
-            if auth_ccy == "USD" or not auth_ccy:
-                updates["dollarValueUsd"] = round(best_price * o.quantity, 0)
-            elif fx_rate is not None and fx_rate > 0:
-                if auth_ccy in ("GBP", "ZAR"):
-                    updates["dollarValueUsd"] = round(best_price * o.quantity * fx_rate / 100, 0)
-                else:
-                    updates["dollarValueUsd"] = round(best_price * o.quantity * fx_rate, 0)
-
-        enriched_order = o.model_copy(update=updates) if updates else o
-        enriched.append(enriched_order)
+        enriched.append(o.model_copy(update=updates) if updates else o)
 
     if fx_miss_count > 0:
         logger.warning(f"FX rate missing for {fx_miss_count} non-USD orders out of {len(orders)} total")
 
     return enriched
+
+
+def _match_symbol(o: Order, value: str) -> bool:
+    return value.upper() in o.symbol.upper()
+
+
+def _match_side(o: Order, value: str) -> bool:
+    return o.side == value
+
+
+def _match_status(o: Order, value: str) -> bool:
+    return o.status == value
+
+
+def _match_order_type(o: Order, value: str) -> bool:
+    return o.orderType == value
+
+
+def _match_portfolio(o: Order, value: str) -> bool:
+    return value.upper() in o.portfolio.upper()
+
+
+def _match_trader(o: Order, value: str) -> bool:
+    return value.upper() in o.trader.upper()
+
+
+def _match_exchange(o: Order, value: str) -> bool:
+    return bool(o.exchange and value.upper() in o.exchange.upper())
+
+
+def _match_currency(o: Order, value: str) -> bool:
+    return value.upper() in o.currency.upper()
+
+
+_ORDER_FILTERS = (
+    ("symbol", _match_symbol),
+    ("side", _match_side),
+    ("status", _match_status),
+    ("orderType", _match_order_type),
+    ("portfolio", _match_portfolio),
+    ("trader", _match_trader),
+    ("exchange", _match_exchange),
+    ("currency", _match_currency),
+)
+
+
+def _is_odd_lot(order: Order, round_lot_sizes: Dict[str, int], odd_lot_markets: set) -> bool:
+    if not order.exchange or order.exchange.upper() not in odd_lot_markets:
+        return False
+    round_lot = round_lot_sizes.get(order.symbol)
+    if round_lot is None or round_lot <= 0:
+        return False
+    return (order.quantity % round_lot) != 0
 
 
 def filter_orders(
@@ -168,34 +276,15 @@ def filter_orders(
     """
     result = list(orders)
 
-    if filters.symbol:
-        sym = filters.symbol.upper()
-        result = [o for o in result if sym in o.symbol.upper()]
-    if filters.side:
-        result = [o for o in result if o.side == filters.side]
-    if filters.status:
-        result = [o for o in result if o.status == filters.status]
-    if filters.orderType:
-        result = [o for o in result if o.orderType == filters.orderType]
-    if filters.portfolio:
-        port = filters.portfolio.upper()
-        result = [o for o in result if port in o.portfolio.upper()]
-    if filters.trader:
-        result = [o for o in result if filters.trader.upper() in o.trader.upper()]
-    if filters.exchange:
-        ex = filters.exchange.upper()
-        result = [o for o in result if o.exchange and ex in o.exchange.upper()]
-    if filters.currency:
-        cur = filters.currency.upper()
-        result = [o for o in result if cur in o.currency.upper()]
+    for attr, predicate in _ORDER_FILTERS:
+        value = getattr(filters, attr)
+        if value:
+            result = [o for o in result if predicate(o, value)]
+
     if filters.oddLot is not None:
-        def _is_odd_lot(order: Order) -> bool:
-            if not order.exchange or order.exchange.upper() not in odd_lot_markets:
-                return False
-            round_lot = round_lot_sizes.get(order.symbol)
-            if round_lot is None or round_lot <= 0:
-                return False
-            return (order.quantity % round_lot) != 0
-        result = [o for o in result if _is_odd_lot(o) == filters.oddLot]
+        result = [
+            o for o in result
+            if _is_odd_lot(o, round_lot_sizes, odd_lot_markets) == filters.oddLot
+        ]
 
     return result
