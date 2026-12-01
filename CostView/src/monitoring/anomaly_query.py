@@ -523,6 +523,218 @@ def query_anomaly_routes_page(
     return routes, total
 
 
+def _anomaly_query_parts(
+    conn,
+    start_date: str,
+    end_date: str,
+    *,
+    broker: Optional[str],
+    algo: Optional[str],
+    symbol: Optional[str],
+    exchange: Optional[str],
+    scope: Optional[rm.ReportScope],
+):
+    """构建异常明细查询（schema 探测 + 维度/作用域条件 + FX CTE）。
+
+    返回 (sql, params, has_fill_count, order_par_stats, fbfx_ready)。
+    """
+    # fx_rate 列在旧库可能缺失（向后兼容）：缺失时以 NULL 占位，USD 不换算。
+    has_fx = _has_column(conn, Config.TCA_ROUTE_SUMMARY_TABLE, "fx_rate")
+    has_fill_count = _has_column(conn, Config.TCA_ROUTE_SUMMARY_TABLE, "fill_count")
+    # 报告期 fill_bdib 汇率回填（与 report_aggregator 同源，改用 CTE 以兼容
+    # READ 只读事务，避免 CREATE TEMP TABLE 被访问层拒绝），使异常明细的成交
+    # 金额(USD) 在 tca.fx_rate 缺失时也能从 fill_bdib 补全。
+    fbfx_ready = _prepare_anomaly_fx(conn) if has_fx else False
+
+    # 维度与作用域条件由 report_measure 统一生成：此前此处按 `= ?` 单值匹配，
+    # 而聚合器按 IN 匹配 —— 前端多选（逗号拼接）时异常清单会静默清空。
+    conditions = ["order_as_of_date BETWEEN ? AND ?"]
+    params: list[Any] = [start_date, end_date]
+    for column, value in (
+        ("Broker", broker), ("algo", algo), ("equ_ticker", symbol),
+    ):
+        condition, values = rm.dimension_condition(column, value)
+        if condition:
+            conditions.append(condition)
+            params.extend(values)
+    resolved_scope = scope or rm.resolve_scope(exchange)
+    scope_sql, scope_params = rm.scope_condition(resolved_scope)
+    if scope_sql:
+        conditions.append(scope_sql)
+        params.extend(scope_params)
+
+    # 订单参与率：独立全量聚合（报告期 + 作用域），不受 broker/algo/symbol
+    # 维度过滤影响 —— 否则订单拆到多 broker 时过滤视图下只剩子集参与率，
+    # 「订单参与率 >100%」探针系统性低估，且与覆盖率一致性探针不可对账。
+    order_par_stats = _load_order_par_stats(
+        conn, start_date, end_date, resolved_scope,
+    )
+
+    join = _anomaly_fx_join() if fbfx_ready else ""
+    fx_select = "fx_rate" if has_fx else "NULL AS fx_rate"
+    fill_count_select = "fill_count" if has_fill_count else "NULL AS fill_count"
+    local_expr, usd_expr, gate_expr = _anomaly_notional_exprs(
+        fbfx_ready, has_fx,
+    )
+    # 阈值规则需要的连续参与率 / 连续盈亏 / RPM 列：旧 schema 缺失时以 NULL 占位，
+    # 使 evaluate_metrics 的「缺失键不评估」语义保持显式（而不是 SQL 报错）。
+    metric_selects = ", ".join(
+        col if _has_column(conn, Config.TCA_ROUTE_SUMMARY_TABLE, col)
+        else f"NULL AS {col}"
+        for col in ("par_rate_continuous", "pnl_vwap_continuous", "RPM")
+    )
+    sql = f"""
+        SELECT OrderId, RouteId, order_as_of_date, equ_ticker, Exchange,
+               Side, Broker, algo, TraderName, fill, p_avg, par_rate, pnl_vwap,
+               {metric_selects},
+               arrival_cost_bps, wagner_is_bps, opportunity_cost,
+               RouteShares, cost_cvar, order_duration_sec, recovery_truncated,
+               Amount, Currency, {fill_count_select}, {fx_select},
+               {local_expr} AS notional_local_display,
+               {usd_expr} AS notional_usd_display,
+               {gate_expr} AS notional_usd_gate
+        FROM {Config.TCA_ROUTE_SUMMARY_TABLE}{join}
+        WHERE {" AND ".join(conditions)}
+    """
+    if fbfx_ready:
+        sql = _ANOMALY_FX_CTE + sql
+        params = [start_date, end_date] + params
+    return sql, params, has_fill_count, order_par_stats, fbfx_ready
+
+
+def _completion_metrics(row: dict[str, Any]):
+    route_shares = _to_float(row.get("RouteShares"))
+    fill = _to_float(row.get("fill"))
+    unfilled = None
+    completion_rate = None
+    overfill = False
+    # fill 缺失（旧库 / 异常行）按零成交处理，与 KPI 的 COALESCE(fill, 0) 同口径：
+    # 否则 completion_rate 为 None → fill_pct 不命中 → 该路由从异常清单隐身，
+    # 而零成交 KPI 卡又能数到它（两处不对称）。fill 的 NULL 原因为 "source"
+    # （写入侧始终非空），故正常数据下本分支不触发，仅为旧 schema 兜底。
+    if route_shares is not None and route_shares > 0:
+        effective_fill = 0.0 if fill is None else fill
+        unfilled = route_shares - effective_fill
+        completion_rate = effective_fill / route_shares
+        overfill = effective_fill > route_shares * (1.0 + _OVERFILL_EPS)
+    return route_shares, fill, unfilled, completion_rate, overfill
+
+
+def _order_par_fields(row: dict[str, Any], order_par_stats):
+    stat = order_par_stats.get(_order_par_key(row))
+    order_par_rate = stat.par_sum if stat else None
+    order_par_routes = stat.route_count if stat else None
+    order_par_max = stat.max_rate if stat else None
+    # F2：单路由组用自身参与率（= 求和），多路由组用组内最大路由参与率 ——
+    # 两档互斥注入，同一数据矛盾不会被两条规则重复计数（求和不可加总）
+    par_suspect_rate = (
+        order_par_max if (order_par_routes or 0) > 1 else order_par_rate
+    )
+    par_suspect = (
+        par_suspect_rate is not None
+        and par_suspect_rate > rm.ORDER_PAR_SUSPECT_RATE
+    )
+    row["order_par_rate"] = order_par_rate
+    row["order_par_routes"] = order_par_routes
+    row["order_par_single_rate"] = (
+        order_par_rate if order_par_routes == 1 else None
+    )
+    row["order_par_max_rate"] = (
+        order_par_max if (order_par_routes or 0) > 1 else None
+    )
+    return order_par_rate, order_par_routes, order_par_max, par_suspect
+
+
+def _to_anomaly_route(
+    row: dict[str, Any],
+    *,
+    route_shares,
+    fill,
+    unfilled,
+    completion_rate,
+    overfill,
+    order_par_rate,
+    order_par_routes,
+    order_par_max,
+    par_suspect,
+    hits,
+) -> AnomalyRoute:
+    return AnomalyRoute(
+        order_id=str(row.get("OrderId") or ""),
+        route_id=str(row.get("RouteId") or ""),
+        date=str(row.get("order_as_of_date") or ""),
+        ticker=row.get("equ_ticker") or "",
+        exchange=row.get("Exchange"),
+        side=row.get("Side"),
+        broker=row.get("Broker"),
+        algo=row.get("algo"),
+        fill=fill,
+        fill_count=_to_int(row.get("fill_count")),
+        route_shares=route_shares,
+        completion_rate=completion_rate,
+        par_rate=_to_float(row.get("par_rate")),
+        order_par_rate=order_par_rate,
+        order_par_routes=order_par_routes,
+        order_par_max=order_par_max,
+        pnl_vwap=_to_float(row.get("pnl_vwap")),
+        arrival_cost_bps=_to_float(row.get("arrival_cost_bps")),
+        wagner_is_bps=_to_float(row.get("wagner_is_bps")),
+        opportunity_cost=_to_float(row.get("opportunity_cost")),
+        unfilled=unfilled,
+        cost_cvar=_to_float(row.get("cost_cvar")),
+        order_duration_sec=_to_float(row.get("order_duration_sec")),
+        recovery_truncated=row.get("recovery_truncated"),
+        currency=row.get("Currency"),
+        amount_shares=_to_float(row.get("Amount")),
+        notional_local=_to_float(row.get("notional_local_display")),
+        notional_usd=_to_float(row.get("notional_usd_display")),
+        overfill=overfill,
+        par_suspect=par_suspect,
+        severity=_worst_severity(hits),
+        hits=hits,
+        trader=row.get("TraderName"),
+    )
+
+
+def _anomaly_throttle(min_fill_count: int, has_fill_count: bool) -> dict[str, Any]:
+    """节流统计初值（D6）：排除量逐层计数并随返回值披露。"""
+    return {
+        "threshold_hits": 0,
+        "excluded_by_fill_count": 0,
+        "excluded_by_notional": 0,
+        "floor_exempted": 0,
+        "fill_count_column_missing": bool(min_fill_count > 0 and not has_fill_count),
+    }
+
+
+def _passes_anomaly_floors(
+    row: dict[str, Any],
+    *,
+    hits,
+    floor_active: bool,
+    min_fill_count: int,
+    min_notional_usd: float,
+    throttle: dict[str, Any],
+) -> bool:
+    exempt = rm.is_floor_exempt(hits)
+    if exempt:
+        throttle["floor_exempted"] += 1
+    # 填充笔数下限过滤：仅对 algo <> "close" 的路由生效（下限为 0 或列缺失时关闭）
+    algo_value = (row.get("algo") or "")
+    if floor_active and not exempt and algo_value != "close":
+        fc = _to_int(row.get("fill_count"))
+        if fc is None or fc < min_fill_count:
+            throttle["excluded_by_fill_count"] += 1
+            return False
+    # 成交金额(USD)下限过滤：对全部路由生效（下限为 0 时关闭，含无法换算 USD 的路由）
+    if min_notional_usd > 0 and not exempt:
+        notional_gate = _to_float(row.get("notional_usd_gate"))
+        if notional_gate is None or notional_gate < min_notional_usd:
+            throttle["excluded_by_notional"] += 1
+            return False
+    return True
+
+
 def query_anomaly_routes_page_ex(
     mgr: ConnectionManager,
     start_date: str,
@@ -569,67 +781,10 @@ def query_anomaly_routes_page_ex(
         if cursor.fetchone() is None:
             return [], 0, _empty_throttle()
 
-        # fx_rate 列在旧库可能缺失（向后兼容）：缺失时以 NULL 占位，USD 不换算。
-        has_fx = _has_column(conn, Config.TCA_ROUTE_SUMMARY_TABLE, "fx_rate")
-        has_fill_count = _has_column(conn, Config.TCA_ROUTE_SUMMARY_TABLE, "fill_count")
-        # 报告期 fill_bdib 汇率回填（与 report_aggregator 同源，改用 CTE 以兼容
-        # READ 只读事务，避免 CREATE TEMP TABLE 被访问层拒绝），使异常明细的成交
-        # 金额(USD) 在 tca.fx_rate 缺失时也能从 fill_bdib 补全。
-        fbfx_ready = _prepare_anomaly_fx(conn) if has_fx else False
-
-        # 维度与作用域条件由 report_measure 统一生成：此前此处按 `= ?` 单值匹配，
-        # 而聚合器按 IN 匹配 —— 前端多选（逗号拼接）时异常清单会静默清空。
-        conditions = ["order_as_of_date BETWEEN ? AND ?"]
-        params: list[Any] = [start_date, end_date]
-        for column, value in (
-            ("Broker", broker), ("algo", algo), ("equ_ticker", symbol),
-        ):
-            condition, values = rm.dimension_condition(column, value)
-            if condition:
-                conditions.append(condition)
-                params.extend(values)
-        resolved_scope = scope or rm.resolve_scope(exchange)
-        scope_sql, scope_params = rm.scope_condition(resolved_scope)
-        if scope_sql:
-            conditions.append(scope_sql)
-            params.extend(scope_params)
-
-        # 订单参与率：独立全量聚合（报告期 + 作用域），不受 broker/algo/symbol
-        # 维度过滤影响 —— 否则订单拆到多 broker 时过滤视图下只剩子集参与率，
-        # 「订单参与率 >100%」探针系统性低估，且与覆盖率一致性探针不可对账。
-        order_par_stats = _load_order_par_stats(
-            conn, start_date, end_date, resolved_scope,
+        sql, params, has_fill_count, order_par_stats, _fbfx_ready = _anomaly_query_parts(
+            conn, start_date, end_date,
+            broker=broker, algo=algo, symbol=symbol, exchange=exchange, scope=scope,
         )
-
-        join = _anomaly_fx_join() if fbfx_ready else ""
-        fx_select = "fx_rate" if has_fx else "NULL AS fx_rate"
-        fill_count_select = "fill_count" if has_fill_count else "NULL AS fill_count"
-        local_expr, usd_expr, gate_expr = _anomaly_notional_exprs(
-            fbfx_ready, has_fx,
-        )
-        # 阈值规则需要的连续参与率 / 连续盈亏 / RPM 列：旧 schema 缺失时以 NULL 占位，
-        # 使 evaluate_metrics 的「缺失键不评估」语义保持显式（而不是 SQL 报错）。
-        metric_selects = ", ".join(
-            col if _has_column(conn, Config.TCA_ROUTE_SUMMARY_TABLE, col)
-            else f"NULL AS {col}"
-            for col in ("par_rate_continuous", "pnl_vwap_continuous", "RPM")
-        )
-        sql = f"""
-            SELECT OrderId, RouteId, order_as_of_date, equ_ticker, Exchange,
-                   Side, Broker, algo, TraderName, fill, p_avg, par_rate, pnl_vwap,
-                   {metric_selects},
-                   arrival_cost_bps, wagner_is_bps, opportunity_cost,
-                   RouteShares, cost_cvar, order_duration_sec, recovery_truncated,
-                   Amount, Currency, {fill_count_select}, {fx_select},
-                   {local_expr} AS notional_local_display,
-                   {usd_expr} AS notional_usd_display,
-                   {gate_expr} AS notional_usd_gate
-            FROM {Config.TCA_ROUTE_SUMMARY_TABLE}{join}
-            WHERE {" AND ".join(conditions)}
-        """
-        if fbfx_ready:
-            sql = _ANOMALY_FX_CTE + sql
-            params = [start_date, end_date] + params
         cursor = conn.execute(sql, params)
         rows = [dict(zip([d[0] for d in cursor.description], r)) for r in cursor.fetchall()]
     except FileNotFoundError:
@@ -647,116 +802,44 @@ def query_anomaly_routes_page_ex(
             min_fill_count,
         )
 
-    # 节流统计（D6）：排除量此前发生在循环内不进任何返回字段，读者无从得知
-    # 异常清单被截取了多少；现逐层计数并随返回值披露
-    throttle: dict[str, Any] = {
-        "threshold_hits": 0,
-        "excluded_by_fill_count": 0,
-        "excluded_by_notional": 0,
-        "floor_exempted": 0,
-        "fill_count_column_missing": bool(min_fill_count > 0 and not has_fill_count),
-    }
+    throttle = _anomaly_throttle(min_fill_count, has_fill_count)
 
     results: list[AnomalyRoute] = []
     for row in rows:
-        route_shares = _to_float(row.get("RouteShares"))
-        fill = _to_float(row.get("fill"))
-        unfilled = None
-        completion_rate = None
-        overfill = False
-        # fill 缺失（旧库 / 异常行）按零成交处理，与 KPI 的 COALESCE(fill, 0) 同口径：
-        # 否则 completion_rate 为 None → fill_pct 不命中 → 该路由从异常清单隐身，
-        # 而零成交 KPI 卡又能数到它（两处不对称）。fill 的 NULL 原因为 "source"
-        # （写入侧始终非空），故正常数据下本分支不触发，仅为旧 schema 兜底。
-        if route_shares is not None and route_shares > 0:
-            effective_fill = 0.0 if fill is None else fill
-            unfilled = route_shares - effective_fill
-            completion_rate = effective_fill / route_shares
-            overfill = effective_fill > route_shares * (1.0 + _OVERFILL_EPS)
+        route_shares, fill, unfilled, completion_rate, overfill = _completion_metrics(row)
         # 预计算完成率与订单参与率注入 row，供 fill_pct / overfill_pct /
         # order_par_single_gt100 / route_par_extreme 规则评估（阈值按百分比 0-100）
-        stat = order_par_stats.get(_order_par_key(row))
-        order_par_rate = stat.par_sum if stat else None
-        order_par_routes = stat.route_count if stat else None
-        order_par_max = stat.max_rate if stat else None
-        # F2：单路由组用自身参与率（= 求和），多路由组用组内最大路由参与率 ——
-        # 两档互斥注入，同一数据矛盾不会被两条规则重复计数（求和不可加总）
-        par_suspect_rate = (
-            order_par_max if (order_par_routes or 0) > 1 else order_par_rate
-        )
-        par_suspect = (
-            par_suspect_rate is not None
-            and par_suspect_rate > rm.ORDER_PAR_SUSPECT_RATE
+        order_par_rate, order_par_routes, order_par_max, par_suspect = _order_par_fields(
+            row, order_par_stats,
         )
         row["completion_rate"] = completion_rate
-        row["order_par_rate"] = order_par_rate
-        row["order_par_routes"] = order_par_routes
-        row["order_par_single_rate"] = (
-            order_par_rate if order_par_routes == 1 else None
-        )
-        row["order_par_max_rate"] = (
-            order_par_max if (order_par_routes or 0) > 1 else None
-        )
         hits = evaluate_route_thresholds(row, rules)
         if not hits:
             continue
         throttle["threshold_hits"] += 1
-        exempt = rm.is_floor_exempt(hits)
-        if exempt:
-            throttle["floor_exempted"] += 1
-        # 填充笔数下限过滤：仅对 algo <> "close" 的路由生效（下限为 0 或列缺失时关闭）
-        algo_value = (row.get("algo") or "")
-        if floor_active and not exempt and algo_value != "close":
-            fc = _to_int(row.get("fill_count"))
-            if fc is None or fc < min_fill_count:
-                throttle["excluded_by_fill_count"] += 1
-                continue
-        amount = _to_float(row.get("Amount"))
         # F1：金额列与门槛同源 = fill × p_avg（本币）/ × 汇率（USD）；
         # Amount 为委托股数，仅作为数量列返回，不参与金额展示与门槛
-        notional_local = _to_float(row.get("notional_local_display"))
-        notional_usd = _to_float(row.get("notional_usd_display"))
-        notional_gate = _to_float(row.get("notional_usd_gate"))
-        # 成交金额(USD)下限过滤：对全部路由生效（下限为 0 时关闭，含无法换算 USD 的路由）
-        if min_notional_usd > 0 and not exempt and (
-            notional_gate is None or notional_gate < min_notional_usd
+        if not _passes_anomaly_floors(
+            row,
+            hits=hits,
+            floor_active=floor_active,
+            min_fill_count=min_fill_count,
+            min_notional_usd=min_notional_usd,
+            throttle=throttle,
         ):
-            throttle["excluded_by_notional"] += 1
             continue
-        results.append(AnomalyRoute(
-            order_id=str(row.get("OrderId") or ""),
-            route_id=str(row.get("RouteId") or ""),
-            date=str(row.get("order_as_of_date") or ""),
-            ticker=row.get("equ_ticker") or "",
-            exchange=row.get("Exchange"),
-            side=row.get("Side"),
-            broker=row.get("Broker"),
-            algo=row.get("algo"),
-            fill=fill,
-            fill_count=_to_int(row.get("fill_count")),
+        results.append(_to_anomaly_route(
+            row,
             route_shares=route_shares,
+            fill=fill,
+            unfilled=unfilled,
             completion_rate=completion_rate,
-            par_rate=_to_float(row.get("par_rate")),
+            overfill=overfill,
             order_par_rate=order_par_rate,
             order_par_routes=order_par_routes,
             order_par_max=order_par_max,
-            pnl_vwap=_to_float(row.get("pnl_vwap")),
-            arrival_cost_bps=_to_float(row.get("arrival_cost_bps")),
-            wagner_is_bps=_to_float(row.get("wagner_is_bps")),
-            opportunity_cost=_to_float(row.get("opportunity_cost")),
-            unfilled=unfilled,
-            cost_cvar=_to_float(row.get("cost_cvar")),
-            order_duration_sec=_to_float(row.get("order_duration_sec")),
-            recovery_truncated=row.get("recovery_truncated"),
-            currency=row.get("Currency"),
-            amount_shares=amount,
-            notional_local=notional_local,
-            notional_usd=notional_usd,
-            overfill=overfill,
             par_suspect=par_suspect,
-            severity=_worst_severity(hits),
             hits=hits,
-            trader=row.get("TraderName"),
         ))
 
     results.sort(key=lambda r: (
