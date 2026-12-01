@@ -1,6 +1,13 @@
 /** Shared types for BatchRouteOrderDialog sub-components. */
 
-import type { Order, Route, TimeInForce, Violation } from '@execution/types';
+import type {
+  Order,
+  Route,
+  TimeInForce,
+  Violation,
+  BatchOperationResult,
+  BatchRouteOrderRequest,
+} from '@execution/types';
 
 export const tifOptions: { value: TimeInForce; label: string }[] = [
   { value: 'DAY', label: 'Day' },
@@ -180,4 +187,105 @@ export interface ResultFeedbackProps {
   blockedDetails: { orderId: string; symbol: string; broker: string; message?: string; violations: Violation[] }[];
   failedDetails: { orderId: string; symbol: string; broker: string; message: string }[];
   warnDetails: { orderId: string; symbol: string; broker: string; violations: Violation[] }[];
+}
+
+// ── use-batch-route-state (OE-07 split) ────────────────────────────────────
+
+export type ParamsBuilder = () => ReturnType<
+  ReturnType<typeof useStrategyFields>['toStrategyParams']
+>;
+export type ParamsSnapshot = ReturnType<ParamsBuilder>;
+export type FieldSetter = (fieldName: string, value: string) => void;
+
+export interface UseBatchRouteStateInput {
+  orders: Order[];
+  routes?: Route[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onComplete?: () => void;
+}
+
+export interface UseBatchRouteStateReturn {
+  // ── Raw state ──────────────────────────────────────────────────────
+  selectedBrokers: string[];
+  brokerStrategies: Record<string, string>;
+  tif: TimeInForce;
+  notes: string;
+  rows: Record<string, RowState>;
+  phase: Phase;
+  error: string;
+  progress: number;
+  summary: BatchOperationResult | null;
+  customPct: string;
+  startTime: string;
+  endTime: string;
+  releaseTime: string;
+  ratios: Record<string, number>;
+
+  // ── State setters (for UI fields) ─────────────────────────────────
+  setTif: (v: TimeInForce) => void;
+  setNotes: (v: string) => void;
+  setCustomPct: (v: string) => void;
+  setStartTime: (v: string) => void;
+  setEndTime: (v: string) => void;
+  setReleaseTime: (v: string) => void;
+  setPhase: (v: Phase) => void;
+
+  // ── Ratio helpers ─────────────────────────────────────────────────
+  ratioSum: number;
+  ratioTotalValid: boolean;
+  setRatioForBroker: (broker: string, value: number) => void;
+  resetRatios: () => void;
+
+  // ── Derived / computed ────────────────────────────────────────────
+  routedAmountByOrder: Record<string, number>;
+  routedAmountOf: (o: Order) => number;
+  effectiveRemainingOf: (o: Order) => number;
+  allBrokers: string[];
+  visibleBrokers: string[];
+  strategiesFor: (b: string) => string[];
+  isBrokerAllowedFor: (broker: string, o: Order) => boolean;
+  selectedOrders: Order[];
+  orderMarkets: string[];
+  totalDestinations: number;
+  canValidate: boolean;
+  blockedDetails: { orderId: string; symbol: string; broker: string; violations: Violation[] }[];
+  failedDetails: { orderId: string; symbol: string; broker: string; message: string }[];
+  warnDetails: { orderId: string; symbol: string; broker: string; violations: Violation[] }[];
+
+  // ── Computed helpers ──────────────────────────────────────────────
+  computeAllocQty: (a: AllocState | undefined) => number;
+  rowTotalQty: (r: RowState) => number;
+
+  // ── Mutations ─────────────────────────────────────────────────────
+  toggleBroker: (b: string) => void;
+  setBrokerStrategy: (b: string, s: string) => void;
+  patchRow: (oid: string, patch: Partial<RowState>) => void;
+  patchAlloc: (oid: string, broker: string, patch: Partial<AllocState>) => void;
+
+  // ── Quick-fill / ratio actions ────────────────────────────────────
+  applyPercentQty: (pct: number) => void;
+  applyPercentToBroker: (broker: string, pct: number) => void;
+  applyTimeToAll: () => void;
+  applyRatios: () => void;
+
+  // ── Workflow actions ──────────────────────────────────────────────
+  buildRequest: (dryRun: boolean) => BatchRouteOrderRequest;
+  prefillFromShadow: () => Promise<void>;
+  prefillLoading: boolean;
+  prefillUsed: boolean;
+  prefillMessage: string;
+  prefillParams: Record<string, Record<string, unknown>>;
+  rewriteReason: string;
+  setRewriteReason: (v: string) => void;
+  runValidation: () => Promise<void>;
+  runSubmit: () => Promise<void>;
+  close: () => void;
+
+  // ── Misc ──────────────────────────────────────────────────────────
+  editable: boolean;
+  registerParamsBuilder: (broker: string, builder: ParamsBuilder | null) => void;
+  registerFieldSetter: (broker: string, setter: FieldSetter | null) => void;
+  paramsCacheRef: React.MutableRefObject<Map<string, ParamsSnapshot>>;
+  cacheKey: (broker: string, strategy: string) => string;
 }

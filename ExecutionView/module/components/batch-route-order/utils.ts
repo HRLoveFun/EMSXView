@@ -1,6 +1,14 @@
 /** Pure utility functions for batch-route-order dialog. */
 
 import type { Order } from '@execution/types';
+import type { AllocState } from './types';
+
+/** Parse an allocation qty string into a positive integer (0 when blank/invalid). */
+export function computeAllocQty(a: AllocState | undefined): number {
+  if (!a || a.qty === '') return 0;
+  const q = parseInt(a.qty, 10);
+  return Number.isFinite(q) && q > 0 ? q : 0;
+}
 
 /**
  * 父单可路由基数 = 剩余量（remainingQuantity），**不是**总量（quantity）。
