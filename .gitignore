@@ -1,5 +1,11 @@
 # ============================================================
 # EMSX .gitignore — Comprehensive
+#
+# 约定：
+#   - 目录模式一律锚定（前导 /），避免误伤源码树内的同名目录
+#     （曾误伤 ExecutionView/module/data/ 等兼容层 —— ADR-0014）。
+#   - 被忽略的路径若需要入库，用「!」例外并在上面一行写清原因。
+#   - 本文件只覆盖仓库根；backend/ 与 frontend/ 各有一份局部 .gitignore。
 # ============================================================
 
 # --- Dependencies ---
@@ -29,9 +35,11 @@ build/
 *.swo
 *~
 .DS_Store
+Thumbs.db
+Desktop.ini
 
 # --- Logs ---
-logs/
+/logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -58,6 +66,7 @@ dist-modules/
 *$py.class
 .mypy_cache/
 .dmypy.json
+.ruff_cache/
 *.manifest
 *.spec
 pip-log.txt
@@ -94,6 +103,9 @@ scripts/reports/cleanup/
 
 # --- 边界测试扫描产物（运行时生成，勿入版本库） ---
 **/.scan_log.jsonl
+
+# --- 运维脚本临时导出（scripts/ops 下的下划线前缀 CSV 为一次性排查产物） ---
+scripts/ops/_*.csv
 
 # ============================================================
 # Data files (runtime generated - NEVER commit)
@@ -140,12 +152,14 @@ CostView/data.migrated.*/
 !.codebuddy/skills/readme-guidelines/
 !.codebuddy/skills/repo-page-tree/
 
+# --- Claude Code 本地状态（settings.local.json / worktrees 均为本机产物） ---
+.claude/*
+!.claude/README.md
+
 # --- Notebooks (with outputs) ---
 *.ipynb
 
-# --- OS generated files ---
-Thumbs.db
-Desktop.ini
+# --- 数据导出文件 ---
 *.xlsx
 *.csv
 # 例外：MarketView 测试夹具（057 DL-01，虚构/脱敏数据；真实导出在仓库外收件箱，禁止入库）
