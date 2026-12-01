@@ -140,6 +140,63 @@ def _session_minutes(market_code: Optional[str]) -> Optional[float]:
     return float(close_min - open_min)
 
 
+def _board_context(board, mgr):
+    """批量加载基线/市场状态（按订单标的聚合，避免逐单查询）。"""
+    baseline_adapter, regime_adapter, session_adapter = _adapters()
+    tickers = [order.code for order in board.orders]
+    baselines = {
+        b.equ_ticker: b for b in baseline_adapter.get_baseline(tickers, connection_manager=mgr)
+    }
+    markets = sorted({session_adapter.market_code_for(_exchange_of(t)) for t in tickers})
+    states = {s.market_code: s for s in regime_adapter.get_market_states(markets, connection_manager=mgr)}
+    return session_adapter, baselines, states
+
+
+def _base_board_item(order, baseline, market, state, gaps) -> PreTradeBoardItem:
+    return PreTradeBoardItem(
+        equ_ticker=order.code,
+        order_key=order.intent.order_key,
+        benchmark=order.intent.benchmark,
+        close_pct=order.intent.close_pct,
+        qty=order.qty,
+        log_volume_z=baseline.log_volume_z if baseline else None,
+        vol_percentile=baseline.vol_percentile if baseline else None,
+        adv5_adv60_ratio=baseline.adv5_adv60_ratio if baseline else None,
+        market_code=market,
+        liq_regime=state.liq_regime if state else None,
+        vol_regime=state.vol_regime if state else None,
+        data_gaps=tuple(gaps),
+    )
+
+
+def _apply_cost_model(item, order, market, model, adv20, gaps) -> PreTradeBoardItem:
+    """难度（DL-13）：模型在域内时写入成本/时机风险，否则记 cost_domain。"""
+    from CostView.src.evaluation.expected_cost import (
+        COST_MODEL_VERSION,
+        expected_cost_bps,
+        timing_risk_bps,
+    )
+
+    participation = order.qty / adv20
+    cost = expected_cost_bps(model, participation, _DEFAULT_VOL)
+    if cost is None:
+        return PreTradeBoardItem(
+            **{**item.__dict__, "data_gaps": (*item.data_gaps, "cost_domain")}
+        )
+    risk = timing_risk_bps(_DEFAULT_VOL, _DEFAULT_DURATION_MIN, _session_minutes(market) or 390)
+    return PreTradeBoardItem(
+        **{
+            **item.__dict__,
+            "expected_cost_bps": cost,
+            "timing_risk_bps": risk,
+            "in_domain": True,
+            "model_version": COST_MODEL_VERSION,
+            "model_calibrated": False,  # DL-13 v1 校准未达标
+            "data_gaps": tuple(g for g in gaps if g not in {"adv20", "cost_domain"}),
+        }
+    )
+
+
 def _assemble_items_from_board(board=None, connection_manager=None) -> list[PreTradeBoardItem]:
     """board → items 的四路装配（纯装配逻辑，测试以 fake 依赖覆盖）。
 
@@ -147,12 +204,7 @@ def _assemble_items_from_board(board=None, connection_manager=None) -> list[PreT
     代理——基线只有分位，此处用模型域内所需 vol 从 bdib 点查；v0 简化：
     无 vol 点查时 difficulty 留空并记 data_gaps，不猜）。
     """
-    from CostView.src.evaluation.expected_cost import (
-        COST_MODEL_VERSION,
-        expected_cost_bps,
-        load_expected_cost_model,
-        timing_risk_bps,
-    )
+    from CostView.src.evaluation.expected_cost import load_expected_cost_model
 
     mgr = connection_manager
     if mgr is None:
@@ -165,13 +217,7 @@ def _assemble_items_from_board(board=None, connection_manager=None) -> list[PreT
     if board is None:
         return []
 
-    baseline_adapter, regime_adapter, session_adapter = _adapters()
-    tickers = [order.code for order in board.orders]
-    baselines = {
-        b.equ_ticker: b for b in baseline_adapter.get_baseline(tickers, connection_manager=mgr)
-    }
-    markets = sorted({session_adapter.market_code_for(_exchange_of(t)) for t in tickers})
-    states = {s.market_code: s for s in regime_adapter.get_market_states(markets, connection_manager=mgr)}
+    session_adapter, baselines, states = _board_context(board, mgr)
 
     items: list[PreTradeBoardItem] = []
     for order in board.orders:
@@ -183,21 +229,7 @@ def _assemble_items_from_board(board=None, connection_manager=None) -> list[PreT
         state = states.get(market)
         if state is None:
             gaps.append("regime")
-
-        item = PreTradeBoardItem(
-            equ_ticker=order.code,
-            order_key=order.intent.order_key,
-            benchmark=order.intent.benchmark,
-            close_pct=order.intent.close_pct,
-            qty=order.qty,
-            log_volume_z=baseline.log_volume_z if baseline else None,
-            vol_percentile=baseline.vol_percentile if baseline else None,
-            adv5_adv60_ratio=baseline.adv5_adv60_ratio if baseline else None,
-            market_code=market,
-            liq_regime=state.liq_regime if state else None,
-            vol_regime=state.vol_regime if state else None,
-            data_gaps=tuple(gaps),
-        )
+        item = _base_board_item(order, baseline, market, state, gaps)
 
         # 难度（DL-13）：ADV20 与模型各自独立检查（缺失均记 data_gaps）
         model = load_expected_cost_model(market)
@@ -210,25 +242,7 @@ def _assemble_items_from_board(board=None, connection_manager=None) -> list[PreT
         item = PreTradeBoardItem(**{**item.__dict__, "data_gaps": tuple(gaps)})
 
         if model is not None and adv20 and order.qty:
-            participation = order.qty / adv20
-            cost = expected_cost_bps(model, participation, _DEFAULT_VOL)
-            if cost is not None:
-                risk = timing_risk_bps(_DEFAULT_VOL, _DEFAULT_DURATION_MIN, _session_minutes(market) or 390)
-                item = PreTradeBoardItem(
-                    **{
-                        **item.__dict__,
-                        "expected_cost_bps": cost,
-                        "timing_risk_bps": risk,
-                        "in_domain": True,
-                        "model_version": COST_MODEL_VERSION,
-                        "model_calibrated": False,  # DL-13 v1 校准未达标
-                        "data_gaps": tuple(g for g in gaps if g not in {"adv20", "cost_domain"}),
-                    }
-                )
-            else:
-                item = PreTradeBoardItem(
-                    **{**item.__dict__, "data_gaps": (*item.data_gaps, "cost_domain")}
-                )
+            item = _apply_cost_model(item, order, market, model, adv20, gaps)
         items.append(item)
     return items
 

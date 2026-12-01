@@ -255,74 +255,90 @@ class EMSXSubscriptionEngine:
 
             while not self._stop_event.is_set():
                 event = session.nextEvent(2000)
-                etype = event.eventType()
-
-                if etype == blpapi.Event.SUBSCRIPTION_DATA:
-                    for msg in event:
-                        cid = msg.correlationId()
-                        cid_val = cid.value() if cid else None
-                        if cid_val == 99:
-                            self._process_route_message(msg)
-                        else:
-                            self._process_subscription_message(msg)
-
-                elif etype == blpapi.Event.SUBSCRIPTION_STATUS:
-                    for msg in event:
-                        mtype = str(msg.messageType())
-                        if "SubscriptionStarted" in mtype:
-                            logger.info("EMSX order subscription started")
-                        elif "SubscriptionFailure" in mtype or "SubscriptionTerminated" in mtype:
-                            logger.error(f"Subscription issue: {mtype}")
-                            try:
-                                reason = msg.getElement("reason")
-                                desc = reason.getElementAsString("description")
-                                logger.error(f"Subscription error detail: {desc}")
-                            except Exception:
-                                pass
-                            self._subscription_failed = True
-                            self._subscription_failed_at = datetime.now()
-                            self._connection.connected = False
-                            logger.warning(
-                                f"Subscription failed for {self._connection.active_service_name}, "
-                                "will retry with fallback service"
-                            )
-                            return
-
-                elif etype == blpapi.Event.SESSION_STATUS:
-                    for msg in event:
-                        mtype = str(msg.messageType())
-                        if "SessionTerminated" in mtype or "SessionStartupFailure" in mtype:
-                            logger.error(f"Bloomberg session event: {mtype}")
-                            try:
-                                if msg.hasElement("reason"):
-                                    reason = msg.getElement("reason")
-                                    if reason.hasElement("description"):
-                                        desc = reason.getElementAsString("description")
-                                    else:
-                                        desc = reason.getValueAsString()
-                                    logger.error(f"Session error detail: {desc}")
-                                    self._connection.last_error = desc
-                            except Exception:
-                                pass
-                            self._connection.connected = False
-                            return
-
-                elif etype == blpapi.Event.ADMIN:
-                    for msg in event:
-                        mtype = str(msg.messageType())
-                        if "SlowConsumerWarningCleared" in mtype:
-                            logger.info("Bloomberg EMSX slow consumer warning cleared")
-                        elif "SlowConsumerWarning" in mtype:
-                            logger.warning("Bloomberg EMSX slow consumer warning raised")
-                        else:
-                            logger.info(f"Bloomberg EMSX ADMIN event: {mtype}")
-
-                elif etype == blpapi.Event.TIMEOUT:
-                    continue
+                if not self._dispatch_subscription_event(event):
+                    return
 
         except Exception as e:
             logger.exception(f"Subscription loop error: {e}")
             self._connection.connected = False
+
+    def _dispatch_subscription_event(self, event) -> bool:
+        """分派 EMSX 订阅事件；返回 False 表示循环应退出。"""
+        etype = event.eventType()
+        if etype == blpapi.Event.SUBSCRIPTION_DATA:
+            for msg in event:
+                cid = msg.correlationId()
+                cid_val = cid.value() if cid else None
+                if cid_val == 99:
+                    self._process_route_message(msg)
+                else:
+                    self._process_subscription_message(msg)
+        elif etype == blpapi.Event.SUBSCRIPTION_STATUS:
+            return self._handle_subscription_status(event)
+        elif etype == blpapi.Event.SESSION_STATUS:
+            return self._handle_session_status(event)
+        elif etype == blpapi.Event.ADMIN:
+            self._handle_admin_event(event)
+        return True
+
+    def _handle_subscription_status(self, event) -> bool:
+        for msg in event:
+            mtype = str(msg.messageType())
+            if "SubscriptionStarted" in mtype:
+                logger.info("EMSX order subscription started")
+            elif "SubscriptionFailure" in mtype or "SubscriptionTerminated" in mtype:
+                logger.error(f"Subscription issue: {mtype}")
+                try:
+                    reason = msg.getElement("reason")
+                    desc = reason.getElementAsString("description")
+                    logger.error(f"Subscription error detail: {desc}")
+                except Exception:
+                    pass
+                self._subscription_failed = True
+                self._subscription_failed_at = datetime.now()
+                self._connection.connected = False
+                logger.warning(
+                    f"Subscription failed for {self._connection.active_service_name}, "
+                    "will retry with fallback service"
+                )
+                return False
+        return True
+
+    @staticmethod
+    def _session_error_detail(msg) -> Optional[str]:
+        try:
+            if not msg.hasElement("reason"):
+                return None
+            reason = msg.getElement("reason")
+            if reason.hasElement("description"):
+                return reason.getElementAsString("description")
+            return reason.getValueAsString()
+        except Exception:
+            return None
+
+    def _handle_session_status(self, event) -> bool:
+        for msg in event:
+            mtype = str(msg.messageType())
+            if "SessionTerminated" not in mtype and "SessionStartupFailure" not in mtype:
+                continue
+            logger.error(f"Bloomberg session event: {mtype}")
+            desc = self._session_error_detail(msg)
+            if desc is not None:
+                logger.error(f"Session error detail: {desc}")
+                self._connection.last_error = desc
+            self._connection.connected = False
+            return False
+        return True
+
+    def _handle_admin_event(self, event) -> None:
+        for msg in event:
+            mtype = str(msg.messageType())
+            if "SlowConsumerWarningCleared" in mtype:
+                logger.info("Bloomberg EMSX slow consumer warning cleared")
+            elif "SlowConsumerWarning" in mtype:
+                logger.warning("Bloomberg EMSX slow consumer warning raised")
+            else:
+                logger.info(f"Bloomberg EMSX ADMIN event: {mtype}")
 
     # ── Subscription message processing ────────────────────────────────
 
@@ -644,6 +660,67 @@ class EMSXSubscriptionEngine:
 
     # ── Order parsing ──────────────────────────────────────────────────
 
+    def _derive_order_side(self, msg) -> str:
+        raw_side = self._msg_safe_str(msg, "EMSX_SIDE") or self._msg_safe_int(msg, "EMSX_SIDE")
+        return SIDE_MAP.get(raw_side, "BUY") if raw_side else "BUY"
+
+    def _derive_order_status(self, msg, seq: int) -> str:
+        raw_status = self._msg_safe_str(msg, "EMSX_STATUS") or self._msg_safe_int(msg, "EMSX_STATUS")
+        raw_status_key = str(raw_status).upper() if isinstance(raw_status, str) else raw_status
+        status = STATUS_MAP.get(raw_status_key, None)
+        if status is None:
+            logger.warning(f"Unmapped EMSX_STATUS '{raw_status}' for seq={seq} — defaulting to NEW")
+            return "NEW"
+        return status
+
+    def _parse_order_pricing(self, msg):
+        """订单类型 / 限价 / 均价 / 止损价 / TIF。"""
+        raw_type = self._msg_safe_str(msg, "EMSX_ORDER_TYPE", "LMT").upper()
+        order_type_map = {
+            "MKT": "MARKET", "MARKET": "MARKET",
+            "LMT": "LIMIT",  "LIMIT": "LIMIT",
+            "STP": "STOP",   "STOP": "STOP",
+            "STPLMT": "STOP_LIMIT",
+        }
+        order_type = order_type_map.get(raw_type, "LIMIT")
+
+        raw_price = self._msg_safe_float(msg, "EMSX_LIMIT_PRICE")
+        price = raw_price if raw_price > 0 else None
+        avg_price = self._optional_float(msg, "EMSX_AVG_PRICE")
+        stop_price = self._optional_float(msg, "EMSX_STOP_PRICE")
+
+        tif_raw = self._msg_safe_str(msg, "EMSX_TIF", "DAY").upper()
+        tif_map = {"DAY": "DAY", "GTC": "GTC", "IOC": "IOC", "FOK": "FOK", "GTX": "GTX", "GTD": "GTD"}
+        tif = tif_map.get(tif_raw, "DAY")
+        return order_type, price, avg_price, stop_price, tif
+
+    def _derive_order_exchange(self, msg, symbol: str, seq: int) -> str:
+        exchange = self._msg_safe_str(msg, "EMSX_EXCHANGE")
+        if not exchange and symbol:
+            exchange = derive_exchange(symbol)
+        logger.info(
+            f"Order {seq}: EMSX_EXCHANGE='{self._msg_safe_str(msg, 'EMSX_EXCHANGE')}' "
+            f"-> exchange='{exchange}'"
+        )
+        return exchange
+
+    def _build_created_at(self, msg, fallback: str) -> str:
+        """EMSX_DATE/TIME_STAMP → ISO；缺失或非法时沿用 fallback。"""
+        emsx_date = self._msg_safe_int(msg, "EMSX_DATE")
+        if emsx_date <= 0:
+            return fallback
+        try:
+            y = emsx_date // 10000
+            m = (emsx_date % 10000) // 100
+            d = emsx_date % 100
+            ts = self._msg_safe_int(msg, "EMSX_TIME_STAMP", 0)
+            h = ts // 3600
+            mn = (ts % 3600) // 60
+            s = ts % 60
+            return datetime(y, m, d, h, mn, s).isoformat()
+        except Exception:
+            return fallback
+
     def _parse_order_message(self, msg, seq: int) -> Optional[Order]:
         try:
             symbol = self._msg_safe_str(msg, "EMSX_TICKER")
@@ -651,33 +728,9 @@ class EMSXSubscriptionEngine:
             filled = self._msg_safe_int(msg, "EMSX_FILLED")
             remain = qty - filled
 
-            raw_side = self._msg_safe_str(msg, "EMSX_SIDE") or self._msg_safe_int(msg, "EMSX_SIDE")
-            side = SIDE_MAP.get(raw_side, "BUY") if raw_side else "BUY"
-
-            raw_status = self._msg_safe_str(msg, "EMSX_STATUS") or self._msg_safe_int(msg, "EMSX_STATUS")
-            raw_status_key = str(raw_status).upper() if isinstance(raw_status, str) else raw_status
-            status = STATUS_MAP.get(raw_status_key, None)
-            if status is None:
-                logger.warning(f"Unmapped EMSX_STATUS '{raw_status}' for seq={seq} — defaulting to NEW")
-                status = "NEW"
-
-            raw_type = self._msg_safe_str(msg, "EMSX_ORDER_TYPE", "LMT").upper()
-            order_type_map = {
-                "MKT": "MARKET", "MARKET": "MARKET",
-                "LMT": "LIMIT",  "LIMIT": "LIMIT",
-                "STP": "STOP",   "STOP": "STOP",
-                "STPLMT": "STOP_LIMIT",
-            }
-            order_type = order_type_map.get(raw_type, "LIMIT")
-
-            raw_price = self._msg_safe_float(msg, "EMSX_LIMIT_PRICE")
-            price = raw_price if raw_price > 0 else None
-            avg_price = self._msg_safe_float(msg, "EMSX_AVG_PRICE") or None
-            stop_price = self._msg_safe_float(msg, "EMSX_STOP_PRICE") or None
-
-            tif_raw = self._msg_safe_str(msg, "EMSX_TIF", "DAY").upper()
-            tif_map = {"DAY": "DAY", "GTC": "GTC", "IOC": "IOC", "FOK": "FOK", "GTX": "GTX", "GTD": "GTD"}
-            tif = tif_map.get(tif_raw, "DAY")
+            side = self._derive_order_side(msg)
+            status = self._derive_order_status(msg, seq)
+            order_type, price, avg_price, stop_price, tif = self._parse_order_pricing(msg)
 
             account = self._msg_safe_str(msg, "EMSX_ACCOUNT")
             portfolio = self._msg_safe_str(msg, "EMSX_PORT_NAME")
@@ -686,10 +739,7 @@ class EMSXSubscriptionEngine:
             currency_pair = self._msg_safe_str(msg, "EMSX_CURRENCY_PAIR")
             currency = derive_currency(currency_pair, symbol)
             logger.info(f"Order {seq}: CURRENCY_PAIR='{currency_pair}' ticker='{symbol}' -> currency='{currency}'")
-            exchange = self._msg_safe_str(msg, "EMSX_EXCHANGE")
-            if not exchange and symbol:
-                exchange = derive_exchange(symbol)
-            logger.info(f"Order {seq}: EMSX_EXCHANGE='{self._msg_safe_str(msg, 'EMSX_EXCHANGE')}' -> exchange='{exchange}'")
+            exchange = self._derive_order_exchange(msg, symbol, seq)
 
             custom_note1 = self._msg_safe_str(msg, "EMSX_CUSTOM_NOTE1")
             custom_note2 = self._msg_safe_str(msg, "EMSX_CUSTOM_NOTE2")
@@ -706,10 +756,10 @@ class EMSXSubscriptionEngine:
             strategy_start_time = format_strategy_time(strategy_start_time_raw)
             strategy_end_time_raw = self._msg_safe_int(msg, "EMSX_STRATEGY_END_TIME", 0)
             strategy_end_time = format_strategy_time(strategy_end_time_raw)
-            percent_remain = self._msg_safe_float(msg, "EMSX_PERCENT_REMAIN") or None
+            percent_remain = self._optional_float(msg, "EMSX_PERCENT_REMAIN")
             broker = self._msg_safe_str(msg, "EMSX_BROKER")
             trader_uuid = self._msg_safe_int(msg, "EMSX_TRAD_UUID", 0)
-            day_avg_price = self._msg_safe_float(msg, "EMSX_DAY_AVG_PRICE") or None
+            day_avg_price = self._optional_float(msg, "EMSX_DAY_AVG_PRICE")
             arrival_price_raw = self._msg_safe_float(msg, "EMSX_ARRIVAL_PRICE")
             arrival_price = arrival_price_raw if arrival_price_raw > 0 else None
             last_price_raw = self._msg_safe_float(msg, "EMSX_LAST_PRICE")
@@ -727,20 +777,7 @@ class EMSXSubscriptionEngine:
                     f"RATE={strategy_part_rate_raw} TIME={strategy_start_time}-{strategy_end_time} NOTES='{notes}'"
                 )
 
-            emsx_date = self._msg_safe_int(msg, "EMSX_DATE")
-            created_at = datetime.now().isoformat()
-            if emsx_date > 0:
-                try:
-                    y = emsx_date // 10000
-                    m = (emsx_date % 10000) // 100
-                    d = emsx_date % 100
-                    ts = self._msg_safe_int(msg, "EMSX_TIME_STAMP", 0)
-                    h = ts // 3600
-                    mn = (ts % 3600) // 60
-                    s = ts % 60
-                    created_at = datetime(y, m, d, h, mn, s).isoformat()
-                except Exception:
-                    pass
+            created_at = self._build_created_at(msg, datetime.now().isoformat())
 
             return Order(
                 id=str(seq),
@@ -791,6 +828,18 @@ class EMSXSubscriptionEngine:
 
     # ── Route parsing ──────────────────────────────────────────────────
 
+    def _optional_float(self, msg, field: str):
+        """数值字段：0/缺失归一为 None。"""
+        return self._msg_safe_float(msg, field) or None
+
+    def _positive_int_or_none(self, msg, field: str):
+        value = self._msg_safe_int(msg, field)
+        return value if value > 0 else None
+
+    def _positive_int_str(self, msg, field: str):
+        value = self._msg_safe_int(msg, field)
+        return str(value) if value > 0 else ""
+
     def _parse_route_message(self, msg, seq: int, route_id: int) -> Optional[Route]:
         try:
             route_key = f"{seq}.{route_id}"
@@ -800,17 +849,16 @@ class EMSXSubscriptionEngine:
             filled = self._msg_safe_int(msg, "EMSX_FILLED")
             working = self._msg_safe_int(msg, "EMSX_WORKING")
             remain_balance = self._msg_safe_int(msg, "EMSX_REMAIN_BALANCE")
-            avg_price = self._msg_safe_float(msg, "EMSX_AVG_PRICE") or None
-            limit_price = self._msg_safe_float(msg, "EMSX_LIMIT_PRICE") or None
-            stop_price = self._msg_safe_float(msg, "EMSX_STOP_PRICE") or None
-            last_price = self._msg_safe_float(msg, "EMSX_LAST_PRICE") or None
-            last_shares_raw = self._msg_safe_int(msg, "EMSX_LAST_SHARES", 0)
-            last_shares = last_shares_raw if last_shares_raw > 0 else None
-            day_avg_price = self._msg_safe_float(msg, "EMSX_DAY_AVG_PRICE") or None
+            avg_price = self._optional_float(msg, "EMSX_AVG_PRICE")
+            limit_price = self._optional_float(msg, "EMSX_LIMIT_PRICE")
+            stop_price = self._optional_float(msg, "EMSX_STOP_PRICE")
+            last_price = self._optional_float(msg, "EMSX_LAST_PRICE")
+            last_shares = self._positive_int_or_none(msg, "EMSX_LAST_SHARES")
+            day_avg_price = self._optional_float(msg, "EMSX_DAY_AVG_PRICE")
             day_fill = self._msg_safe_int(msg, "EMSX_DAY_FILL")
-            bse_avg_price = self._msg_safe_float(msg, "EMSX_BSE_AVG_PRICE") or None
+            bse_avg_price = self._optional_float(msg, "EMSX_BSE_AVG_PRICE")
             bse_filled = self._msg_safe_int(msg, "EMSX_BSE_FILLED")
-            nse_avg_price = self._msg_safe_float(msg, "EMSX_NSE_AVG_PRICE") or None
+            nse_avg_price = self._optional_float(msg, "EMSX_NSE_AVG_PRICE")
             nse_filled = self._msg_safe_int(msg, "EMSX_NSE_FILLED")
 
             order_type = self._msg_safe_str(msg, "EMSX_ORDER_TYPE")
@@ -821,8 +869,8 @@ class EMSXSubscriptionEngine:
 
             strategy_type = self._msg_safe_str(msg, "EMSX_STRATEGY_TYPE")
             strategy_style = self._msg_safe_str(msg, "EMSX_STRATEGY_STYLE")
-            strategy_part_rate1 = self._msg_safe_float(msg, "EMSX_STRATEGY_PART_RATE1") or None
-            strategy_part_rate2 = self._msg_safe_float(msg, "EMSX_STRATEGY_PART_RATE2") or None
+            strategy_part_rate1 = self._optional_float(msg, "EMSX_STRATEGY_PART_RATE1")
+            strategy_part_rate2 = self._optional_float(msg, "EMSX_STRATEGY_PART_RATE2")
             strategy_start_time_raw = self._msg_safe_int(msg, "EMSX_STRATEGY_START_TIME", 0)
             strategy_start_time = format_strategy_time(strategy_start_time_raw)
             strategy_end_time_raw = self._msg_safe_int(msg, "EMSX_STRATEGY_END_TIME", 0)
@@ -835,38 +883,32 @@ class EMSXSubscriptionEngine:
             currency_pair = self._msg_safe_str(msg, "EMSX_CURRENCY_PAIR")
             urgency_level = self._msg_safe_str(msg, "EMSX_URGENCY_LEVEL")
 
-            route_create_date_raw = self._msg_safe_int(msg, "EMSX_ROUTE_CREATE_DATE")
-            route_create_date = str(route_create_date_raw) if route_create_date_raw > 0 else ""
-            route_create_time_raw = self._msg_safe_int(msg, "EMSX_ROUTE_CREATE_TIME")
-            route_create_time = str(route_create_time_raw) if route_create_time_raw > 0 else ""
-            last_fill_date_raw = self._msg_safe_int(msg, "EMSX_LAST_FILL_DATE")
-            last_fill_date = str(last_fill_date_raw) if last_fill_date_raw > 0 else ""
-            last_fill_time_raw = self._msg_safe_int(msg, "EMSX_LAST_FILL_TIME")
-            last_fill_time = str(last_fill_time_raw) if last_fill_time_raw > 0 else ""
-            time_stamp_raw = self._msg_safe_int(msg, "EMSX_TIME_STAMP")
-            time_stamp = str(time_stamp_raw) if time_stamp_raw > 0 else ""
-            route_last_update_raw = self._msg_safe_str(msg, "EMSX_ROUTE_LAST_UPDATE_TIME")
-            route_last_update_time = route_last_update_raw
+            route_create_date = self._positive_int_str(msg, "EMSX_ROUTE_CREATE_DATE")
+            route_create_time = self._positive_int_str(msg, "EMSX_ROUTE_CREATE_TIME")
+            last_fill_date = self._positive_int_str(msg, "EMSX_LAST_FILL_DATE")
+            last_fill_time = self._positive_int_str(msg, "EMSX_LAST_FILL_TIME")
+            time_stamp = self._positive_int_str(msg, "EMSX_TIME_STAMP")
+            route_last_update_time = self._msg_safe_str(msg, "EMSX_ROUTE_LAST_UPDATE_TIME")
 
             fill_id = self._msg_safe_int(msg, "EMSX_FILL_ID")
-            percent_remain = self._msg_safe_float(msg, "EMSX_PERCENT_REMAIN") or None
+            percent_remain = self._optional_float(msg, "EMSX_PERCENT_REMAIN")
 
             reason_code = self._msg_safe_str(msg, "EMSX_REASON_CODE")
             reason_desc = self._msg_safe_str(msg, "EMSX_REASON_DESC")
             broker_status = self._msg_safe_str(msg, "EMSX_BROKER_STATUS")
 
-            settle_amount = self._msg_safe_float(msg, "EMSX_SETTLE_AMOUNT") or None
+            settle_amount = self._optional_float(msg, "EMSX_SETTLE_AMOUNT")
             settle_date = self._msg_safe_str(msg, "EMSX_SETTLE_DATE")
 
-            comm_rate = self._msg_safe_float(msg, "EMSX_COMM_RATE") or None
-            broker_comm = self._msg_safe_float(msg, "EMSX_BROKER_COMM") or None
-            user_comm_rate = self._msg_safe_float(msg, "EMSX_USER_COMM_RATE") or None
-            user_comm_amount = self._msg_safe_float(msg, "EMSX_USER_COMM_AMOUNT") or None
-            user_fees = self._msg_safe_float(msg, "EMSX_USER_FEES") or None
-            misc_fees = self._msg_safe_float(msg, "EMSX_MISC_FEES") or None
-            user_net_money = self._msg_safe_float(msg, "EMSX_USER_NET_MONEY") or None
-            principal = self._msg_safe_float(msg, "EMSX_PRINCIPAL") or None
-            route_price = self._msg_safe_float(msg, "EMSX_ROUTE_PRICE") or None
+            comm_rate = self._optional_float(msg, "EMSX_COMM_RATE")
+            broker_comm = self._optional_float(msg, "EMSX_BROKER_COMM")
+            user_comm_rate = self._optional_float(msg, "EMSX_USER_COMM_RATE")
+            user_comm_amount = self._optional_float(msg, "EMSX_USER_COMM_AMOUNT")
+            user_fees = self._optional_float(msg, "EMSX_USER_FEES")
+            misc_fees = self._optional_float(msg, "EMSX_MISC_FEES")
+            user_net_money = self._optional_float(msg, "EMSX_USER_NET_MONEY")
+            principal = self._optional_float(msg, "EMSX_PRINCIPAL")
+            route_price = self._optional_float(msg, "EMSX_ROUTE_PRICE")
 
             return Route(
                 id=route_key,
@@ -935,46 +977,49 @@ class EMSXSubscriptionEngine:
 
     # ── Cross-enrichment (route ↔ order) ──────────────────────────────
 
+    @staticmethod
+    def _route_needs_enrichment(route: Route) -> bool:
+        return not route.ticker or not route.exchange or not route.side
+
+    @staticmethod
+    def _enriched_route_payload(route: Route, parent) -> dict:
+        """用父订单补齐路由缺失字段（ticker/side/组合/交易员/币种/交易所）。"""
+        update_dict = route.model_dump()
+        update_dict["ticker"] = route.ticker or parent.symbol or ""
+        update_dict["side"] = route.side or parent.side or ""
+        update_dict["portfolio"] = route.portfolio or parent.portfolio or ""
+        update_dict["trader"] = route.trader or parent.trader or ""
+        update_dict["traderUuid"] = route.traderUuid if route.traderUuid else (parent.traderUuid or 0)
+        update_dict["currency"] = route.currency or parent.currency or ""
+        update_dict["exchange"] = route.exchange or parent.exchange or ""
+        return update_dict
+
     def _enrich_routes_with_new_order(self, order):
         seq_str = str(order.id)
         enriched_count = 0
         for route_key, route in self._routes.items():
-            if str(route.sequence) == seq_str:
-                needs_update = not route.ticker or not route.exchange or not route.side
-                if needs_update:
-                    update_dict = route.model_dump()
-                    update_dict["ticker"] = route.ticker or order.symbol or ""
-                    update_dict["side"] = route.side or order.side or ""
-                    update_dict["portfolio"] = route.portfolio or order.portfolio or ""
-                    update_dict["trader"] = route.trader or order.trader or ""
-                    update_dict["traderUuid"] = route.traderUuid if route.traderUuid else (order.traderUuid or 0)
-                    update_dict["currency"] = route.currency or order.currency or ""
-                    update_dict["exchange"] = route.exchange or order.exchange or ""
-                    self._routes[route_key] = Route(**update_dict)
-                    enriched_count += 1
-                    logger.info(
-                        f"Delayed enrichment for route {route_key}: "
-                        f"ticker='{update_dict['ticker']}', exchange='{update_dict['exchange']}'"
-                    )
+            if str(route.sequence) != seq_str or not self._route_needs_enrichment(route):
+                continue
+            update_dict = self._enriched_route_payload(route, order)
+            self._routes[route_key] = Route(**update_dict)
+            enriched_count += 1
+            logger.info(
+                f"Delayed enrichment for route {route_key}: "
+                f"ticker='{update_dict['ticker']}', exchange='{update_dict['exchange']}'"
+            )
         if enriched_count > 0:
             logger.info(f"Enriched {enriched_count} routes for new order {seq_str}")
 
     def _enrich_route_from_parent(self, route_key, route):
         parent = self._orders.get(str(route.sequence))
-        if parent and (not route.ticker or not route.exchange or not route.side):
-            update_dict = route.model_dump()
-            update_dict["ticker"] = route.ticker or parent.symbol or ""
-            update_dict["side"] = route.side or parent.side or ""
-            update_dict["portfolio"] = route.portfolio or parent.portfolio or ""
-            update_dict["trader"] = route.trader or parent.trader or ""
-            update_dict["traderUuid"] = route.traderUuid if route.traderUuid else (parent.traderUuid or 0)
-            update_dict["currency"] = route.currency or parent.currency or ""
-            update_dict["exchange"] = route.exchange or parent.exchange or ""
-            self._routes[route_key] = Route(**update_dict)
-            logger.debug(
-                f"Enrich new route {route_key}: "
-                f"ticker='{update_dict['ticker']}', exchange='{update_dict['exchange']}'"
-            )
+        if not (parent and self._route_needs_enrichment(route)):
+            return
+        update_dict = self._enriched_route_payload(route, parent)
+        self._routes[route_key] = Route(**update_dict)
+        logger.debug(
+            f"Enrich new route {route_key}: "
+            f"ticker='{update_dict['ticker']}', exchange='{update_dict['exchange']}'"
+        )
 
     # ── DB write-through ───────────────────────────────────────────────
 

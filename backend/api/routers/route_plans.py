@@ -675,6 +675,101 @@ async def confirm_proposal(
         raise HTTPException(result.http_status or 400, result.detail)
 
 
+def _confirm_precheck(proposal_ids: list[int]) -> dict[int, dict]:
+    """存在性 + 状态预检（不含提交）。"""
+    proposals: dict[int, dict] = {}
+    for pid in proposal_ids:
+        proposal = _proposals.get(pid)
+        if proposal is None:
+            raise HTTPException(404, f"Proposal {pid} not found")
+        if proposal.get("status") != "PENDING_CONFIRM":
+            raise HTTPException(
+                400,
+                f"Proposal {pid} has status '{proposal.get('status')}', not PENDING_CONFIRM",
+            )
+        proposals[pid] = proposal
+    return proposals
+
+
+def _parent_order_for(bloomberg, parent_order_id: str):
+    """从订阅缓存取父单；缓存不可用时返回 None。"""
+    if not (hasattr(bloomberg, "_orders") and hasattr(bloomberg, "_data_lock")):
+        return None
+    with bloomberg._data_lock:
+        return bloomberg._orders.get(parent_order_id)
+
+
+def _make_authorization_check(bloomberg):
+    """构造单建议授权闭包（单笔与批量共用口径）。"""
+    async def _authorization_check(p: dict):
+        parent_order = _parent_order_for(bloomberg, p["parent_order_id"])
+        if parent_order is None:
+            return {
+                "outcome": "parent_missing",
+                "order_id": p.get("parent_order_id"),
+            }
+        return await enforce_for_order(
+            get_repo_provider(),
+            symbol=parent_order.symbol,
+            side=parent_order.side,
+            portfolio=parent_order.portfolio,
+            additional_qty=p.get("quantity", 0),
+        )
+
+    return _authorization_check
+
+
+async def _batch_authorization_precheck(bloomberg, proposals: dict[int, dict]):
+    """批量 PM 授权预检：返回 (blocked, missing)，整体快照只加载一次。"""
+    blocked_items: list[dict] = []
+    missing_items: list[dict] = []
+    # A08：批量预检只加载一次授权/父单/投影，N 条建议复用同一快照。
+    authorization_context = await load_authorization_context(get_repo_provider())
+    for pid, proposal in proposals.items():
+        parent_order = _parent_order_for(bloomberg, proposal["parent_order_id"])
+        if parent_order is None:
+            missing_items.append({
+                "proposalId": pid,
+                "orderId": proposal.get("parent_order_id"),
+            })
+            continue
+        if authorization_context is None:
+            continue
+        intents, parents, payloads = authorization_context
+        authz = check_authorization(
+            intents, parents, payloads,
+            symbol=parent_order.symbol,
+            side=parent_order.side,
+            portfolio=parent_order.portfolio,
+            additional_qty=proposal.get("quantity", 0),
+        )
+        if authz and authz["outcome"] == "exceeded":
+            blocked_items.append({"proposalId": pid, **authz})
+        elif authz and authz["outcome"] == "not_covered":
+            logger.warning(
+                "Batch proposal %d has no matching PM authorization — proceeding",
+                pid,
+            )
+    return blocked_items, missing_items
+
+
+def _result_payload(pid: int, result) -> tuple[bool, dict]:
+    """提交结果 → (是否成功, NDJSON 行)。"""
+    if result.outcome == "SUBMITTED":
+        return True, {"key": str(pid), "status": "SUCCESS", "routeId": result.route_id}
+    if result.outcome == "NEEDS_REVIEW":
+        return False, {
+            "key": str(pid), "status": "NEEDS_REVIEW",
+            "message": "outcome unknown — frozen for manual review",
+        }
+    if result.outcome == "BLOCKED":
+        return False, {
+            "key": str(pid), "status": "BLOCKED",
+            "message": result.detail, "httpStatus": result.http_status,
+        }
+    return False, {"key": str(pid), "status": "FAILED", "message": result.detail}
+
+
 @router.post("/api/sub-order-proposals/batch-confirm")
 async def batch_confirm_proposals(
     request: BatchConfirmRequest,
@@ -695,53 +790,14 @@ async def batch_confirm_proposals(
     }, result="PENDING", correlation_id=correlation_id)
 
     # 预检：存在性 + 状态（不含提交；逐条提交在流内走 core）
-    proposals: dict[int, dict] = {}
-    for pid in request.proposalIds:
-        proposal = _proposals.get(pid)
-        if proposal is None:
-            raise HTTPException(404, f"Proposal {pid} not found")
-        if proposal.get("status") != "PENDING_CONFIRM":
-            raise HTTPException(
-                400,
-                f"Proposal {pid} has status '{proposal.get('status')}', not PENDING_CONFIRM",
-            )
-        proposals[pid] = proposal
+    proposals = _confirm_precheck(request.proposalIds)
 
     # PM 授权预检 (S13/050 模式)：任一 exceeded → 整体 403（保守整体拒绝）
     # A07：父单缓存缺失不再跳过，收集后整体 409（要求刷新订单簿再提交）
     blocked_items: list[dict] = []
     missing_items: list[dict] = []
     if not request.dryRun:
-        # A08：批量预检只加载一次授权/父单/投影，N 条建议复用同一快照。
-        authorization_context = await load_authorization_context(get_repo_provider())
-        for pid, proposal in proposals.items():
-            parent_order = None
-            if hasattr(bloomberg, "_orders") and hasattr(bloomberg, "_data_lock"):
-                with bloomberg._data_lock:
-                    parent_order = bloomberg._orders.get(proposal["parent_order_id"])
-            if parent_order is None:
-                missing_items.append({
-                    "proposalId": pid,
-                    "orderId": proposal.get("parent_order_id"),
-                })
-                continue
-            if authorization_context is None:
-                continue
-            intents, parents, payloads = authorization_context
-            authz = check_authorization(
-                intents, parents, payloads,
-                symbol=parent_order.symbol,
-                side=parent_order.side,
-                portfolio=parent_order.portfolio,
-                additional_qty=proposal.get("quantity", 0),
-            )
-            if authz and authz["outcome"] == "exceeded":
-                blocked_items.append({"proposalId": pid, **authz})
-            elif authz and authz["outcome"] == "not_covered":
-                logger.warning(
-                    "Batch proposal %d has no matching PM authorization — proceeding",
-                    pid,
-                )
+        blocked_items, missing_items = await _batch_authorization_precheck(bloomberg, proposals)
     if missing_items:
         audit_result(correlation_id, "fail")
         raise HTTPException(
@@ -758,69 +814,40 @@ async def batch_confirm_proposals(
             detail={"message": "PM authorization limit exceeded (batch)", "blocked": blocked_items},
         )
 
+    authorization_check = _make_authorization_check(bloomberg)
+
     async def _stream():
         succeeded = failed = 0
         for pid in request.proposalIds:
             proposal = _proposals.get(pid)
             if proposal is None:
-                yield _ndjson({"key": str(pid), "status": "BLOCKED", "message": "not found"})
                 failed += 1
+                yield _ndjson({"key": str(pid), "status": "BLOCKED", "message": "not found"})
                 continue
             # 与单笔确认共用 per-proposal 锁，防止批量与单笔并发竞态
             lock = _confirm_lock(pid)
             async with lock:
-                item_cid = uuid4().hex
-
-                async def _authorization_check(p: dict):
-                    parent_order = None
-                    if hasattr(bloomberg, "_orders") and hasattr(bloomberg, "_data_lock"):
-                        with bloomberg._data_lock:
-                            parent_order = bloomberg._orders.get(p["parent_order_id"])
-                    if parent_order is None:
-                        return {
-                            "outcome": "parent_missing",
-                            "order_id": p.get("parent_order_id"),
-                        }
-                    return await enforce_for_order(
-                        get_repo_provider(),
-                        symbol=parent_order.symbol,
-                        side=parent_order.side,
-                        portfolio=parent_order.portfolio,
-                        additional_qty=p.get("quantity", 0),
-                    )
-
                 result = await submit_proposal_core(
                     pid, proposal, bloomberg,
-                    correlation_id=item_cid,
+                    correlation_id=uuid4().hex,
                     persist_result=_persist_proposal_result,
                     audit_result=audit_result,
                     compliance_check=lambda p: _proposal_pre_trade_checks(p, bloomberg),
-                    authorization_check=_authorization_check,
+                    authorization_check=authorization_check,
                 )
-            if result.outcome == "SUBMITTED":
+            ok, payload = _result_payload(pid, result)
+            if ok:
                 succeeded += 1
-                yield _ndjson({"key": str(pid), "status": "SUCCESS", "routeId": result.route_id})
-            elif result.outcome == "NEEDS_REVIEW":
-                failed += 1
-                yield _ndjson({
-                    "key": str(pid), "status": "NEEDS_REVIEW",
-                    "message": "outcome unknown — frozen for manual review",
-                })
-            elif result.outcome == "BLOCKED":
-                failed += 1
-                yield _ndjson({
-                    "key": str(pid), "status": "BLOCKED",
-                    "message": result.detail, "httpStatus": result.http_status,
-                })
             else:
                 failed += 1
-                yield _ndjson({"key": str(pid), "status": "FAILED", "message": result.detail})
+            yield _ndjson(payload)
         audit_result(
             correlation_id,
             "ok" if failed == 0 and succeeded > 0 else "fail",
         )
 
     return StreamingResponse(_stream(), media_type="application/x-ndjson")
+
 
 
 def _ndjson(obj: dict) -> str:
