@@ -157,6 +157,174 @@ def _to_optional_float(value: Any) -> float | None:
 # ── MarketReferenceDataAdapter ──────────────────────────────────────────────────
 
 
+def _snapshot_alerts(
+    volume_vs_adv20_pct: float | None,
+    liq_sev: str,
+    daily_vol: float | None,
+    intraday_vol: float | None,
+    vol_sev: str,
+) -> list[MarketAlert]:
+    alerts: list[MarketAlert] = []
+    if liq_sev in ("warning", "critical"):
+        alerts.append(
+            MarketAlert(
+                code=f"liquidity-{liq_sev}",
+                category="liquidity",
+                severity=liq_sev,
+                message=f"Volume {volume_vs_adv20_pct:.1f}% vs ADV20"
+                if volume_vs_adv20_pct is not None
+                else "Liquidity alert",
+            )
+        )
+    if vol_sev in ("warning", "critical"):
+        alerts.append(
+            MarketAlert(
+                code=f"volatility-{vol_sev}",
+                category="volatility",
+                severity=vol_sev,
+                message=(
+                    f"Daily vol {daily_vol:.1f}%, intraday vol {intraday_vol:.1f}%"
+                    if daily_vol is not None and intraday_vol is not None
+                    else "Volatility alert"
+                ),
+            )
+        )
+    return alerts
+
+
+def _snapshot_row(src) -> MarketDailySnapshotRow:
+    total_volume = _to_optional_float(src.get("total_volume"))
+    adv_20d = _to_optional_float(src.get("adv_20d"))
+    volume_vs_adv20_pct = (
+        (total_volume / adv_20d) * 100.0
+        if total_volume is not None and adv_20d not in (None, 0)
+        else None
+    )
+    daily_vol = _to_optional_float(src.get("daily_volatility"))
+    intraday_vol = _to_optional_float(src.get("intraday_volatility"))
+    liq_sev = _liquidity_severity(volume_vs_adv20_pct)
+    vol_sev = _volatility_severity(daily_vol, intraday_vol)
+    alerts = _snapshot_alerts(volume_vs_adv20_pct, liq_sev, daily_vol, intraday_vol, vol_sev)
+    return MarketDailySnapshotRow(
+        equ_ticker=str(src["equ_ticker"]),
+        trade_date=str(src["trade_date"]),
+        daily_close=_to_optional_float(src.get("daily_close")),
+        daily_volatility=daily_vol,
+        intraday_volatility=intraday_vol,
+        total_volume=total_volume,
+        adv_5d=_to_optional_float(src.get("adv_5d")),
+        adv_20d=adv_20d,
+        volume_vs_adv20_pct=_round_or_none(volume_vs_adv20_pct, 4),
+        liquidity_alert=liq_sev,
+        volatility_alert=vol_sev,
+        alert_count=len(alerts),
+        alerts=alerts,
+    )
+
+
+def _apply_snapshot_filters(
+    rows: list[MarketDailySnapshotRow],
+    *,
+    pool_id: str,
+    min_adv_20d: float | None,
+    min_total_volume: float | None,
+    min_daily_volatility: float | None,
+    min_intraday_volatility: float | None,
+    liquidity_alert: str,
+    volatility_alert: str,
+) -> list[MarketDailySnapshotRow]:
+    # Apply pool bucketing
+    if pool_id == "volatility-watch":
+        rows = [r for r in rows if _severity_at_least(r.volatility_alert, "warning")]
+    elif pool_id == "liquidity-watch":
+        rows = [r for r in rows if _severity_at_least(r.liquidity_alert, "warning")]
+    elif pool_id == "active-names":
+        rows = [r for r in rows if (r.total_volume or 0) > 0]
+
+    # Apply min-threshold filters
+    if min_adv_20d is not None:
+        rows = [r for r in rows if (r.adv_20d or 0) >= min_adv_20d]
+    if min_total_volume is not None:
+        rows = [r for r in rows if (r.total_volume or 0) >= min_total_volume]
+    if min_daily_volatility is not None:
+        rows = [r for r in rows if (r.daily_volatility or 0) >= min_daily_volatility]
+    if min_intraday_volatility is not None:
+        rows = [r for r in rows if (r.intraday_volatility or 0) >= min_intraday_volatility]
+
+    # Apply alert filters
+    if liquidity_alert != "all":
+        rows = [r for r in rows if _severity_at_least(r.liquidity_alert, liquidity_alert)]
+    if volatility_alert != "all":
+        rows = [r for r in rows if _severity_at_least(r.volatility_alert, volatility_alert)]
+    return rows
+
+
+def _build_candidate_payload(
+    rows: list[MarketDailySnapshotRow],
+    *,
+    trade_date: str | None,
+    pool_id: str,
+    pool_label: str,
+    filters: MarketSnapshotFilters,
+    sort_spec: MarketSnapshotSort,
+) -> MarketCandidatePayload:
+    candidates = [
+        MarketCandidateRow(
+            equ_ticker=r.equ_ticker,
+            trade_date=r.trade_date,
+            daily_close=r.daily_close,
+            total_volume=r.total_volume,
+            adv_20d=r.adv_20d,
+            daily_volatility=r.daily_volatility,
+            intraday_volatility=r.intraday_volatility,
+            liquidity_alert=r.liquidity_alert,
+            volatility_alert=r.volatility_alert,
+            alerts=list(r.alerts),
+        )
+        for r in rows
+    ]
+    return MarketCandidatePayload(
+        source="marketview-candidate-v1",
+        handoff_target="ExecutionView",
+        trade_date=trade_date,
+        pool_id=pool_id,
+        pool_label=pool_label,
+        filters=filters,
+        sort=sort_spec,
+        row_count=len(candidates),
+        candidates=candidates,
+    )
+
+
+def _empty_market_snapshot(
+    *,
+    trade_date: str | None,
+    pool_id: str,
+    pool_label: str,
+    filters: MarketSnapshotFilters,
+    sort_spec: MarketSnapshotSort,
+    pools: list,
+) -> MarketSnapshot:
+    empty_candidate = _build_candidate_payload(
+        [],
+        trade_date=trade_date,
+        pool_id=pool_id,
+        pool_label=pool_label,
+        filters=filters,
+        sort_spec=sort_spec,
+    )
+    return MarketSnapshot(
+        trade_date=trade_date,
+        row_count=0,
+        available_pools=pools,
+        active_pool_id=pool_id,
+        filters=filters,
+        sort=sort_spec,
+        rows=[],
+        candidate_payload=empty_candidate,
+    )
+
+
 @dataclass(frozen=True)
 class MarketReferenceDataAdapter:
     """Canonical adapter for MarketView-facing market reference data."""
@@ -220,138 +388,39 @@ class MarketReferenceDataAdapter:
         fetch_limit = max(limit * 4, 200)
         frame = db.get_latest_daily_summary(limit=fetch_limit, trade_date=trade_date)
         if frame.empty:
-            empty_candidate = MarketCandidatePayload(
-                source="marketview-candidate-v1",
-                handoff_target="ExecutionView",
+            return _empty_market_snapshot(
                 trade_date=trade_date,
                 pool_id=pool_id,
                 pool_label=active_pool.label,
                 filters=filters,
-                sort=sort_spec,
-                row_count=0,
-                candidates=[],
-            )
-            return MarketSnapshot(
-                trade_date=trade_date,
-                row_count=0,
-                available_pools=pools,
-                active_pool_id=pool_id,
-                filters=filters,
-                sort=sort_spec,
-                rows=[],
-                candidate_payload=empty_candidate,
+                sort_spec=sort_spec,
+                pools=pools,
             )
 
-        rows: list[MarketDailySnapshotRow] = []
-        for _, src in frame.iterrows():
-            total_volume = _to_optional_float(src.get("total_volume"))
-            adv_20d = _to_optional_float(src.get("adv_20d"))
-            volume_vs_adv20_pct = (
-                (total_volume / adv_20d) * 100.0
-                if total_volume is not None and adv_20d not in (None, 0)
-                else None
-            )
-            daily_vol = _to_optional_float(src.get("daily_volatility"))
-            intraday_vol = _to_optional_float(src.get("intraday_volatility"))
-            liq_sev = _liquidity_severity(volume_vs_adv20_pct)
-            vol_sev = _volatility_severity(daily_vol, intraday_vol)
-            alerts: list[MarketAlert] = []
-            if liq_sev in ("warning", "critical"):
-                alerts.append(
-                    MarketAlert(
-                        code=f"liquidity-{liq_sev}",
-                        category="liquidity",
-                        severity=liq_sev,
-                        message=f"Volume {volume_vs_adv20_pct:.1f}% vs ADV20"
-                        if volume_vs_adv20_pct is not None
-                        else "Liquidity alert",
-                    )
-                )
-            if vol_sev in ("warning", "critical"):
-                alerts.append(
-                    MarketAlert(
-                        code=f"volatility-{vol_sev}",
-                        category="volatility",
-                        severity=vol_sev,
-                        message=(
-                            f"Daily vol {daily_vol:.1f}%, intraday vol {intraday_vol:.1f}%"
-                            if daily_vol is not None and intraday_vol is not None
-                            else "Volatility alert"
-                        ),
-                    )
-                )
-            rows.append(
-                MarketDailySnapshotRow(
-                    equ_ticker=str(src["equ_ticker"]),
-                    trade_date=str(src["trade_date"]),
-                    daily_close=_to_optional_float(src.get("daily_close")),
-                    daily_volatility=daily_vol,
-                    intraday_volatility=intraday_vol,
-                    total_volume=total_volume,
-                    adv_5d=_to_optional_float(src.get("adv_5d")),
-                    adv_20d=adv_20d,
-                    volume_vs_adv20_pct=_round_or_none(volume_vs_adv20_pct, 4),
-                    liquidity_alert=liq_sev,
-                    volatility_alert=vol_sev,
-                    alert_count=len(alerts),
-                    alerts=alerts,
-                )
-            )
-
-        # Apply pool bucketing
-        if pool_id == "volatility-watch":
-            rows = [r for r in rows if _severity_at_least(r.volatility_alert, "warning")]
-        elif pool_id == "liquidity-watch":
-            rows = [r for r in rows if _severity_at_least(r.liquidity_alert, "warning")]
-        elif pool_id == "active-names":
-            rows = [r for r in rows if (r.total_volume or 0) > 0]
-
-        # Apply min-threshold filters
-        if min_adv_20d is not None:
-            rows = [r for r in rows if (r.adv_20d or 0) >= min_adv_20d]
-        if min_total_volume is not None:
-            rows = [r for r in rows if (r.total_volume or 0) >= min_total_volume]
-        if min_daily_volatility is not None:
-            rows = [r for r in rows if (r.daily_volatility or 0) >= min_daily_volatility]
-        if min_intraday_volatility is not None:
-            rows = [r for r in rows if (r.intraday_volatility or 0) >= min_intraday_volatility]
-
-        # Apply alert filters
-        if liquidity_alert != "all":
-            rows = [r for r in rows if _severity_at_least(r.liquidity_alert, liquidity_alert)]
-        if volatility_alert != "all":
-            rows = [r for r in rows if _severity_at_least(r.volatility_alert, volatility_alert)]
+        rows = [_snapshot_row(src) for _, src in frame.iterrows()]
+        rows = _apply_snapshot_filters(
+            rows,
+            pool_id=pool_id,
+            min_adv_20d=min_adv_20d,
+            min_total_volume=min_total_volume,
+            min_daily_volatility=min_daily_volatility,
+            min_intraday_volatility=min_intraday_volatility,
+            liquidity_alert=liquidity_alert,
+            volatility_alert=volatility_alert,
+        )
 
         # Sort
         rows = _sort_market_rows(rows, sort_by, sort_direction)
         rows = rows[:limit]
 
         resolved_trade_date = rows[0].trade_date if rows else trade_date
-        candidates = [
-            MarketCandidateRow(
-                equ_ticker=r.equ_ticker,
-                trade_date=r.trade_date,
-                daily_close=r.daily_close,
-                total_volume=r.total_volume,
-                adv_20d=r.adv_20d,
-                daily_volatility=r.daily_volatility,
-                intraday_volatility=r.intraday_volatility,
-                liquidity_alert=r.liquidity_alert,
-                volatility_alert=r.volatility_alert,
-                alerts=list(r.alerts),
-            )
-            for r in rows
-        ]
-        candidate_payload = MarketCandidatePayload(
-            source="marketview-candidate-v1",
-            handoff_target="ExecutionView",
+        candidate_payload = _build_candidate_payload(
+            rows,
             trade_date=resolved_trade_date,
             pool_id=pool_id,
             pool_label=active_pool.label,
             filters=filters,
-            sort=sort_spec,
-            row_count=len(candidates),
-            candidates=candidates,
+            sort_spec=sort_spec,
         )
         return MarketSnapshot(
             trade_date=resolved_trade_date,
