@@ -89,8 +89,12 @@ param(
     [int]$PipelineMaxFiles = 10,
     [int]$WorkflowMaxAgeDays = 7,
     [int]$WorkflowMaxFiles = 10,
-    [int]$OrphanMaxAgeDays = 7
+    [int]$OrphanMaxAgeDays = 7,
+    [int]$BackendApiMaxAgeDays = 7,
+    [int]$BackendApiMaxFiles = 10
 )
+
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 $ErrorActionPreference = "Stop"
 
@@ -114,10 +118,11 @@ function Clear-LogSubdir {
         [string]$Dir,
         [string]$Filter,
         [int]$MaxAgeDays,
-        [int]$MaxFiles
+        [int]$MaxFiles,
+        [string]$BasePath = $LogRoot
     )
 
-    $fullPath = Join-Path $LogRoot $Dir
+    $fullPath = Join-Path $BasePath $Dir
     if (-not (Test-Path $fullPath)) {
         Write-Host "[$Label] Directory not found: $fullPath" -ForegroundColor Yellow
         return
@@ -230,6 +235,7 @@ Write-Host "  costview/  : max $CostviewMaxAgeDays days, max $CostviewMaxFiles f
 Write-Host "  backfill/  : max $BackfillMaxAgeDays days, max $BackfillMaxFiles files"
 Write-Host "  pipeline/  : max $PipelineMaxAgeDays days, max $PipelineMaxFiles files"
 Write-Host "  workflow/  : max $WorkflowMaxAgeDays days, max $WorkflowMaxFiles files"
+Write-Host "  backend/api/logs : max $BackendApiMaxAgeDays days, max $BackendApiMaxFiles files"
 Write-Host "  root/      : max $OrphanMaxAgeDays days (orphaned)"
 Write-Host ""
 
@@ -240,6 +246,7 @@ Clear-LogSubdir -Label "costview"  -Dir "costview" -Filter "*.log*"             
 Clear-LogSubdir -Label "backfill"  -Dir "backfill" -Filter "*.log"                -MaxAgeDays $BackfillMaxAgeDays  -MaxFiles $BackfillMaxFiles
 Clear-LogSubdir -Label "pipeline"  -Dir "pipeline" -Filter "*.log"                -MaxAgeDays $PipelineMaxAgeDays  -MaxFiles $PipelineMaxFiles
 Clear-LogSubdir -Label "workflow"  -Dir "workflow" -Filter "*.log"                -MaxAgeDays $WorkflowMaxAgeDays  -MaxFiles $WorkflowMaxFiles
+Clear-LogSubdir -Label "backend-api" -BasePath (Join-Path $RepoRoot "backend\api") -Dir "logs" -Filter "*.log*" -MaxAgeDays $BackendApiMaxAgeDays -MaxFiles $BackendApiMaxFiles
 Clear-OrphanedRoot -MaxAgeDays $OrphanMaxAgeDays
 
 Write-Host ""
