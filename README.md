@@ -169,10 +169,12 @@ python -m CostView.src --query summary --date 20260408
 
 ```bash
 cd <repo-root>/backend
-docker compose up -d                                  # 全栈
+docker compose up -d                                  # 全栈（含 MarketView :8001）
 docker compose -f docker-compose.host.yml up -d       # host-network（本地 Bloomberg 终端）
 docker compose --profile monitoring up -d             # 追加 Prometheus + Grafana
 ```
+
+两套 compose 都包含 `marketview` 服务，Nginx 把 `/api/marketview/` 直接转发到它（core 后端不挂载该前缀）。部署前需在 `backend/.env` 设置 `JWT_SECRET`，并按实际路径设置 `EMSXVIEW_DATA_DIR`（挂载为容器内 `/data`，只读）与 `EMSXVIEW_EXPORT_INBOX_DIR`（挂载为 `/export-inbox`，供盘前单解析）。
 
 ### 端口与环境变量
 

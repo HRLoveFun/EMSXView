@@ -58,6 +58,31 @@ python main.py                    # Starts on :8001
 > MarketView runs as a standalone service only. The merge-mode integration
 > in `backend/api/` has been removed (Phase B3).
 
+### Docker (production stack)
+
+MarketView is a service in `backend/docker-compose.yml` and
+`backend/docker-compose.host.yml`; Nginx routes `/api/marketview/*` directly
+to it (the core backend does not mount those routes).
+
+```bash
+cd backend
+docker compose up -d --build            # includes marketview + postgres + redis
+# host-network deployment (Bloomberg on the host):
+docker compose -f docker-compose.host.yml up -d --build
+```
+
+Required host settings (in `backend/.env` or the shell):
+
+| Variable | Purpose |
+|---|---|
+| `JWT_SECRET` | Shared with core backend; MarketView fails closed without it |
+| `EMSXVIEW_DATA_DIR` | Host path to the read-only data root, mounted at `/data` (e.g. `D:/db`) |
+| `EMSXVIEW_EXPORT_INBOX_DIR` | Host path to the EMSX export inbox, mounted at `/export-inbox` |
+| `MARKETVIEW_PORT` | Loopback-published port (default `8001`) |
+
+The image installs `platform_data` and copies `data_access`, because both are
+imported by the market adapters. Health probe: `GET /openapi.json` on :8001.
+
 ## Endpoints
 
 | Endpoint | Description |
@@ -114,9 +139,16 @@ bdib_daily_summary / bdib_market_snapshot / 盘中库（SQLite，只读）
 
 ## Nginx Routing
 
+Implemented in `backend/config/nginx.conf` (bridge network) and
+`backend/config/nginx-host.conf` (host network). The longest-prefix match
+keeps MarketView traffic away from the core backend:
+
 ```nginx
 location /api/marketview/ {
-    proxy_pass <MARKETVIEW_BASE_URL>/api/marketview/;   # 默认 http://localhost:8001，环境变量 MARKETVIEW_HOST / MARKETVIEW_PORT
+    # bridge:       http://marketview:8001/api/marketview/
+    # host network: http://127.0.0.1:8001/api/marketview/
+    proxy_pass http://marketview:8001/api/marketview/;
+    proxy_read_timeout 600s;   # long BDIB / intraday queries
 }
 ```
 

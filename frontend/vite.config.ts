@@ -14,6 +14,31 @@ export default defineConfig(({ mode }) => {
   // 本地 dev 必须有独立代理，否则 MarketView 页面全部 404（生产由 Nginx 转发）。
   const marketviewTarget = env.VITE_MARKETVIEW_URL || 'http://127.0.0.1:8001';
 
+  // Shared by `vite` (dev) and `vite preview`: production builds are served
+  // by Nginx (see backend/config/nginx.conf), but preview mode must forward
+  // /api/marketview separately from /api because the core backend does not
+  // mount marketview routes.
+  const proxy = {
+    // 必须排在 '/api' 之前：Vite 按定义顺序匹配，否则会被宽前缀吞掉
+    '/api/marketview': {
+      target: marketviewTarget,
+      changeOrigin: true,
+      timeout: 600000,
+      proxyTimeout: 600000,
+    },
+    '/api': {
+      target: apiTarget,
+      changeOrigin: true,
+      timeout: 600000,  // 600s (10 min) timeout for long pipeline/BDIB queries
+      proxyTimeout: 600000,
+    },
+    '/ws': {
+      target: wsTarget,
+      ws: true,
+      changeOrigin: true,
+    },
+  };
+
   return {
     base: '/',
     plugins: [react()],
@@ -51,26 +76,13 @@ export default defineConfig(({ mode }) => {
         // ExecutionView 位于其上级目录，需放行仓库根
         allow: [path.resolve(__dirname, '..')],
       },
-      proxy: {
-        // 必须排在 '/api' 之前：Vite 按定义顺序匹配，否则会被宽前缀吞掉
-        '/api/marketview': {
-          target: marketviewTarget,
-          changeOrigin: true,
-          timeout: 600000,
-          proxyTimeout: 600000,
-        },
-        '/api': {
-          target: apiTarget,
-          changeOrigin: true,
-          timeout: 600000,  // 600s (10 min) timeout for long pipeline/BDIB queries
-          proxyTimeout: 600000,
-        },
-        '/ws': {
-          target: wsTarget,
-          ws: true,
-          changeOrigin: true,
-        },
-      },
+      proxy,
+    },
+    preview: {
+      // `npm run preview` (service-manager -Environment prod) needs the same
+      // routing as dev; otherwise Market View panels hit the preview origin
+      // and 404. Docker production uses Nginx instead.
+      proxy,
     },
     build: {
       outDir: 'dist',

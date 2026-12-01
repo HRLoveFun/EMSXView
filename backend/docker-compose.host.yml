@@ -24,6 +24,10 @@ services:
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set in .env}
       - ALLOWED_ORIGINS=http://localhost,http://localhost:80
       - ENABLE_AUDIT_LOG=true
+      # Cross-process handoff exchange shared with MarketView. Host network
+      # mode has no bundled Redis service: point this at the host instance.
+      - EMSXVIEW_HANDOFF_BACKEND=redis
+      - EMSXVIEW_REDIS_URL=${EMSXVIEW_REDIS_URL:-redis://localhost:6379/0}
       # DL-02/060：显式化运营库连接串兜底——未在 .env 覆盖时保持 PostgreSQL 默认，
       # 防止 db.py 新的 SQLite 默认解析把容器部署悄悄切到 SQLite（行为零变化）
       - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://emsx:emsx@postgres:5432/emsx}
@@ -49,3 +53,43 @@ services:
       - /etc/localtime:/etc/localtime:ro
     depends_on:
       - backend
+      - marketview
+
+  # ============================================================
+  # MarketView - standalone microservice (:8001), host network
+  #
+  # The core backend does not mount /api/marketview/*; nginx-host.conf
+  # proxies that prefix to 127.0.0.1:8001.
+  # Requires a Redis instance reachable at EMSXVIEW_REDIS_URL for the
+  # cross-process handoff exchange (host Redis, e.g. localhost:6379).
+  # ============================================================
+  marketview:
+    build:
+      context: ..
+      dockerfile: MarketView/Dockerfile
+    image: emsxview-marketview:latest
+    container_name: emsxview-marketview
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      - MARKETVIEW_HOST=127.0.0.1
+      - MARKETVIEW_PORT=8001
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set in .env}
+      - BYPASS_AUTH=${BYPASS_AUTH:-false}
+      - MARKETVIEW_ALLOWED_ORIGINS=${MARKETVIEW_ALLOWED_ORIGINS:-http://localhost,http://localhost:80}
+      - EMSXVIEW_HANDOFF_BACKEND=redis
+      - EMSXVIEW_REDIS_URL=${EMSXVIEW_REDIS_URL:-redis://localhost:6379/0}
+      - EMSXVIEW_DATA_DIR=/data
+      - EMSXVIEW_EXPORT_INBOX_DIR=/export-inbox
+    volumes:
+      - ${EMSXVIEW_DATA_DIR:-/data}:/data:ro
+      - ${EMSXVIEW_EXPORT_INBOX_DIR:-./exports}:/export-inbox:ro
+      - /etc/localtime:/etc/localtime:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/openapi.json"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s

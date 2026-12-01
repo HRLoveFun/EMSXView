@@ -35,6 +35,11 @@ services:
       - ALLOWED_ORIGINS=http://localhost,http://localhost:80,http://127.0.0.1:80
       - ENABLE_REALTIME=${ENABLE_REALTIME:-true}
       - ENABLE_AUDIT_LOG=${ENABLE_AUDIT_LOG:-true}
+      # Cross-process handoff exchange shared with MarketView (Redis service
+      # below). Without these the core backend falls back to an in-process
+      # exchange and never sees MarketView's published candidates.
+      - EMSXVIEW_HANDOFF_BACKEND=redis
+      - EMSXVIEW_REDIS_URL=redis://redis:6379/0
       - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://emsx:emsx@postgres:5432/emsx}
       - DATABASE_MIGRATION_URL=${DATABASE_MIGRATION_URL:-postgresql+psycopg://emsx:emsx@postgres:5432/emsx}
 
@@ -61,6 +66,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_started
 
     logging:
       driver: "json-file"
@@ -132,6 +139,10 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+      # MarketView is auxiliary: Nginx needs its DNS name at startup, but a
+      # slow/failed MarketView must not block the core UI from coming up.
+      marketview:
+        condition: service_started
 
     logging:
       driver: "json-file"
@@ -159,6 +170,67 @@ services:
       driver: "json-file"
       options:
         max-size: "5m"
+        max-file: "3"
+
+  # ============================================================
+  # MarketView - standalone market-trend microservice (:8001)
+  #
+  # The core backend intentionally does NOT mount /api/marketview/*
+  # (backend/api/tests/test_marketview_router.py asserts the 404).
+  # Nginx routes that prefix directly here; see backend/config/nginx.conf.
+  # ============================================================
+  marketview:
+    build:
+      context: ..
+      dockerfile: MarketView/Dockerfile
+    image: emsxview-marketview:latest
+    container_name: emsxview-marketview
+    restart: unless-stopped
+
+    env_file:
+      - .env
+
+    environment:
+      - MARKETVIEW_HOST=0.0.0.0
+      - MARKETVIEW_PORT=8001
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set in .env}
+      - BYPASS_AUTH=${BYPASS_AUTH:-false}
+      - MARKETVIEW_ALLOWED_ORIGINS=${MARKETVIEW_ALLOWED_ORIGINS:-http://localhost,http://localhost:80}
+      - EMSXVIEW_HANDOFF_BACKEND=redis
+      - EMSXVIEW_REDIS_URL=redis://redis:6379/0
+      - EMSXVIEW_DATA_DIR=/data
+      - EMSXVIEW_EXPORT_INBOX_DIR=/export-inbox
+
+    # Loopback-only publish: lets operators reach /docs and health probes
+    # from the host without exposing MarketView on the external interface.
+    ports:
+      - "127.0.0.1:${MARKETVIEW_PORT:-8001}:8001"
+
+    volumes:
+      # Read-only data root. Set EMSXVIEW_DATA_DIR on the host to the real
+      # data path (e.g. D:/db on Windows, /mnt/db on Linux).
+      - ${EMSXVIEW_DATA_DIR:-/data}:/data:ro
+      # EMSX export inbox for the pre-trade board (empty dir => empty board).
+      - ${EMSXVIEW_EXPORT_INBOX_DIR:-./exports}:/export-inbox:ro
+      - /etc/localtime:/etc/localtime:ro
+
+    networks:
+      - emsxview-network
+
+    depends_on:
+      - redis
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/openapi.json"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
         max-file: "3"
 
   # ============================================================

@@ -34,6 +34,7 @@
 - **依赖**: 不依赖 core backend 与 Bloomberg 会话；core 侧**没有** `/api/marketview/*` 桥接，只能独立运行
 - **未启动的后果**: 前端 Market View 标签页**所有**数据面板返回 500（Vite 代理上游 `ECONNREFUSED`），日志另见 §Troubleshooting
 - **启停**: `emsxview.bat start|stop|restart|status` 与 `service-manager.ps1` 均已覆盖；启动失败只告警，不阻断 backend/frontend
+- **生产容器**: `backend/docker-compose.yml` 与 `docker-compose.host.yml` 均包含 `marketview` 服务（镜像由 `MarketView/Dockerfile` 构建）。容器内监听 `MARKETVIEW_HOST=0.0.0.0`，bridge 模式仅把端口发布到 `127.0.0.1:<MARKETVIEW_PORT>`；Nginx 的 `location /api/marketview/` 直接转发到该服务（core 后端不挂载）。数据根以只读方式挂载到 `/data`（`EMSXVIEW_DATA_DIR`），导出收件箱挂载到 `/export-inbox`（`EMSXVIEW_EXPORT_INBOX_DIR`）。
 
 ## Synchronized Startup Process
 

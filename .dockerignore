@@ -1,0 +1,46 @@
+# Docker build context (repository root) — keep images small and secrets out.
+# Applies to builds whose context is the repo root: backend/api/Dockerfile,
+# MarketView/Dockerfile, CostView/Dockerfile.
+.git
+.gitignore
+.github
+.claude
+.vscode
+.idea
+.codebuddy
+.opencode
+.specify
+
+# Secrets and local configuration
+.env
+.env.*
+*.env
+backend/.env
+backend/.env.*
+
+# Runtime data and logs (mounted at runtime instead). Patterns are anchored
+# so they never drop source directories such as MarketView/module/data/.
+/data
+/backend/api/data
+/CostView/data
+/logs
+**/logs
+*.log
+
+# Python caches / build artefacts
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/*.egg-info
+build
+dist
+
+# Node / frontend dependencies (not needed by Python images)
+node_modules
+**/node_modules
+
+# Local backups
+backup
+*.bak

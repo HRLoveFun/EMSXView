@@ -14,8 +14,12 @@ NC='\033[0m' # No Color
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$(dirname "$SCRIPT_DIR")")"
-COMPOSE_FILE="$PROJECT_DIR/docker-compose.yml"
-ENV_FILE="$PROJECT_DIR/.env"
+# The compose stack and its .env live in backend/ (see README §9).
+COMPOSE_DIR="$PROJECT_DIR/backend"
+COMPOSE_FILE="$COMPOSE_DIR/docker-compose.yml"
+ENV_FILE="$COMPOSE_DIR/.env"
+# Host-side published port for MarketView (127.0.0.1 in docker-compose.yml).
+MARKETVIEW_PORT="${MARKETVIEW_PORT:-8001}"
 
 # Functions
 print_header() {
@@ -63,11 +67,26 @@ check_docker() {
 check_env_file() {
     if [ ! -f "$ENV_FILE" ]; then
         print_warning ".env file not found, creating from template..."
-        cp "$PROJECT_DIR/.env.example" "$ENV_FILE"
+        cp "$COMPOSE_DIR/.env.example" "$ENV_FILE"
         print_warning "Please edit $ENV_FILE with your configuration before continuing"
         exit 1
     fi
     print_success "Environment file found"
+}
+
+check_marketview_health() {
+    local attempts="${1:-1}"
+    local i=0
+    while [ "$i" -lt "$attempts" ]; do
+        if curl -sf "http://localhost:${MARKETVIEW_PORT}/openapi.json" > /dev/null 2>&1; then
+            return 0
+        fi
+        i=$((i + 1))
+        if [ "$i" -lt "$attempts" ]; then
+            sleep 2
+        fi
+    done
+    return 1
 }
 
 check_bloomberg() {
@@ -104,7 +123,7 @@ install() {
     # Check/create .env file
     check_env_file
     
-    # Build Docker images (frontend + backend)
+    # Build Docker images (frontend + backend + MarketView)
     print_header "Building Docker Images"
     $COMPOSE_CMD -f "$COMPOSE_FILE" build
     
@@ -138,13 +157,23 @@ start() {
         echo "Check logs with: ./deploy.sh logs"
         exit 1
     fi
-    
+
+    # MarketView is auxiliary: surface a failure without taking the core
+    # stack down (same policy as the local service manager).
+    if check_marketview_health 15; then
+        print_success "MarketView service is healthy"
+    else
+        print_warning "MarketView health check failed; Market View tab will return errors"
+        print_warning "Check logs with: ./deploy.sh logs marketview"
+    fi
+
     print_success "EMSXView Trading Platform is running!"
     echo ""
     echo "Access URLs:"
-    echo "  Frontend: http://localhost:80"
-    echo "  API:      http://localhost:3000  (internal, proxied via Nginx)"
-    echo "  Health:   http://localhost/api/health"
+    echo "  Frontend:   http://localhost:80"
+    echo "  API:        http://localhost:3000  (internal, proxied via Nginx)"
+    echo "  MarketView: http://localhost:${MARKETVIEW_PORT}/docs  (proxied at /api/marketview/)"
+    echo "  Health:     http://localhost/api/health"
 }
 
 stop() {
@@ -167,6 +196,12 @@ status() {
     print_header "Health Check"
     curl -s http://localhost/api/health | python3 -m json.tool 2>/dev/null || \
         curl -s http://localhost/api/health
+    echo ""
+    if check_marketview_health 1; then
+        print_success "MarketView is healthy (http://localhost:${MARKETVIEW_PORT}/openapi.json)"
+    else
+        print_warning "MarketView is not responding (http://localhost:${MARKETVIEW_PORT}/openapi.json)"
+    fi
     echo ""
 }
 
@@ -192,7 +227,7 @@ backup() {
     mkdir -p "$BACKUP_DIR"
     
     cp "$ENV_FILE" "$BACKUP_DIR/"
-    cp -r "$PROJECT_DIR/config" "$BACKUP_DIR/"
+    cp -r "$COMPOSE_DIR/config" "$BACKUP_DIR/"
     
     print_success "Backup saved to $BACKUP_DIR"
 }

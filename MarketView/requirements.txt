@@ -14,6 +14,14 @@ pydantic==2.5.3
 # Redis (for cross-process handoff exchange)
 redis==5.0.1
 
+# Read-only data layer (platform_data.adapters.market / data_access):
+# pandas and numpy are imported inside the market adapter's read path, and
+# duckdb backs the BDIB parquet reader. They were previously only present in
+# the developer's Anaconda environment, which made container builds incomplete.
+pandas>=2.0.0
+numpy>=1.24
+duckdb>=1.0
+
 # Utilities
 python-dotenv==1.0.0
 
