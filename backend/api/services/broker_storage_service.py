@@ -23,14 +23,25 @@ from schemas import BrokerAlgorithmConfig, BrokerAlgorithmStorage
 logger = logging.getLogger(__name__)
 
 
+def default_storage_dir() -> Path:
+    """默认数据目录：`backend/api/data/`（按本文件锚定，与 cwd 无关）。
+
+    读取方（order_compliance_service.load_volume_cap_mapping）同样锚定到
+    `backend/api/data/broker_algorithms.json`；若此处用 `./data`，写入会落到
+    后端进程 cwd（`backend/api/`）下的 `data/`，与读取路径分叉——刷新后的
+    券商策略永远读不到。仓库根 `data/` 也被 .gitignore 的 `/data/` 忽略。
+    """
+    return Path(__file__).resolve().parent.parent / "data"
+
+
 class BrokerAlgorithmStorageService:
     """
     Persistent storage for broker algorithm configuration.
     Stores data in a JSON file and provides freshness checking.
     """
 
-    def __init__(self, storage_dir: str = "./data"):
-        self.storage_dir = Path(storage_dir)
+    def __init__(self, storage_dir: str | Path | None = None):
+        self.storage_dir = Path(storage_dir) if storage_dir is not None else default_storage_dir()
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self.storage_file = self.storage_dir / "broker_algorithms.json"
         self._cache: Optional[BrokerAlgorithmStorage] = None

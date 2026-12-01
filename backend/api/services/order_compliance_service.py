@@ -127,6 +127,13 @@ async def evaluate_reverse_order(
     )
 
 
+def _broker_algorithms_path() -> Path:
+    """`broker_algorithms.json` 唯一路径（后端 API 数据目录，按文件锚定）。"""
+    from pathlib import Path
+
+    return Path(__file__).resolve().parent.parent / "data" / "broker_algorithms.json"
+
+
 def load_volume_cap_mapping(path: str | None = None) -> dict[str, str]:
     """券商 → volume cap 参数名映射（每券商 JSON 记录，hand_instruction 同款）。
 
@@ -139,8 +146,9 @@ def load_volume_cap_mapping(path: str | None = None) -> dict[str, str]:
 
     mapping: dict[str, str] = {}
 
-    # ① EMSX 策略菜单缓存（已填充才用）
-    algo_path = Path(__file__).resolve().parent.parent / "data" / "broker_algorithms.json"
+    # ① EMSX 策略菜单缓存（已填充才用）——与 BrokerAlgorithmStorageService 的
+    #    写入路径同源（backend/api/data/，按文件锚定），勿改成相对 cwd 的 ./data
+    algo_path = _broker_algorithms_path()
     if algo_path.exists():
         try:
             payload = json.loads(algo_path.read_text(encoding="utf-8"))
