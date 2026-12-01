@@ -224,7 +224,7 @@ class TestEvaluateOrderCompliance:
 
     def test_split_plan_is_subroute_not_new_order(self):
         """拆分产物是既有订单的子路由：legs 关联同一 order_id 且数量守恒。"""
-        plan = order_compliance_service.build_split_plan(
+        plan = plan_notional_split(
             order_id="1001", remaining_qty=1000, price=100.0, fx_rate=1.0, broker="EQ-AAA",
             max_notional_usd=50_000.0,
         )

@@ -112,10 +112,6 @@ def _quantile_edges(values: Sequence[float], buckets: int) -> list[float]:
     return [ordered[min(n - 1, (n * i) // buckets)] for i in range(1, buckets)]
 
 
-def _bucket_of(value: float, edges: Sequence[float]) -> int:
-    return bisect.bisect_right(edges, value)
-
-
 def _day_z(
     costs_by_day: Mapping[str, Sequence[float]],
 ) -> dict[str, tuple[float, float, bool]]:
@@ -280,7 +276,7 @@ def prepare_routes(
     edges = _quantile_edges([row["_log_size"] for row in prepared], size_buckets)
     by_day: dict[str, list[float]] = defaultdict(list)
     for row in prepared:
-        row["_size_bucket"] = _bucket_of(row["_log_size"], edges)
+        row["_size_bucket"] = bisect.bisect_right(edges, row["_log_size"])
         by_day[row["_day"]].append(row["_cost"])
     day_stats = _day_z(by_day)
     for row in prepared:

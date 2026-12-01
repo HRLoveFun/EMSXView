@@ -16,7 +16,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import numpy as np
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 数据管理重构: 功能开关 (见 data_management_refactoring_plan.md §7.2)
@@ -63,19 +62,12 @@ class Config:
     INTRADAY_DIR: Path = DATA_DIR / "intraday"
     INTRADAY_MANIFEST_FILE: Path = INTRADAY_DIR / "intraday_manifest.json"
 
-    LOG_FILE: Path = LOGGING_DIR / "fillfetch.log"
-    LOG_DEBUG_FILE: Path = LOGGING_DIR / "fillfetch_debug.log"
-    MARKET_FETCH_MANIFEST: Path = DATA_DIR / "market_fetch_manifest.json"
-    OUTDATED_TICKERS_FILE: Path = DATA_DIR / "outdated_tickers.json"
-    PERMANENT_GAP_DATES_FILE: Path = DATA_DIR / "permanent_gap_dates.json"
     # Bloomberg 额度爆满暂停标记（005-bloomberg-quota-pause）
     # 命中额度类错误/预期有数据但拉取为空时置位，各拉取入口短路；恢复后清除。
     QUOTA_PAUSE_FILE: Path = DATA_DIR / "quota_pause.json"
 
     DATE_FORMAT: str = "%Y%m%d"
-    DATE_FORMAT_DASH: str = "%Y-%m-%d"
     TIME_FORMAT: str = "%H:%M:%S"
-    DATETIME_FORMAT: str = "%Y-%m-%d %H:%M:%S"
     EMSX_DATETIME_FORMATS: list = [
         "%Y-%m-%d %H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S.%f%z",
         "%Y-%m-%d %H:%M:%S%z",    "%Y-%m-%dT%H:%M:%S%z",
@@ -86,9 +78,6 @@ class Config:
     LOG_FORMAT: str = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
     LOG_DATE_FORMAT: str = "%Y-%m-%d %H:%M:%S"
 
-    FLOAT_TYPE: type = np.float32
-    INT_TYPE: type = np.int32
-    EXECTYPE_FILTER_OUT: set = {"DFD"}
     FIRST_RUN_LOOKBACK_DAYS: int = 60
     BDIB_EXCHANGE: list[str] = [
         "AU", "AV", "BB", "FH", "FP", "GA", "GR", "HK", "ID", "IJ", "IM",
@@ -188,7 +177,6 @@ class Config:
         os.getenv("PROCESSED_RAW_BDIB_ENABLED", "0") == "1"
     )
 
-    LOG_RETENTION_DAYS: int = 30
     LOG_DEBUG_RETENTION_DAYS: int = 7
 
     # ── 管道护栏机制 (GuardPipeline) ──
@@ -260,12 +248,6 @@ class Config:
         "orders": ("costview.fill-rollup", "executionview.orders_projection"),
         "routes": ("costview.fill-rollup", "executionview.routes_projection"),
         "route_events": ("emsx.history:GetFills", "executionview.audit_events"),
-    }
-    EXECUTION_HISTORY_REFRESH_POLICY: dict[str, str] = {
-        "fills": "incremental-per-fetch",
-        "orders": "rebuild-per-processed-date;patch-from-executionview-when-available",
-        "routes": "rebuild-per-processed-date;patch-from-executionview-when-available",
-        "route_events": "append-per-fill;patch-from-executionview-audit-when-available",
     }
 
     RAW_FILLS_TABLE: str = "raw_fills"
