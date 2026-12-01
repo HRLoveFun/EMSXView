@@ -9,7 +9,9 @@ A01（审计 H1）写入闭环：
 - roster/unlock 密码无默认值（未配置即 403）、常量时间比较、进程内限速；
 - 审计操作人取 JWT 的 `sub`（缺失回落 `unknown`）。
 
-Storage: JSON file under `api/data/market_broker_mapping.json`. The shape is:
+Storage: JSON file under `api/data/market_broker_mapping.json`（运行时状态：经
+密码门禁的 UI 可改，故不入库；首次部署的种子来自 `api/config/` 同名文件——
+见 docs/spec/config-vs-generated-data.md）。The shape is:
 
     {
       "updatedAt": "ISO-8601",
@@ -48,7 +50,9 @@ router = APIRouter(tags=["MarketBrokerMapping"])
 # Storage
 # ---------------------------------------------------------------------------
 
-_DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "market_broker_mapping.json"
+_API_ROOT = Path(__file__).resolve().parent.parent
+_DATA_PATH = _API_ROOT / "data" / "market_broker_mapping.json"
+_SEED_PATH = _API_ROOT / "config" / "market_broker_mapping.json"
 _LOCK = asyncio.Lock()
 
 _DEFAULT_STATE: dict = {
@@ -145,14 +149,16 @@ def _require_admin_password(
 
 
 def _load() -> dict:
-    try:
-        if _DATA_PATH.exists():
-            with _DATA_PATH.open("r", encoding="utf-8") as f:
-                data = json.load(f)
-            # Merge with defaults to tolerate old files
-            return {**_DEFAULT_STATE, **data}
-    except (OSError, json.JSONDecodeError) as e:
-        logger.warning("Failed to read %s: %s — using defaults", _DATA_PATH, e)
+    # 运行时状态优先；缺失时回落到入库种子（只读，不落盘）
+    for source in (_DATA_PATH, _SEED_PATH):
+        try:
+            if source.exists():
+                with source.open("r", encoding="utf-8") as f:
+                    data = json.load(f)
+                # Merge with defaults to tolerate old files
+                return {**_DEFAULT_STATE, **data}
+        except (OSError, json.JSONDecodeError) as e:
+            logger.warning("Failed to read %s: %s — using defaults", source, e)
     return dict(_DEFAULT_STATE)
 
 

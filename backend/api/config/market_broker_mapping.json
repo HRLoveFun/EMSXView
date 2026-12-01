@@ -1,0 +1,360 @@
+{
+  "updatedAt": "2026-05-04T09:51:45.632450Z",
+  "rosters": {},
+  "selection": {
+    "AV": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA-EU": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "BB": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA-EU": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "DC": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-SEB": true,
+      "EQ-UBS": true
+    },
+    "FH": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA-EU": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-SEB": true,
+      "EQ-UBS": true
+    },
+    "FP": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA-EU": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "GA": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-CITI": true,
+      "EQ-CLSA-EU": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true
+    },
+    "GR": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA-EU": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "ID": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CLSA-EU": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": false,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "IM": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA-EU": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "LI": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": false,
+      "EQ-CITI": false,
+      "EQ-GS": true,
+      "EQ-HSBC": false,
+      "EQ-INSTNET": true,
+      "EQ-JPM": false,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "LN": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "NA": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA-EU": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "NO": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": false,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-SEB": true,
+      "EQ-UBS": true
+    },
+    "PL": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA-EU": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "PW": {
+      "EQ-BARCLAY": false,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-HSBC": true,
+      "EQ-UBS": true
+    },
+    "RM": {
+      "EQ-BARCLAY": false,
+      "EQ-CITI": false,
+      "EQ-HSBC": false,
+      "EQ-JPM": true,
+      "EQ-MS": true
+    },
+    "SJ": {
+      "EQ-BARCLAY": false,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-HSBC": true,
+      "EQ-JPM": true,
+      "EQ-UBS": true
+    },
+    "SM": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA-EU": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "SS": {
+      "EQ-BARCLAY": true,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-SEB": true,
+      "EQ-UBS": true
+    },
+    "SW": {
+      "EQ-BARCLAY": false,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "US": {
+      "EQ-BARCLAY": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-GS": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-TD": true,
+      "EQ-UBS": true
+    },
+    "VX": {
+      "EQ-BARCLAY": false,
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "IT": {
+      "EQ-BHP": false,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-HSBC": true
+    },
+    "AU": {
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-MACQ": true,
+      "EQ-UBS": true
+    },
+    "IJ": {
+      "EQ-BNP": false,
+      "EQ-CITI": false,
+      "EQ-CLSA": true,
+      "EQ-JPM": true,
+      "EQ-MACQ": true,
+      "EQ-UBS": true
+    },
+    "JP": {
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA": true,
+      "EQ-DAIWA": true,
+      "EQ-GS": true,
+      "EQ-HSBC": true,
+      "EQ-JPM": true,
+      "EQ-MIZUHO": true,
+      "EQ-MS": true,
+      "EQ-MACQ": true,
+      "EQ-NOMURA": true,
+      "EQ-UBS": true
+    },
+    "MK": {
+      "EQ-BNP": true,
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-HSBC": true,
+      "EQ-JPM": true,
+      "EQ-UBS": true
+    },
+    "SP": {
+      "EQ-BNP": true,
+      "EQ-CITI": true,
+      "EQ-HSBC": false,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "CN": {
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-GS": true,
+      "EQ-INSTNET": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-TD": true,
+      "EQ-UBS": true
+    },
+    "IN": {
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "KS": {
+      "EQ-ML": true,
+      "EQ-CITI": true,
+      "EQ-CLSA": true,
+      "EQ-HSBC": true,
+      "EQ-JPM": true,
+      "EQ-MS": true
+    },
+    "BZ": {
+      "EQ-ML-BR": true,
+      "EQ-CITI": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "MM": {
+      "EQ-CITI": true,
+      "EQ-JPM": true,
+      "EQ-MS": true,
+      "EQ-UBS": true
+    },
+    "NZ": {
+      "EQ-INSTNET": true,
+      "EQ-MACQ": true
+    }
+  }
+}

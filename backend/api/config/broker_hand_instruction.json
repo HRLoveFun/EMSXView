@@ -1,0 +1,13 @@
+{
+  "_comment": "Per-broker EMSX_HAND_INSTRUCTION defaults. Broker code (UPPERCASE) → HAND_INSTRUCTION value. Omitted brokers default to 'ANY'. Edit manually.",
+  "EXAMPLE_BROKER": "ANY",
+  "EQ-BARCLAY": "AUTO1",
+  "EQ-CLSA": "DOT",
+  "EQ-DAIWA": "AUTO",
+  "EQ-JPM": "DOT",
+  "EQ-MACQ": "DOT",
+  "EQ-MIZUHO": "MIZUHO",
+  "EQ-ML": "ML US",
+  "EQ-SEB": "DMA"
+
+}
