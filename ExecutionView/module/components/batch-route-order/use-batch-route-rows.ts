@@ -27,7 +27,7 @@ import {
   remainingOf,
 } from './utils';
 
-export interface UseBatchRouteRowsArgs {
+interface UseBatchRouteRowsArgs {
   orders: Order[];
   routes?: Route[];
   selectedBrokers: string[];

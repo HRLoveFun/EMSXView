@@ -58,7 +58,7 @@ async function loadBrokerScoreHints(): Promise<{
   }
 }
 
-export interface UseBatchRoutePrefillArgs {
+interface UseBatchRoutePrefillArgs {
   selectedOrders: Order[];
   setSelectedBrokers: React.Dispatch<React.SetStateAction<string[]>>;
   setRatios: React.Dispatch<React.SetStateAction<Record<string, number>>>;
