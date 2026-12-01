@@ -361,6 +361,137 @@ def cohort_key_and_label(
     return ("unknown", "Unknown")
 
 
+def _cohort_pnl_stats(group: list[TcaRouteSummary]):
+    abs_pnl = [abs(r.pnl_vwap) for r in group if r.pnl_vwap is not None]
+    return (
+        abs_pnl,
+        mean_numeric(abs_pnl),
+        safe_percentile(abs_pnl, 50),
+        safe_percentile(abs_pnl, 95),
+        std(abs_pnl),
+    )
+
+
+def _cohort_fill_stats(group: list[TcaRouteSummary]):
+    fill_pairs = [
+        (r.fill, r.RouteShares) for r in group
+        if r.fill is not None and r.RouteShares is not None
+    ]
+    fill_sum = sum(float(f) for f, _ in fill_pairs)
+    shares_sum = sum(float(s) for _, s in fill_pairs)
+    avg_fill_pct = (fill_sum / shares_sum * 100.0) if shares_sum > 0 else None
+    return fill_pairs, avg_fill_pct
+
+
+def _cohort_interval_values(group: list[TcaRouteSummary]) -> list[float]:
+    return [
+        r.par_rate_continuous * 100.0 for r in group
+        if r.par_rate_continuous is not None
+    ]
+
+
+def _cohort_adv_values(group: list[TcaRouteSummary]) -> list[float]:
+    return [
+        float(r.fill) / float(adv) * 100.0 for r in group
+        if r.fill is not None
+        and (adv := getattr(r, "adv_20d", None)) not in (None, 0)
+    ]
+
+
+def _cohort_vol_values(group: list[TcaRouteSummary]) -> list[float]:
+    return [
+        vol for r in group
+        if (vol := getattr(r, "daily_volatility", None)) is not None
+    ]
+
+
+def _cohort_cont_values(group: list[TcaRouteSummary]) -> list[float]:
+    return [
+        abs(cont) for r in group
+        if (cont := getattr(r, "pnl_vwap_continuous", None)) is not None
+    ]
+
+
+def _cohort_move_values(group: list[TcaRouteSummary]) -> list[float]:
+    return [
+        abs(float(p_close) / float(p_arrival) - 1.0) * 100.0
+        for r in group
+        if (p_close := getattr(r, "p_close", None)) is not None
+        and (p_arrival := getattr(r, "p_arrival", None)) not in (None, 0)
+    ]
+
+
+def _cohort_coverage(n_used: int, sample: int) -> dict[str, float | int | None]:
+    return {
+        "n_used": n_used,
+        "n_total": sample,
+        "pct": round(n_used / sample * 100.0, 2) if sample else None,
+    }
+
+
+def _cohort_metric_coverage(
+    sample: int,
+    *,
+    pnl_count: int,
+    fill_count: int,
+    adv_count: int,
+    interval_count: int,
+    vol_count: int,
+    cont_count: int,
+    move_count: int,
+) -> dict[str, dict[str, float | int | None]]:
+    return {
+        "pnl_vwap": _cohort_coverage(pnl_count, sample),
+        "fill_pct": _cohort_coverage(fill_count, sample),
+        "volume_pct_adv20": _cohort_coverage(adv_count, sample),
+        "volume_pct_interval": _cohort_coverage(interval_count, sample),
+        "daily_volatility": _cohort_coverage(vol_count, sample),
+        "abs_pnl_vwap_continuous": _cohort_coverage(cont_count, sample),
+        "price_movement_pct": _cohort_coverage(move_count, sample),
+    }
+
+
+def _cohort_intent_fields(group: list[TcaRouteSummary], cohort: str) -> tuple[str, str]:
+    if cohort != "intent_family":
+        return "", ""
+    _, _, intent_source, algo_family = intent_family_key(group[0])
+    if len({intent_family_key(r)[2] for r in group}) > 1:
+        intent_source = "mixed"
+    return intent_source, algo_family
+
+
+def _cohort_flags(
+    *,
+    sample_warn: bool,
+    avg_pnl: Optional[float],
+    p95_pnl: Optional[float],
+    avg_fill_pct: Optional[float],
+    avg_par_rate: Optional[float],
+    dq_ratio: float,
+) -> list[str]:
+    flags: list[str] = []
+    if sample_warn:
+        flags.append("sample_size")
+    if avg_pnl is not None and avg_pnl >= 25:
+        flags.append("high_tracking_error")
+    elif avg_pnl is not None and avg_pnl >= 10:
+        flags.append("elevated_tracking_error")
+    if p95_pnl is not None and p95_pnl >= 50:
+        flags.append("tail_tracking_error")
+    if avg_fill_pct is not None and avg_fill_pct < 80:
+        flags.append("low_fill_rate")
+    if avg_par_rate is not None and avg_par_rate >= 0.10:
+        flags.append("high_participation")
+    if dq_ratio >= 0.25:
+        flags.append("data_quality")
+    return flags
+
+
+def _cohort_sort_key(row: ScorecardCohortMetrics) -> tuple:
+    pnl = row.avg_tracking_error_bps if row.avg_tracking_error_bps is not None else -1.0
+    return (row.sample_size_warning, -pnl, -row.sample_size, row.cohort_label)
+
+
 def aggregate_cohorts(
     routes: list[TcaRouteSummary],
     cohort: str,
@@ -390,81 +521,46 @@ def aggregate_cohorts(
     results: list[ScorecardCohortMetrics] = []
     for (key, label), group in buckets.items():
         sample = len(group)
-        abs_pnl = [
-            abs(r.pnl_vwap) for r in group if r.pnl_vwap is not None
-        ]
-        avg_pnl = mean_numeric(abs_pnl)
-        median_pnl = safe_percentile(abs_pnl, 50)
-        p95_pnl = safe_percentile(abs_pnl, 95)
-        stddev_pnl = std(abs_pnl)
+        abs_pnl, avg_pnl, median_pnl, p95_pnl, stddev_pnl = _cohort_pnl_stats(group)
 
         # 完成率（cohort 级）：Σfill / ΣRouteShares × 100（0-100 百分数）。
         # 只纳入 fill 与 RouteShares 同时可用的路由，避免把缺失当 0。
-        fill_pairs = [
-            (r.fill, r.RouteShares) for r in group
-            if r.fill is not None and r.RouteShares is not None
-        ]
-        fill_sum = sum(float(f) for f, _ in fill_pairs)
-        shares_sum = sum(float(s) for _, s in fill_pairs)
-        avg_fill_pct = (fill_sum / shares_sum * 100.0) if shares_sum > 0 else None
+        fill_pairs, avg_fill_pct = _cohort_fill_stats(group)
 
         # 参与率（区间）：par_rate_continuous 为 0-1 小数，×100 转百分数。
-        interval_values = [
-            r.par_rate_continuous * 100.0 for r in group
-            if r.par_rate_continuous is not None
-        ]
+        interval_values = _cohort_interval_values(group)
         avg_par_rate = mean_numeric(
             [r.par_rate for r in group if r.par_rate is not None]
         )
         avg_par_rate_continuous = mean_numeric(interval_values)
 
         # ADV20 参与率：fill / adv_20d × 100（逐路由比值再平均；不可求和）。
-        adv_values = [
-            float(r.fill) / float(adv) * 100.0 for r in group
-            if r.fill is not None
-            and (adv := getattr(r, "adv_20d", None)) not in (None, 0)
-        ]
+        adv_values = _cohort_adv_values(group)
         avg_adv_pct = mean_numeric(adv_values)
 
         # 日波动率：直取 daily_volatility（年化百分数），不再用 RPM 代理。
-        vol_values = [
-            vol for r in group
-            if (vol := getattr(r, "daily_volatility", None)) is not None
-        ]
+        vol_values = _cohort_vol_values(group)
         avg_daily_vol = mean_numeric(vol_values)
 
         # 连续 PnL VWAP 绝对均值（bps）：保留原代理量，但不再冒充「日内波动率」。
-        cont_values = [
-            abs(cont) for r in group
-            if (cont := getattr(r, "pnl_vwap_continuous", None)) is not None
-        ]
+        cont_values = _cohort_cont_values(group)
         avg_abs_pnl_continuous = mean_numeric(cont_values)
 
         # 区间价格变动：|p_close / p_arrival − 1| × 100（逐路由再平均）。
-        move_values = [
-            abs(float(p_close) / float(p_arrival) - 1.0) * 100.0
-            for r in group
-            if (p_close := getattr(r, "p_close", None)) is not None
-            and (p_arrival := getattr(r, "p_arrival", None)) not in (None, 0)
-        ]
+        move_values = _cohort_move_values(group)
         avg_price_move = mean_numeric(move_values)
 
-        def _coverage(n_used: int) -> dict[str, float | int | None]:
-            return {
-                "n_used": n_used,
-                "n_total": sample,
-                "pct": round(n_used / sample * 100.0, 2) if sample else None,
-            }
+        metric_coverage = _cohort_metric_coverage(
+            sample,
+            pnl_count=len(abs_pnl),
+            fill_count=len(fill_pairs),
+            adv_count=len(adv_values),
+            interval_count=len(interval_values),
+            vol_count=len(vol_values),
+            cont_count=len(cont_values),
+            move_count=len(move_values),
+        )
 
-        metric_coverage = {
-            "pnl_vwap": _coverage(len(abs_pnl)),
-            "fill_pct": _coverage(len(fill_pairs)),
-            "volume_pct_adv20": _coverage(len(adv_values)),
-            "volume_pct_interval": _coverage(len(interval_values)),
-            "daily_volatility": _coverage(len(vol_values)),
-            "abs_pnl_vwap_continuous": _coverage(len(cont_values)),
-            "price_movement_pct": _coverage(len(move_values)),
-        }
         # P3-3 / 211：cohort 内 BDIB 依赖指标（pnl_vwap）缺失路由的占比。
         # 211 起不再按 pnl_vwap/par_rate 预过滤，故该占比如实反映数据质量缺口，
         # 与 metric_coverage 的 bdib_cutoff 原因分类口径一致。
@@ -473,28 +569,16 @@ def aggregate_cohorts(
         sample_warn = sample < min_sample_size
 
         # 212（DL-19）：intent_family cohort 的附加披露；组内来源不一致记 mixed
-        intent_source = ""
-        algo_family = ""
-        if cohort == "intent_family":
-            _, _, intent_source, algo_family = intent_family_key(group[0])
-            if len({intent_family_key(r)[2] for r in group}) > 1:
-                intent_source = "mixed"
+        intent_source, algo_family = _cohort_intent_fields(group, cohort)
 
-        flags: list[str] = []
-        if sample_warn:
-            flags.append("sample_size")
-        if avg_pnl is not None and avg_pnl >= 25:
-            flags.append("high_tracking_error")
-        elif avg_pnl is not None and avg_pnl >= 10:
-            flags.append("elevated_tracking_error")
-        if p95_pnl is not None and p95_pnl >= 50:
-            flags.append("tail_tracking_error")
-        if avg_fill_pct is not None and avg_fill_pct < 80:
-            flags.append("low_fill_rate")
-        if avg_par_rate is not None and avg_par_rate >= 0.10:
-            flags.append("high_participation")
-        if dq_ratio >= 0.25:
-            flags.append("data_quality")
+        flags = _cohort_flags(
+            sample_warn=sample_warn,
+            avg_pnl=avg_pnl,
+            p95_pnl=p95_pnl,
+            avg_fill_pct=avg_fill_pct,
+            avg_par_rate=avg_par_rate,
+            dq_ratio=dq_ratio,
+        )
 
         results.append(
             ScorecardCohortMetrics(
@@ -525,13 +609,8 @@ def aggregate_cohorts(
             )
         )
 
-    def _sort_key(row: ScorecardCohortMetrics) -> tuple:
-        pnl = row.avg_tracking_error_bps if row.avg_tracking_error_bps is not None else -1.0
-        return (row.sample_size_warning, -pnl, -row.sample_size, row.cohort_label)
-
-    results.sort(key=_sort_key)
+    results.sort(key=_cohort_sort_key)
     return results
-
 
 
 def bucket_liquidity(volume_pct_adv20: Optional[float]) -> tuple[str, str]:
