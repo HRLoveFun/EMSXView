@@ -9,7 +9,6 @@
 .idea
 .codebuddy
 .opencode
-.specify
 
 # Secrets and local configuration
 .env

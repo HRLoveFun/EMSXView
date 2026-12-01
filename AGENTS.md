@@ -66,7 +66,6 @@
 .codebuddy/skills/**
 .codebuddy/commands/**
 .codebuddy/plans/**
-.specify/**
 .opencode/**
 .github/**
 .claude/**

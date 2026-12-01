@@ -315,7 +315,7 @@ def check_status(report: Report, root: Path, paths: list[str]) -> None:
 
 
 def check_links(report: Report, root: Path, files: list[str]) -> None:
-    """只查被地图覆盖的文档——豁免区（skills / .specify / archive）不参与路由。
+    """只查被地图覆盖的文档——豁免区（skills / archive）不参与路由。
 
     文件目标存在之外还校验 `#锚点`：章节重编号是最高频的静默失效（改了小节号，
     正文里的 `file.md#7-xxx` 仍指向旧锚点，肉眼与旧版脚本都发现不了）。

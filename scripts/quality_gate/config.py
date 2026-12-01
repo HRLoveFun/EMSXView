@@ -33,7 +33,7 @@ PYTHON_SCAN_ROOTS: list[str] = [
 # 全库收集时排除的目录名（import 图 / 调用计数仍覆盖业务目录）
 GLOBAL_EXCLUDE_DIRS: set[str] = {
     "__pycache__", ".venv", "venv", "node_modules", ".git",
-    ".codebuddy", ".specify", ".githooks", ".claude", ".opencode",
+    ".codebuddy", ".githooks", ".claude", ".opencode",
     "dist", "build", ".pytest_cache",
 }
 
