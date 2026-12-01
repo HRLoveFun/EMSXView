@@ -81,6 +81,49 @@ _EVALUATION_CACHE = LRUCache(32)
 _EVALUATION_CACHE_TTL = 300
 
 
+def _as_number(value: Any) -> Optional[float]:
+    """转为有限浮点；None/非数字/NaN 一律返回 None。"""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number else None
+
+
+def _first_value(routes: list[dict], attr: str) -> Optional[Any]:
+    for route in routes:
+        value = route.get(attr)
+        if value is not None:
+            return value
+    return None
+
+
+def _sum_numbers(routes: list[dict], attr: str) -> Optional[float]:
+    values = [_as_number(route.get(attr)) for route in routes]
+    present = [value for value in values if value is not None]
+    return sum(present) if present else None
+
+
+def _max_number(routes: list[dict], attr: str) -> Optional[float]:
+    values = [_as_number(route.get(attr)) for route in routes]
+    present = [value for value in values if value is not None]
+    return max(present) if present else None
+
+
+def _weighted_bps(routes: list[dict], attr: str) -> Optional[float]:
+    """成交额加权 bps（Python 侧唯一实现，与 SQL / Brief 同口径）。"""
+    values: list[Optional[float]] = []
+    weights: list[Optional[float]] = []
+    for route in routes:
+        fill = _as_number(route.get("fill"))
+        p_avg = _as_number(route.get("p_avg"))
+        values.append(_as_number(route.get(attr)))
+        weights.append(fill * p_avg if fill is not None and p_avg is not None else None)
+    return rm.weighted_mean(values, weights)
+
+
 class TcaQueryService:
     """Builds dynamic parameterized TCA queries and assembles TcaReports."""
 
@@ -519,91 +562,52 @@ class TcaQueryService:
     @staticmethod
     def _aggregate_order(order_id: str, oad: str, routes: list[dict]) -> TcaOrderAggregate:
         """按聚合策略合并单订单的多条 route。"""
-        def _num(v) -> Optional[float]:
-            if v is None:
-                return None
-            try:
-                f = float(v)
-                return f if f == f else None  # 清理 NaN
-            except (TypeError, ValueError):
-                return None
-
-        def _first(attr: str) -> Optional[Any]:
-            for r in routes:
-                v = r.get(attr)
-                if v is not None:
-                    return v
-            return None
-
-        # 货币成本 SUM
-        def _sum(attr: str) -> Optional[float]:
-            vals = [_num(r.get(attr)) for r in routes]
-            vals = [v for v in vals if v is not None]
-            return sum(vals) if vals else None
-
-        # 成交额加权 bps（Python 侧唯一实现，与 SQL / Brief 同口径）
-        def _weighted_bps(attr: str) -> Optional[float]:
-            values: list[Optional[float]] = []
-            weights: list[Optional[float]] = []
-            for r in routes:
-                fill = _num(r.get("fill"))
-                pavg = _num(r.get("p_avg"))
-                values.append(_num(r.get(attr)))
-                weights.append(fill * pavg if fill is not None and pavg is not None else None)
-            return rm.weighted_mean(values, weights)
-
         route_shares = sum(
-            (_num(r.get("RouteShares")) or 0) for r in routes
+            (_as_number(r.get("RouteShares")) or 0) for r in routes
         )
-        fill = sum((_num(r.get("fill")) or 0) for r in routes)
-
-        # 风险：order 取 max（保守）
-        def _max(attr: str) -> Optional[float]:
-            vals = [_num(r.get(attr)) for r in routes]
-            vals = [v for v in vals if v is not None]
-            return max(vals) if vals else None
+        fill = sum((_as_number(r.get("fill")) or 0) for r in routes)
 
         return TcaOrderAggregate(
             OrderId=order_id,
             order_as_of_date=oad,
-            equ_ticker=_first("equ_ticker"),
-            Exchange=_first("Exchange"),
-            Side=_first("Side"),
-            Broker=_first("Broker"),
-            algo=_first("algo"),
-            TraderName=_first("TraderName"),
+            equ_ticker=_first_value(routes, "equ_ticker"),
+            Exchange=_first_value(routes, "Exchange"),
+            Side=_first_value(routes, "Side"),
+            Broker=_first_value(routes, "Broker"),
+            algo=_first_value(routes, "algo"),
+            TraderName=_first_value(routes, "TraderName"),
             route_count=len(routes),
-            fill_count=sum((_num(r.get("fill_count")) or 0) for r in routes),
-            delay_cost=_sum("delay_cost"),
-            trading_cost=_sum("trading_cost"),
-            opportunity_cost=_sum("opportunity_cost"),
-            wagner_is=_sum("wagner_is"),
-            p_arrival=_first("p_arrival"),
-            p_decision=_first("p_decision"),
-            p_close=_first("p_close"),
-            arrival_cost_bps=_weighted_bps("arrival_cost_bps"),
-            close_cost_bps=_weighted_bps("close_cost_bps"),
-            wagner_is_bps=_weighted_bps("wagner_is_bps"),
-            temp_impact_5min_bps=_weighted_bps("temp_impact_5min_bps"),
-            temp_impact_10min_bps=_weighted_bps("temp_impact_10min_bps"),
-            temp_impact_30min_bps=_weighted_bps("temp_impact_30min_bps"),
-            perm_impact_bps=_weighted_bps("perm_impact_bps"),
+            fill_count=sum((_as_number(r.get("fill_count")) or 0) for r in routes),
+            delay_cost=_sum_numbers(routes, "delay_cost"),
+            trading_cost=_sum_numbers(routes, "trading_cost"),
+            opportunity_cost=_sum_numbers(routes, "opportunity_cost"),
+            wagner_is=_sum_numbers(routes, "wagner_is"),
+            p_arrival=_first_value(routes, "p_arrival"),
+            p_decision=_first_value(routes, "p_decision"),
+            p_close=_first_value(routes, "p_close"),
+            arrival_cost_bps=_weighted_bps(routes, "arrival_cost_bps"),
+            close_cost_bps=_weighted_bps(routes, "close_cost_bps"),
+            wagner_is_bps=_weighted_bps(routes, "wagner_is_bps"),
+            temp_impact_5min_bps=_weighted_bps(routes, "temp_impact_5min_bps"),
+            temp_impact_10min_bps=_weighted_bps(routes, "temp_impact_10min_bps"),
+            temp_impact_30min_bps=_weighted_bps(routes, "temp_impact_30min_bps"),
+            perm_impact_bps=_weighted_bps(routes, "perm_impact_bps"),
             fill=fill if fill > 0 else None,
             route_shares=route_shares if route_shares > 0 else None,
             # 完成率：订单级唯一口径 Σfill/ΣRouteShares×100（不再复用 par_rate 字段）
             fill_pct=rm.completion_pct(fill, route_shares),
             # 参与率：多路由不可求和，取组内最大路由参与率（与订单参与率探针同口径）
-            par_rate=_max("par_rate"),
-            cost_stddev=_max("cost_stddev"),
-            cost_p95=_max("cost_p95"),
-            cost_cvar=_max("cost_cvar"),
-            order_duration_sec=_max("order_duration_sec"),
+            par_rate=_max_number(routes, "par_rate"),
+            cost_stddev=_max_number(routes, "cost_stddev"),
+            cost_p95=_max_number(routes, "cost_p95"),
+            cost_cvar=_max_number(routes, "cost_cvar"),
+            order_duration_sec=_max_number(routes, "order_duration_sec"),
             exec_rate_shares_per_min=(
-                (fill / max(_max("order_duration_sec") or 1, 1) * 60.0)
-                if _max("order_duration_sec")
+                (fill / max(_max_number(routes, "order_duration_sec") or 1, 1) * 60.0)
+                if _max_number(routes, "order_duration_sec")
                 else None
             ),
-            recovery_truncated=max((_num(r.get("recovery_truncated")) or 0) for r in routes) if routes else None,
+            recovery_truncated=max((_as_number(r.get("recovery_truncated")) or 0) for r in routes) if routes else None,
         )
 
     def _assemble_report(

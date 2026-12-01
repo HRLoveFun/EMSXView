@@ -42,6 +42,26 @@ def detect_seq_gap(last_seen: int, current: int) -> bool:
     return current > last_seen + 1
 
 
+def _prefer_truthy(new_value, cached_value):
+    return new_value or cached_value
+
+
+def _prefer_not_none(new_value, cached_value):
+    return new_value if new_value is not None else cached_value
+
+
+def _prefer_positive(new_value, cached_value):
+    return new_value if new_value > 0 else cached_value
+
+
+def _prefer_when(condition: bool, new_value, cached_value):
+    return new_value if condition else cached_value
+
+
+def _is_present(value) -> bool:
+    return value is not None and value != "" and value != 0
+
+
 class EMSXSubscriptionEngine:
     def __init__(
         self,
@@ -314,33 +334,17 @@ class EMSXSubscriptionEngine:
             seq = self._msg_safe_int(msg, "EMSX_SEQUENCE", 0)
             if seq == 0:
                 if event_status == 11:
-                    with self._data_lock:
-                        order_count = len(self._orders)
-                        self._init_paint_done = True
-                    logger.warning(f"INIT_PAINT complete (control msg) — {order_count} orders loaded")
+                    self._handle_order_init_paint(control=True)
                 return
 
             seq_key = str(seq)
 
             if event_status == 8:
-                deleted_order = None
-                with self._data_lock:
-                    if seq_key in self._orders:
-                        deleted_order = self._orders[seq_key]
-                        del self._orders[seq_key]
-                        logger.debug(f"Deleted order {seq_key}")
-                # 向前端广播删除事件，避免 stream store 保留已删除订单
-                if deleted_order:
-                    self._dispatch_to_main_loop(
-                        realtime_gw.broadcast_order(deleted_order.model_dump(), event_type="delete")
-                    )
+                self._handle_order_delete(seq_key)
                 return
 
             if event_status == 11:
-                with self._data_lock:
-                    order_count = len(self._orders)
-                    self._init_paint_done = True
-                logger.warning(f"INIT_PAINT complete — {order_count} orders loaded")
+                self._handle_order_init_paint(control=False)
                 return
 
             order = self._parse_order_message(msg, seq)
@@ -350,86 +354,128 @@ class EMSXSubscriptionEngine:
 
             with self._data_lock:
                 if event_status == 7 and seq_key in self._orders:
-                    cached = self._orders[seq_key]
-                    merged = Order(
-                        id=cached.id,
-                        symbol=order.symbol or cached.symbol,
-                        side=order.side if self._msg_safe_str(msg, "EMSX_SIDE") else cached.side,
-                        orderType=order.orderType if self._msg_safe_str(msg, "EMSX_ORDER_TYPE") else cached.orderType,
-                        account=order.account or cached.account,
-                        portfolio=order.portfolio or cached.portfolio,
-                        trader=order.trader or cached.trader,
-                        exchange=order.exchange or cached.exchange,
-                        currency=order.currency if self._msg_safe_str(msg, "EMSX_CURRENCY_PAIR") else cached.currency,
-                        createdAt=cached.createdAt,
-                        status=order.status if self._msg_safe_str(msg, "EMSX_STATUS") else cached.status,
-                        quantity=order.quantity if order.quantity > 0 else cached.quantity,
-                        filledQuantity=order.filledQuantity,
-                        remainingQuantity=order.remainingQuantity if order.quantity > 0 else cached.remainingQuantity,
-                        price=order.price if order.price is not None else cached.price,
-                        stopPrice=order.stopPrice or cached.stopPrice,
-                        avgPrice=order.avgPrice or cached.avgPrice,
-                        timeInForce=order.timeInForce if self._msg_safe_str(msg, "EMSX_TIF") else cached.timeInForce,
-                        updatedAt=datetime.now().isoformat(),
-                        notes=order.notes or cached.notes,
-                        customNote1=order.customNote1 or cached.customNote1,
-                        customNote2=order.customNote2 or cached.customNote2,
-                        customNote3=order.customNote3 or cached.customNote3,
-                        customNote4=order.customNote4 or cached.customNote4,
-                        customNote5=order.customNote5 or cached.customNote5,
-                        traderNotes=order.traderNotes or cached.traderNotes,
-                        execInstruction=order.execInstruction or cached.execInstruction,
-                        percentRemain=order.percentRemain if order.percentRemain is not None else cached.percentRemain,
-                        percentFilled=order.percentFilled if order.filledQuantity > 0 else cached.percentFilled,
-                        strategyType=order.strategyType or cached.strategyType,
-                        strategyPartRate=order.strategyPartRate if order.strategyPartRate is not None else cached.strategyPartRate,
-                        strategyStyle=order.strategyStyle or cached.strategyStyle,
-                        strategyStartTime=order.strategyStartTime or cached.strategyStartTime,
-                        strategyEndTime=order.strategyEndTime or cached.strategyEndTime,
-                        broker=order.broker or cached.broker,
-                        dayAvgPrice=order.dayAvgPrice if order.dayAvgPrice is not None else cached.dayAvgPrice,
-                        arrivalPrice=order.arrivalPrice if order.arrivalPrice is not None else cached.arrivalPrice,
-                        lastPrice=order.lastPrice if order.lastPrice is not None else cached.lastPrice,
-                        basketName=order.basketName or cached.basketName,
-                        basketNum=order.basketNum if order.basketNum is not None else cached.basketNum,
-                        dollarValueUsd=order.dollarValueUsd if order.dollarValueUsd is not None else cached.dollarValueUsd,
-                        adv5d=cached.adv5d,
-                        mktVwap=cached.mktVwap,
-                        pctChange=cached.pctChange,
-                    )
-                    self._orders[seq_key] = merged
-                    logger.debug(f"Order update (7): {seq_key} {merged.symbol} -> {merged.status}")
-                elif event_status == 7:
-                    # 订UPDATE消息包含完整字段，即使缓存中无基础数据也直接入库。
-                    # 避免因 INIT_PAINT 消息被错过而导致订单永远不进入缓存。
-                    self._orders[seq_key] = order
-                    logger.warning(
-                        "订单 %s 首次通过 UPDATE 消息入库（INIT_PAINT 消息可能被错过），symbol='%s' status=%s",
-                        seq_key, order.symbol, order.status,
-                    )
-                    self._enrich_routes_with_new_order(order)
+                    self._merge_order_update(msg, seq_key, order)
                 else:
-                    self._orders[seq_key] = order
-                    if event_status == 4:
-                        logger.debug(f"INIT_PAINT order: {seq_key} {order.symbol} {order.side} {order.status}")
-                        if len(self._orders) <= 3:
-                            logger.warning(
-                                f"INIT_PAINT order #{len(self._orders)}: seq={seq_key} "
-                                f"symbol='{order.symbol}' exchange='{order.exchange}' side={order.side}"
-                            )
-                    elif event_status == 6:
-                        logger.debug(f"New order (6): {seq_key} {order.symbol} {order.side} {order.status}")
-                    self._enrich_routes_with_new_order(order)
+                    self._store_new_order(
+                        seq_key, order, event_status, is_update=event_status == 7,
+                    )
 
-            final_order = self._orders.get(seq_key)
-            if final_order and self._repo_provider and self._repo_provider.is_active:
-                self._schedule_persist_order(final_order)
-            # 214：影子运行器按订单版本去重，这里无需按 event_status 过滤
-            if final_order:
-                self._notify_order_callbacks(final_order)
+            self._finalize_order(seq_key)
 
         except Exception as e:
             logger.warning(f"Error processing subscription message: {e}")
+
+    def _handle_order_init_paint(self, *, control: bool) -> None:
+        with self._data_lock:
+            order_count = len(self._orders)
+            self._init_paint_done = True
+        if control:
+            logger.warning(f"INIT_PAINT complete (control msg) — {order_count} orders loaded")
+        else:
+            logger.warning(f"INIT_PAINT complete — {order_count} orders loaded")
+
+    def _handle_order_delete(self, seq_key: str) -> None:
+        deleted_order = None
+        with self._data_lock:
+            if seq_key in self._orders:
+                deleted_order = self._orders[seq_key]
+                del self._orders[seq_key]
+                logger.debug(f"Deleted order {seq_key}")
+        # 向前端广播删除事件，避免 stream store 保留已删除订单
+        if deleted_order:
+            self._dispatch_to_main_loop(
+                realtime_gw.broadcast_order(deleted_order.model_dump(), event_type="delete")
+            )
+
+    def _pick_by_field(self, msg, field: str, new_value, cached_value):
+        """消息带该字段时用新值，否则保留缓存值。"""
+        return new_value if self._msg_safe_str(msg, field) else cached_value
+
+    def _build_merged_order(self, msg, order: Order, cached: Order) -> Order:
+        return Order(
+            id=cached.id,
+            symbol=_prefer_truthy(order.symbol, cached.symbol),
+            side=self._pick_by_field(msg, "EMSX_SIDE", order.side, cached.side),
+            orderType=self._pick_by_field(msg, "EMSX_ORDER_TYPE", order.orderType, cached.orderType),
+            account=_prefer_truthy(order.account, cached.account),
+            portfolio=_prefer_truthy(order.portfolio, cached.portfolio),
+            trader=_prefer_truthy(order.trader, cached.trader),
+            exchange=_prefer_truthy(order.exchange, cached.exchange),
+            currency=self._pick_by_field(msg, "EMSX_CURRENCY_PAIR", order.currency, cached.currency),
+            createdAt=cached.createdAt,
+            status=self._pick_by_field(msg, "EMSX_STATUS", order.status, cached.status),
+            quantity=_prefer_positive(order.quantity, cached.quantity),
+            filledQuantity=order.filledQuantity,
+            remainingQuantity=order.remainingQuantity if order.quantity > 0 else cached.remainingQuantity,
+            price=_prefer_not_none(order.price, cached.price),
+            stopPrice=_prefer_truthy(order.stopPrice, cached.stopPrice),
+            avgPrice=_prefer_truthy(order.avgPrice, cached.avgPrice),
+            timeInForce=self._pick_by_field(msg, "EMSX_TIF", order.timeInForce, cached.timeInForce),
+            updatedAt=datetime.now().isoformat(),
+            notes=_prefer_truthy(order.notes, cached.notes),
+            customNote1=_prefer_truthy(order.customNote1, cached.customNote1),
+            customNote2=_prefer_truthy(order.customNote2, cached.customNote2),
+            customNote3=_prefer_truthy(order.customNote3, cached.customNote3),
+            customNote4=_prefer_truthy(order.customNote4, cached.customNote4),
+            customNote5=_prefer_truthy(order.customNote5, cached.customNote5),
+            traderNotes=_prefer_truthy(order.traderNotes, cached.traderNotes),
+            execInstruction=_prefer_truthy(order.execInstruction, cached.execInstruction),
+            percentRemain=_prefer_not_none(order.percentRemain, cached.percentRemain),
+            percentFilled=_prefer_when(
+                order.filledQuantity > 0, order.percentFilled, cached.percentFilled,
+            ),
+            strategyType=_prefer_truthy(order.strategyType, cached.strategyType),
+            strategyPartRate=_prefer_not_none(order.strategyPartRate, cached.strategyPartRate),
+            strategyStyle=_prefer_truthy(order.strategyStyle, cached.strategyStyle),
+            strategyStartTime=_prefer_truthy(order.strategyStartTime, cached.strategyStartTime),
+            strategyEndTime=_prefer_truthy(order.strategyEndTime, cached.strategyEndTime),
+            broker=_prefer_truthy(order.broker, cached.broker),
+            dayAvgPrice=_prefer_not_none(order.dayAvgPrice, cached.dayAvgPrice),
+            arrivalPrice=_prefer_not_none(order.arrivalPrice, cached.arrivalPrice),
+            lastPrice=_prefer_not_none(order.lastPrice, cached.lastPrice),
+            basketName=_prefer_truthy(order.basketName, cached.basketName),
+            basketNum=_prefer_not_none(order.basketNum, cached.basketNum),
+            dollarValueUsd=_prefer_not_none(order.dollarValueUsd, cached.dollarValueUsd),
+            adv5d=cached.adv5d,
+            mktVwap=cached.mktVwap,
+            pctChange=cached.pctChange,
+        )
+
+    def _merge_order_update(self, msg, seq_key: str, order: Order) -> None:
+        cached = self._orders[seq_key]
+        merged = self._build_merged_order(msg, order, cached)
+        self._orders[seq_key] = merged
+        logger.debug(f"Order update (7): {seq_key} {merged.symbol} -> {merged.status}")
+
+    def _store_new_order(
+        self, seq_key: str, order: Order, event_status: int, *, is_update: bool,
+    ) -> None:
+        self._orders[seq_key] = order
+        if is_update:
+            # 订UPDATE消息包含完整字段，即使缓存中无基础数据也直接入库。
+            # 避免因 INIT_PAINT 消息被错过而导致订单永远不进入缓存。
+            logger.warning(
+                "订单 %s 首次通过 UPDATE 消息入库（INIT_PAINT 消息可能被错过），symbol='%s' status=%s",
+                seq_key, order.symbol, order.status,
+            )
+        elif event_status == 4:
+            logger.debug(f"INIT_PAINT order: {seq_key} {order.symbol} {order.side} {order.status}")
+            if len(self._orders) <= 3:
+                logger.warning(
+                    f"INIT_PAINT order #{len(self._orders)}: seq={seq_key} "
+                    f"symbol='{order.symbol}' exchange='{order.exchange}' side={order.side}"
+                )
+        elif event_status == 6:
+            logger.debug(f"New order (6): {seq_key} {order.symbol} {order.side} {order.status}")
+        self._enrich_routes_with_new_order(order)
+
+    def _finalize_order(self, seq_key: str) -> None:
+        final_order = self._orders.get(seq_key)
+        if final_order and self._repo_provider and self._repo_provider.is_active:
+            self._schedule_persist_order(final_order)
+        # 214：影子运行器按订单版本去重，这里无需按 event_status 过滤
+        if final_order:
+            self._notify_order_callbacks(final_order)
 
     def _process_route_message(self, msg):
         try:
@@ -440,95 +486,110 @@ class EMSXSubscriptionEngine:
             route_id = self._msg_safe_int(msg, "EMSX_ROUTE_ID", 0)
             if seq == 0 or route_id == 0:
                 if event_status == 11:
-                    with self._data_lock:
-                        route_count = len(self._routes)
-                        self._route_init_paint_done = True
-                    logger.info(f"Route INIT_PAINT complete — {route_count} routes loaded")
+                    self._handle_route_init_paint()
                 return
 
             route_key = f"{seq}.{route_id}"
 
             if event_status == 8:
-                deleted_route = None
-                with self._data_lock:
-                    if route_key in self._routes:
-                        deleted_route = self._routes[route_key]
-                        del self._routes[route_key]
-                        logger.debug(f"Deleted route {route_key}")
-                # 向前端广播路由删除事件，保持订单/路由一致性
-                if deleted_route:
-                    self._dispatch_to_main_loop(
-                        realtime_gw.broadcast_route(deleted_route.model_dump(), event_type="delete")
-                    )
+                self._handle_route_delete(route_key)
                 return
 
             if event_status == 11:
-                with self._data_lock:
-                    route_count = len(self._routes)
-                    self._route_init_paint_done = True
-                logger.info(f"Route INIT_PAINT complete — {route_count} routes loaded")
+                self._handle_route_init_paint()
                 return
 
             route = self._parse_route_message(msg, seq, route_id)
             if route:
                 with self._data_lock:
                     if event_status == 7 and route_key in self._routes:
-                        cached = self._routes[route_key]
-                        update_dict = {}
-                        for field_name in route.model_fields:
-                            new_val = getattr(route, field_name)
-                            cached_val = getattr(cached, field_name)
-                            if new_val is not None and new_val != "" and new_val != 0:
-                                update_dict[field_name] = new_val
-                            elif cached_val is not None and cached_val != "" and cached_val != 0:
-                                update_dict[field_name] = cached_val
-
-                        enrichment_fields = ["ticker", "side", "portfolio", "trader", "traderUuid", "currency", "exchange"]
-                        for ef in enrichment_fields:
-                            cached_ef_val = getattr(cached, ef, None)
-                            if cached_ef_val is not None and cached_ef_val != "" and cached_ef_val != 0:
-                                update_dict[ef] = cached_ef_val
-
-                        update_dict["id"] = route_key
-                        update_dict["routeId"] = route_id
-                        update_dict["sequence"] = seq
-                        raw_status = self._msg_safe_str(msg, "EMSX_STATUS")
-                        if raw_status:
-                            update_dict["status"] = raw_status
-                        self._routes[route_key] = Route(**update_dict)
-                        logger.debug(
-                            f"Route update (7): {route_key} -> {self._routes[route_key].status}, "
-                            f"enrichment: ticker='{update_dict.get('ticker','')}', "
-                            f"exchange='{update_dict.get('exchange','')}'"
-                        )
-                    elif event_status == 7:
-                        # Route UPDATE 消息包含完整字段，即使缓存中无基础数据也直接入库
-                        self._routes[route_key] = route
-                        self._enrich_route_from_parent(route_key, route)
-                        logger.warning(
-                            "Route %s 首次通过 UPDATE 消息入库（INIT_PAINT 消息可能被错过），broker='%s' status=%s",
-                            route_key, route.broker, route.status,
-                        )
+                        self._merge_route_update(msg, route_key, route, seq, route_id)
                     else:
-                        self._routes[route_key] = route
-                        self._enrich_route_from_parent(route_key, route)
-                        if event_status == 4:
-                            logger.debug(f"INIT_PAINT route: {route_key} {route.broker} {route.status}")
-                        elif event_status == 6:
-                            logger.debug(f"New route (6): {route_key} {route.broker} {route.status}")
-
-                final_route = self._routes.get(route_key)
-                if final_route and self._repo_provider and self._repo_provider.is_active:
-                    self._schedule_persist_route(final_route)
-                # 成交反馈接线 (S9/039)：路由带成交量时通知调度驱动回填切片
-                if final_route and getattr(final_route, "lastShares", 0):
-                    self._notify_fill_callbacks(final_route)
-                # 214：实际路由事件 → 影子运行器关联
-                if final_route:
-                    self._notify_route_callbacks(final_route)
+                        self._store_new_route(
+                            route_key, route, event_status, is_update=event_status == 7,
+                        )
+                self._finalize_route(route_key)
 
         except Exception as e:
             logger.warning(f"Error processing route message: {e}")
+
+    def _handle_route_init_paint(self) -> None:
+        with self._data_lock:
+            route_count = len(self._routes)
+            self._route_init_paint_done = True
+        logger.info(f"Route INIT_PAINT complete — {route_count} routes loaded")
+
+    def _handle_route_delete(self, route_key: str) -> None:
+        deleted_route = None
+        with self._data_lock:
+            if route_key in self._routes:
+                deleted_route = self._routes[route_key]
+                del self._routes[route_key]
+                logger.debug(f"Deleted route {route_key}")
+        # 向前端广播路由删除事件，保持订单/路由一致性
+        if deleted_route:
+            self._dispatch_to_main_loop(
+                realtime_gw.broadcast_route(deleted_route.model_dump(), event_type="delete")
+            )
+
+    def _merge_route_update(
+        self, msg, route_key: str, route: Route, seq: int, route_id: int,
+    ) -> None:
+        cached = self._routes[route_key]
+        update_dict = {}
+        for field_name in route.model_fields:
+            new_val = getattr(route, field_name)
+            cached_val = getattr(cached, field_name)
+            if _is_present(new_val):
+                update_dict[field_name] = new_val
+            elif _is_present(cached_val):
+                update_dict[field_name] = cached_val
+
+        enrichment_fields = ["ticker", "side", "portfolio", "trader", "traderUuid", "currency", "exchange"]
+        for ef in enrichment_fields:
+            cached_ef_val = getattr(cached, ef, None)
+            if _is_present(cached_ef_val):
+                update_dict[ef] = cached_ef_val
+
+        update_dict["id"] = route_key
+        update_dict["routeId"] = route_id
+        update_dict["sequence"] = seq
+        raw_status = self._msg_safe_str(msg, "EMSX_STATUS")
+        if raw_status:
+            update_dict["status"] = raw_status
+        self._routes[route_key] = Route(**update_dict)
+        logger.debug(
+            f"Route update (7): {route_key} -> {self._routes[route_key].status}, "
+            f"enrichment: ticker='{update_dict.get('ticker','')}', "
+            f"exchange='{update_dict.get('exchange','')}'"
+        )
+
+    def _store_new_route(
+        self, route_key: str, route: Route, event_status: int, *, is_update: bool,
+    ) -> None:
+        self._routes[route_key] = route
+        self._enrich_route_from_parent(route_key, route)
+        if is_update:
+            # Route UPDATE 消息包含完整字段，即使缓存中无基础数据也直接入库
+            logger.warning(
+                "Route %s 首次通过 UPDATE 消息入库（INIT_PAINT 消息可能被错过），broker='%s' status=%s",
+                route_key, route.broker, route.status,
+            )
+        elif event_status == 4:
+            logger.debug(f"INIT_PAINT route: {route_key} {route.broker} {route.status}")
+        elif event_status == 6:
+            logger.debug(f"New route (6): {route_key} {route.broker} {route.status}")
+
+    def _finalize_route(self, route_key: str) -> None:
+        final_route = self._routes.get(route_key)
+        if final_route and self._repo_provider and self._repo_provider.is_active:
+            self._schedule_persist_route(final_route)
+        # 成交反馈接线 (S9/039)：路由带成交量时通知调度驱动回填切片
+        if final_route and getattr(final_route, "lastShares", 0):
+            self._notify_fill_callbacks(final_route)
+        # 214：实际路由事件 → 影子运行器关联
+        if final_route:
+            self._notify_route_callbacks(final_route)
 
     # ── Fill callbacks (S9/039) ────────────────────────────────────────
 

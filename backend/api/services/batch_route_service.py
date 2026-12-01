@@ -123,6 +123,109 @@ def _merge_modify_payload(
 # Per-item dry-run evaluation
 # ============================================================================
 
+def _inject_permfail_price(bloomberg: Any, parent_order: Any) -> None:
+    """为永久失败（无实时行情）的 ticker 注入 //blp/refdata 缓存的 lastPrice。"""
+    if getattr(parent_order, "lastPrice", None):
+        return
+    symbol = getattr(parent_order, "symbol", None)
+    if not symbol:
+        return
+    permfail_prices = getattr(bloomberg, "_permfail_last_prices", {})
+    permfail_px = permfail_prices.get(symbol)
+    if permfail_px is not None and permfail_px > 0:
+        parent_order.lastPrice = permfail_px
+
+
+def _inject_currency_fx(bloomberg: Any, parent_order: Any) -> None:
+    """注入权威币种与 FX 汇率（批量路径未跑 enrich_orders）。"""
+    ccy = getattr(parent_order, "currency", None) or ""
+    ticker_currencies = getattr(bloomberg, "_ticker_currencies", {})
+    symbol = getattr(parent_order, "symbol", None)
+    auth_ccy = ticker_currencies.get(symbol) or ccy or ""
+    if not auth_ccy:
+        return
+    # 缓存值与订单不一致时以缓存为准
+    if not ccy or ccy != auth_ccy:
+        parent_order.currency = auth_ccy
+    # 注入 fxRate（已设置则跳过）
+    if getattr(parent_order, "fxRate", None):
+        return
+    if auth_ccy == "USD":
+        parent_order.fxRate = 1.0
+        return
+    fx_rates = getattr(bloomberg, "_fx_rates", {})
+    rate = fx_rates.get(auth_ccy)
+    if rate is not None:
+        parent_order.fxRate = round(rate, 6)
+
+
+def _load_parent_order(bloomberg: Any, item: BatchRouteOrderItem) -> Any:
+    """从订阅缓存取父订单，并补批量路径缺失的行情/币种字段。"""
+    if not hasattr(bloomberg, "_orders"):
+        return None
+    with getattr(bloomberg, "_data_lock"):
+        parent_order = bloomberg._orders.get(item.orderId)
+    if parent_order is None:
+        return None
+    # batch-route 直接读订阅缓存（未走 get_orders 富化），需在此补齐
+    _inject_permfail_price(bloomberg, parent_order)
+    _inject_currency_fx(bloomberg, parent_order)
+    return parent_order
+
+
+def _diagnose_missing_order(bloomberg: Any, order_id: str) -> None:
+    """订单不在缓存时输出诊断日志，帮助排查 ID 不匹配。"""
+    import threading
+
+    lock = getattr(bloomberg, "_data_lock", threading.RLock())
+    with lock:
+        all_ids = list(bloomberg._orders.keys()) if hasattr(bloomberg, "_orders") else []
+    logger.warning(
+        "批量路由校验失败: 订单 %s 未在订阅缓存中找到。缓存中共 %d 个订单，前30个 ID: %s",
+        order_id, len(all_ids), all_ids[:30],
+    )
+    # 模糊匹配：搜索 key 中包含目标 orderId 的条目
+    fuzzy_matches = [k for k in all_ids if order_id in k]
+    if fuzzy_matches:
+        logger.warning("模糊匹配发现: key 中包含 '%s' 的条目: %s", order_id, fuzzy_matches)
+    # 反向搜索：搜索缓存 key 在 orderId 中
+    partial_matches = [k for k in all_ids if k in order_id]
+    if partial_matches:
+        logger.warning("反向搜索发现: '%s' 包含缓存 key: %s", order_id, partial_matches)
+
+
+def _route_block_reason(parent_order: Any, terminal_trader: Optional[str]) -> Optional[str]:
+    """父订单状态 / 交易员归属校验；通过时返回 None。"""
+    parent_status = getattr(parent_order, "status", "")
+    if parent_status not in ROUTABLE_STATUSES:
+        return (
+            f"Order has status '{parent_status}' — only "
+            f"{', '.join(sorted(ROUTABLE_STATUSES))} can be routed"
+        )
+    parent_trader = getattr(parent_order, "trader", None)
+    if (
+        terminal_trader
+        and parent_trader
+        and terminal_trader.upper() != parent_trader.upper()
+    ):
+        return (
+            f"Order is assigned to trader '{parent_trader}', but "
+            f"current trader is '{terminal_trader}'"
+        )
+    return None
+
+
+def _blocked_result(
+    key: str, message: str, violations: Optional[List[Violation]] = None,
+) -> BatchOperationItemResult:
+    return BatchOperationItemResult(
+        key=key,
+        status="BLOCKED",
+        message=message,
+        violations=violations or [],
+    )
+
+
 async def _evaluate_route_item(
     bloomberg: Any,
     item: BatchRouteOrderItem,
@@ -136,111 +239,15 @@ async def _evaluate_route_item(
     construction succeeded, ``request`` is the validated payload ready for
     submission. Otherwise ``request`` is None.
     """
-    parent_order = None
-    if hasattr(bloomberg, "_orders"):
-        with getattr(bloomberg, "_data_lock"):
-            parent_order = bloomberg._orders.get(item.orderId)
-        # ── Inject permfail last price for permanently-failed tickers ──────
-        # LN Equity and similar tickers can't get real-time mktdata, so
-        # PX_LAST is fetched via //blp/refdata and cached in
-        # _permfail_last_prices.  We inject it here because the batch-route
-        # path reads directly from the subscription cache (not get_orders()),
-        # so the usual get_orders() enrichment hasn't run.
-        if parent_order is not None and not getattr(parent_order, "lastPrice", None):
-            symbol = getattr(parent_order, "symbol", None)
-            if symbol:
-                permfail_prices = getattr(bloomberg, "_permfail_last_prices", {})
-                permfail_px = permfail_prices.get(symbol)
-                if permfail_px is not None and permfail_px > 0:
-                    parent_order.lastPrice = permfail_px
-        # ── Inject currency + fxRate from bloomberg's fx cache ───────────
-        # The batch-route path reads from the subscription cache directly,
-        # so enrich_orders() (which sets fxRate) has not run.  Without this,
-        # compliance_service._check_notional treats non-USD notional as USD
-        # when currency is empty / fxRate is None.
-        if parent_order is not None:
-            ccy = getattr(parent_order, "currency", None) or ""
-            ticker_currencies = getattr(bloomberg, "_ticker_currencies", {})
-            symbol = getattr(parent_order, "symbol", None)
-            auth_ccy = ticker_currencies.get(symbol) or ccy or ""
-            if auth_ccy:
-                # Patch currency if cache has an empty or different value
-                if not ccy or ccy != auth_ccy:
-                    parent_order.currency = auth_ccy
-                # Inject fxRate (skip if already set)
-                if not getattr(parent_order, "fxRate", None):
-                    if auth_ccy == "USD":
-                        parent_order.fxRate = 1.0
-                    else:
-                        fx_rates = getattr(bloomberg, "_fx_rates", {})
-                        rate = fx_rates.get(auth_ccy)
-                        if rate is not None:
-                            parent_order.fxRate = round(rate, 6)
-        # ──────────────────────────────────────────────────────────────────
-
+    parent_order = _load_parent_order(bloomberg, item)
     rkey = _route_key(item)
     if parent_order is None:
-        # ── 诊断日志：列出缓存中所有订单 ID，帮助排查 ID 不匹配问题 ──
-        import threading
-        lock = getattr(bloomberg, "_data_lock", threading.RLock())
-        with lock:
-            all_ids = list(bloomberg._orders.keys()) if hasattr(bloomberg, "_orders") else []
-        logger.warning(
-            "批量路由校验失败: 订单 %s 未在订阅缓存中找到。缓存中共 %d 个订单，前30个 ID: %s",
-            item.orderId, len(all_ids), all_ids[:30],
-        )
-        # 模糊匹配：搜索 key 中包含目标 orderId 的条目
-        fuzzy_matches = [k for k in all_ids if item.orderId in k]
-        if fuzzy_matches:
-            logger.warning("模糊匹配发现: key 中包含 '%s' 的条目: %s", item.orderId, fuzzy_matches)
-        # 反向搜索：搜索 orderId 在缓存 key 中
-        partial_matches = [k for k in all_ids if k in item.orderId]
-        if partial_matches:
-            logger.warning("反向搜索发现: '%s' 包含缓存 key: %s", item.orderId, partial_matches)
-        # ────────────────────────────────────────────────────────────────
-        return (
-            BatchOperationItemResult(
-                key=rkey,
-                status="BLOCKED",
-                message=f"Order {item.orderId} not found",
-                violations=[],
-            ),
-            None,
-        )
+        _diagnose_missing_order(bloomberg, item.orderId)
+        return _blocked_result(rkey, f"Order {item.orderId} not found"), None
 
-    parent_status = getattr(parent_order, "status", "")
-    if parent_status not in ROUTABLE_STATUSES:
-        return (
-            BatchOperationItemResult(
-                key=rkey,
-                status="BLOCKED",
-                message=(
-                    f"Order has status '{parent_status}' — only "
-                    f"{', '.join(sorted(ROUTABLE_STATUSES))} can be routed"
-                ),
-                violations=[],
-            ),
-            None,
-        )
-
-    parent_trader = getattr(parent_order, "trader", None)
-    if (
-        terminal_trader
-        and parent_trader
-        and terminal_trader.upper() != parent_trader.upper()
-    ):
-        return (
-            BatchOperationItemResult(
-                key=rkey,
-                status="BLOCKED",
-                message=(
-                    f"Order is assigned to trader '{parent_trader}', but "
-                    f"current trader is '{terminal_trader}'"
-                ),
-                violations=[],
-            ),
-            None,
-        )
+    reason = _route_block_reason(parent_order, terminal_trader)
+    if reason:
+        return _blocked_result(rkey, reason), None
 
     default_qty = int(getattr(parent_order, "remainingQuantity", 0) or 0)
     payload = _merge_route_payload(template, item, default_quantity=default_qty)
@@ -248,26 +255,14 @@ async def _evaluate_route_item(
     try:
         request = RouteOrderRequest(**payload)
     except Exception as exc:  # noqa: BLE001
-        return (
-            BatchOperationItemResult(
-                key=rkey,
-                status="BLOCKED",
-                message=f"Invalid request payload: {exc}",
-                violations=[],
-            ),
-            None,
-        )
+        return _blocked_result(rkey, f"Invalid request payload: {exc}"), None
 
     if request.quantity > default_qty:
         return (
-            BatchOperationItemResult(
-                key=rkey,
-                status="BLOCKED",
-                message=(
-                    f"Route quantity ({request.quantity}) exceeds remaining "
-                    f"quantity ({default_qty})"
-                ),
-                violations=[],
+            _blocked_result(
+                rkey,
+                f"Route quantity ({request.quantity}) exceeds remaining "
+                f"quantity ({default_qty})",
             ),
             None,
         )
@@ -290,11 +285,10 @@ async def _evaluate_route_item(
     blocking, warnings = split_by_severity(violations)
     if blocking:
         return (
-            BatchOperationItemResult(
-                key=rkey,
-                status="BLOCKED",
-                message="Pre-trade checks failed",
-                violations=[Violation(**violation) for violation in violations],
+            _blocked_result(
+                rkey,
+                "Pre-trade checks failed",
+                [Violation(**violation) for violation in violations],
             ),
             None,
         )

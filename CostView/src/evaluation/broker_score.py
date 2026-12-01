@@ -122,6 +122,134 @@ def _mean(values: Sequence[float]) -> Optional[float]:
     return sum(values) / len(values) if values else None
 
 
+def _collect_daily_means(values: list[float], days: list[str]) -> dict[str, Optional[float]]:
+    return {
+        day: _mean([value for value, d in zip(values, days) if d == day])
+        for day in sorted(set(days))
+    }
+
+
+def _cost_component_note(unit: dict[str, Any]) -> str:
+    if unit.get("low_sample"):
+        return "DL-23 posterior mean (cluster-robust + shrinkage); low_sample"
+    return "DL-23 posterior mean (cluster-robust + shrinkage)"
+
+
+def _score_components(
+    *,
+    values: list[float],
+    z_values: list[float],
+    completions: list[float],
+    opportunities: list[float],
+    operational: list[bool],
+    unit: dict[str, Any],
+) -> tuple[ScoreComponent, ...]:
+    return (
+        ScoreComponent(
+            name="cost",
+            value=unit.get("posterior_mean"),
+            unit="bps",
+            sample_size=len(values),
+            available=unit.get("posterior_mean") is not None,
+            note=_cost_component_note(unit),
+        ),
+        ScoreComponent(
+            name="tail_risk",
+            value=_cvar(z_values) if len(z_values) >= 2 else None,
+            unit="z",
+            sample_size=len(z_values),
+            available=len(z_values) >= 2,
+            note="95% CVaR of same-day cross-sectional z (positive = worse)",
+        ),
+        ScoreComponent(
+            name="completion",
+            value=_mean(completions),
+            unit="ratio",
+            sample_size=len(completions),
+            available=bool(completions),
+            note="mean fill / RouteShares (fallback fill / Amount)",
+        ),
+        ScoreComponent(
+            name="opportunity_cost",
+            value=_mean(opportunities),
+            unit="currency",
+            sample_size=len(opportunities),
+            available=bool(opportunities),
+            note="mean opportunity_cost (native currency)",
+        ),
+        ScoreComponent(
+            name="leakage",
+            value=None,
+            unit="bps",
+            sample_size=0,
+            available=False,
+            note="pipeline S10 reversal_30m_bps not in CostView scope yet",
+        ),
+        ScoreComponent(
+            name="operational",
+            value=(sum(1 for flag in operational if flag) / len(operational))
+            if operational else None,
+            unit="ratio",
+            sample_size=len(operational),
+            available=bool(operational),
+            note="share of routes with fill_count > 0 (proxy)",
+        ),
+    )
+
+
+def _broker_snapshot(
+    broker: str,
+    items: list[Any],
+    ranking_units: dict[str, Any],
+    *,
+    as_of: str,
+    window_start: str,
+    window_end: str,
+    min_unit_sample: int,
+) -> BrokerScoreSnapshot:
+    """单个券商的分项快照（原 build_broker_scores 循环体）。"""
+    aligned = [route for route in items if _day_of(route)]
+    misaligned = len(items) - len(aligned)
+    values = [float(getattr(route, "arrival_cost_bps")) for route in aligned]
+    days = [_day_of(route) for route in aligned]
+    z_values = _daily_z(values, days)
+    unit = ranking_units.get(broker) or {}
+    daily_means = _collect_daily_means(values, days)
+    cusum = _cusum([mean for mean in daily_means.values() if mean is not None])
+    completions = [
+        completion for route in aligned
+        if (completion := _completion(route)) is not None
+    ]
+    opportunities = [
+        cost for route in aligned
+        if (cost := _finite(getattr(route, "opportunity_cost", None))) is not None
+    ]
+    operational = [
+        flag for route in aligned
+        if (flag := _operational(route)) is not None
+    ]
+    return BrokerScoreSnapshot(
+        broker=broker,
+        as_of=as_of,
+        window_start=window_start,
+        window_end=window_end,
+        spec_version=BROKER_SCORE_VERSION,
+        components=_score_components(
+            values=values,
+            z_values=z_values,
+            completions=completions,
+            opportunities=opportunities,
+            operational=operational,
+            unit=unit,
+        ),
+        weights={},
+        composite=None,
+        cusum=cusum,
+        misaligned_samples=misaligned,
+        low_sample=len(values) < min_unit_sample,
+    )
+
+
 def build_broker_scores(
     routes: Sequence[Any],
     ranking: dict[str, Any],
@@ -146,102 +274,18 @@ def build_broker_scores(
         if unit.get("broker")
     }
 
-    snapshots: list[BrokerScoreSnapshot] = []
-    for broker, items in sorted(grouped.items()):
-        aligned = [route for route in items if _day_of(route)]
-        misaligned = len(items) - len(aligned)
-        values = [float(getattr(route, "arrival_cost_bps")) for route in aligned]
-        days = [_day_of(route) for route in aligned]
-        z_values = _daily_z(values, days)
-        unit = ranking_units.get(broker) or {}
-        daily_means = {
-            day: _mean([value for value, d in zip(values, days) if d == day])
-            for day in sorted(set(days))
-        }
-        cusum = _cusum([mean for mean in daily_means.values() if mean is not None])
-
-        completions = [
-            completion for route in aligned
-            if (completion := _completion(route)) is not None
-        ]
-        opportunities = [
-            cost for route in aligned
-            if (cost := _finite(getattr(route, "opportunity_cost", None))) is not None
-        ]
-        operational = [
-            flag for route in aligned
-            if (flag := _operational(route)) is not None
-        ]
-        components = (
-            ScoreComponent(
-                name="cost",
-                value=unit.get("posterior_mean"),
-                unit="bps",
-                sample_size=len(values),
-                available=unit.get("posterior_mean") is not None,
-                note=(
-                    "DL-23 posterior mean (cluster-robust + shrinkage); low_sample"
-                    if unit.get("low_sample") else
-                    "DL-23 posterior mean (cluster-robust + shrinkage)"
-                ),
-            ),
-            ScoreComponent(
-                name="tail_risk",
-                value=_cvar(z_values) if len(z_values) >= 2 else None,
-                unit="z",
-                sample_size=len(z_values),
-                available=len(z_values) >= 2,
-                note="95% CVaR of same-day cross-sectional z (positive = worse)",
-            ),
-            ScoreComponent(
-                name="completion",
-                value=_mean(completions),
-                unit="ratio",
-                sample_size=len(completions),
-                available=bool(completions),
-                note="mean fill / RouteShares (fallback fill / Amount)",
-            ),
-            ScoreComponent(
-                name="opportunity_cost",
-                value=_mean(opportunities),
-                unit="currency",
-                sample_size=len(opportunities),
-                available=bool(opportunities),
-                note="mean opportunity_cost (native currency)",
-            ),
-            ScoreComponent(
-                name="leakage",
-                value=None,
-                unit="bps",
-                sample_size=0,
-                available=False,
-                note="pipeline S10 reversal_30m_bps not in CostView scope yet",
-            ),
-            ScoreComponent(
-                name="operational",
-                value=(sum(1 for flag in operational if flag) / len(operational))
-                if operational else None,
-                unit="ratio",
-                sample_size=len(operational),
-                available=bool(operational),
-                note="share of routes with fill_count > 0 (proxy)",
-            ),
+    snapshots = [
+        _broker_snapshot(
+            broker,
+            items,
+            ranking_units,
+            as_of=as_of,
+            window_start=window_start,
+            window_end=window_end,
+            min_unit_sample=min_unit_sample,
         )
-        snapshots.append(
-            BrokerScoreSnapshot(
-                broker=broker,
-                as_of=as_of,
-                window_start=window_start,
-                window_end=window_end,
-                spec_version=BROKER_SCORE_VERSION,
-                components=components,
-                weights={},
-                composite=None,
-                cusum=cusum,
-                misaligned_samples=misaligned,
-                low_sample=len(values) < min_unit_sample,
-            )
-        )
+        for broker, items in sorted(grouped.items())
+    ]
 
     governance = evaluation_metadata(
         benchmark=benchmark,

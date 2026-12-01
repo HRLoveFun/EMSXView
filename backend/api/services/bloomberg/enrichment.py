@@ -81,6 +81,50 @@ def parse_intraday_quote(msg) -> dict:
     return quote
 
 
+def _reason_entry_text(entry) -> str:
+    """单条订阅失败 reason 的文本（description / source + rcode）。"""
+    ec: Optional[int] = None
+    if entry.hasElement("errorCode"):
+        ec = entry.getElementAsInteger("errorCode")
+    desc = ""
+    if entry.hasElement("description"):
+        desc = str(entry.getElement("description").getValue())
+    elif entry.hasElement("source"):
+        desc = str(entry.getElement("source").getValue())
+    if ec is not None and desc:
+        return f"{desc}, rcode = {ec}"
+    if ec is not None:
+        return f"rcode = {ec}"
+    return desc
+
+
+def _subscription_failure_reasons(msg) -> list[str]:
+    """解析 SubscriptionFailure / SubscriptionTerminated 的 reason 列表。"""
+    reasons: list[str] = []
+    try:
+        if not msg.hasElement("reason"):
+            return reasons
+        reason = msg.getElement("reason")
+        if reason.isArray():
+            for i in range(reason.numValues()):
+                reasons.append(_reason_entry_text(reason.getValueAsElement(i)))
+        else:
+            reasons.append(_reason_entry_text(reason))
+    except Exception:
+        pass
+    return reasons
+
+
+def _is_permanent_failure(reasons: list[str]) -> bool:
+    """永久失败 rcode（不可重试）判定。"""
+    permanent_rcodes = {"-11", "-1", "2", "7"}
+    return any(
+        f"rcode = {rcode}" in reason
+        for reason in reasons
+        for rcode in permanent_rcodes
+    )
+
+
 class MarketDataEnrichmentService:
     def __init__(
         self,
@@ -765,123 +809,7 @@ class MarketDataEnrichmentService:
                 self._run_housekeeping(sess)
 
             try:
-                event = sess.nextEvent(2000)
-                etype = event.eventType()
-
-                if etype == blpapi.Event.SUBSCRIPTION_DATA:
-                    for msg in event:
-                        try:
-                            self._process_mktdata_message(msg)
-                        except Exception as e:
-                            logger.debug(f"Error processing mktdata message: {e}")
-
-                elif etype == blpapi.Event.SUBSCRIPTION_STATUS:
-                    batch_failures = []
-                    batch_started = []
-                    for msg in event:
-                        mtype = str(msg.messageType())
-                        cid_val = str(msg.correlationIds()[0].value()) if msg.correlationIds() else None
-                        if "SubscriptionFailure" in mtype or "SubscriptionTerminated" in mtype:
-                            if cid_val:
-                                self._mktdata_failed_tickers.add(cid_val)
-                                self._mktdata_active_tickers.discard(cid_val)
-                            reasons: list[str] = []
-                            try:
-                                if msg.hasElement("reason"):
-                                    reason = msg.getElement("reason")
-                                    if reason.isArray():
-                                        for i in range(reason.numValues()):
-                                            entry = reason.getValueAsElement(i)
-                                            desc = ""
-                                            ec: Optional[int] = None
-                                            if entry.hasElement("errorCode"):
-                                                ec = entry.getElementAsInteger("errorCode")
-                                            if entry.hasElement("description"):
-                                                desc = str(entry.getElement("description").getValue())
-                                            elif entry.hasElement("source"):
-                                                desc = str(entry.getElement("source").getValue())
-                                            reasons.append(
-                                                f"{desc}, rcode = {ec}" if ec is not None and desc
-                                                else (f"rcode = {ec}" if ec is not None else desc)
-                                            )
-                                    else:
-                                        desc = ""
-                                        ec = None
-                                        if reason.hasElement("errorCode"):
-                                            ec = reason.getElementAsInteger("errorCode")
-                                        if reason.hasElement("description"):
-                                            desc = str(reason.getElement("description").getValue())
-                                        elif reason.hasElement("source"):
-                                            desc = str(reason.getElement("source").getValue())
-                                        reasons.append(
-                                            f"{desc}, rcode = {ec}" if ec is not None and desc
-                                            else (f"rcode = {ec}" if ec is not None else desc)
-                                        )
-                            except Exception:
-                                pass
-                            failure_reason = "; ".join(reasons) if reasons else ""
-
-                            _permanent_rcodes = {"-11", "-1", "2", "7"}
-                            if cid_val and any(
-                                f"rcode = {rc}" in r for r in reasons for rc in _permanent_rcodes
-                            ):
-                                self._mktdata_permanently_failed.add(cid_val)
-                                self._mktdata_failed_tickers.discard(cid_val)
-                                logger.warning(
-                                    "[MKTDATA PERMFAIL] %s — will not retry. Falling back to //blp/refdata.",
-                                    cid_val,
-                                )
-                            batch_failures.append((cid_val or "unknown", failure_reason))
-                        elif "SubscriptionStarted" in mtype:
-                            if cid_val:
-                                self._mktdata_active_tickers.add(cid_val)
-                                self._mktdata_failed_tickers.discard(cid_val)
-                            batch_started.append(cid_val or "unknown")
-
-                    if batch_started:
-                        logger.info(
-                            f"Mktdata subscriptions started: {len(batch_started)} "
-                            f"({batch_started[:5]}{'...' if len(batch_started) > 5 else ''})"
-                        )
-                    if batch_failures:
-                        failure_details = [(t, r) for t, r in batch_failures[:3]]
-                        logger.warning(
-                            f"Mktdata subscription failures: {len(batch_failures)} ({failure_details}). "
-                            f"Will retry in {self._mktdata_retry_interval}s."
-                        )
-
-                elif etype in (blpapi.Event.PARTIAL_RESPONSE, blpapi.Event.RESPONSE):
-                    completed_refdata_cids: set[str] = set()
-                    for msg in event:
-                        try:
-                            cid = msg.correlationIds()[0] if msg.correlationIds() else None
-                            cid_val = str(cid.value()) if cid else ""
-                            if cid_val == "__crncy_refdata__":
-                                self._process_crncy_refdata_response(msg)
-                            elif cid_val == "__round_lot_refdata__":
-                                self._process_round_lot_refdata_response(msg)
-                            elif cid_val == "__permfail_refdata__":
-                                self._process_permfail_refdata_response(msg)
-                            else:
-                                self._process_fx_refdata_response(msg)
-                            if cid_val:
-                                completed_refdata_cids.add(cid_val)
-                        except Exception as e:
-                            logger.debug(f"Error processing refdata response: {e}")
-                    if etype == blpapi.Event.RESPONSE:
-                        self._mark_refdata_response_complete(completed_refdata_cids)
-
-                elif etype == blpapi.Event.SESSION_STATUS:
-                    for msg in event:
-                        mtype = str(msg.messageType())
-                        if "SessionTerminated" in mtype:
-                            # 不退出线程：下一轮循环会重建会话（见方法 docstring）
-                            logger.error("Mktdata session terminated")
-                            self._connection.mktdata_connected = False
-
-                elif etype == blpapi.Event.TIMEOUT:
-                    pass
-
+                self._dispatch_mktdata_event(sess.nextEvent(2000))
             except InvalidStateException as e:
                 # 会话已终止（或从未启动）：清掉本地订阅态，退避后重建并重订。
                 # 重建期间不跑附属维护——旧会话上的订阅/refdata 请求全部无效。
@@ -892,6 +820,111 @@ class MarketDataEnrichmentService:
                 logger.debug(f"Mktdata event loop error: {e}")
 
         logger.info("Mktdata subscription loop stopped")
+
+    def _dispatch_mktdata_event(self, event) -> None:
+        """按事件类型分派；单条消息异常不外溢到事件泵。"""
+        etype = event.eventType()
+        if etype == blpapi.Event.SUBSCRIPTION_DATA:
+            for msg in event:
+                try:
+                    self._process_mktdata_message(msg)
+                except Exception as e:
+                    logger.debug(f"Error processing mktdata message: {e}")
+        elif etype == blpapi.Event.SUBSCRIPTION_STATUS:
+            self._handle_subscription_status(event)
+        elif etype in (blpapi.Event.PARTIAL_RESPONSE, blpapi.Event.RESPONSE):
+            self._handle_refdata_response(event, etype)
+        elif etype == blpapi.Event.SESSION_STATUS:
+            self._handle_session_status(event)
+
+    def _handle_subscription_status(self, event) -> None:
+        batch_failures: list[tuple[str, str]] = []
+        batch_started: list[str] = []
+        for msg in event:
+            mtype = str(msg.messageType())
+            cid_val = (
+                str(msg.correlationIds()[0].value())
+                if msg.correlationIds()
+                else None
+            )
+            if "SubscriptionFailure" in mtype or "SubscriptionTerminated" in mtype:
+                self._record_subscription_failure(msg, cid_val, batch_failures)
+            elif "SubscriptionStarted" in mtype:
+                self._record_subscription_started(cid_val, batch_started)
+
+        if batch_started:
+            logger.info(
+                f"Mktdata subscriptions started: {len(batch_started)} "
+                f"({batch_started[:5]}{'...' if len(batch_started) > 5 else ''})"
+            )
+        if batch_failures:
+            failure_details = [(t, r) for t, r in batch_failures[:3]]
+            logger.warning(
+                f"Mktdata subscription failures: {len(batch_failures)} ({failure_details}). "
+                f"Will retry in {self._mktdata_retry_interval}s."
+            )
+
+    def _record_subscription_failure(
+        self,
+        msg,
+        cid_val: Optional[str],
+        batch_failures: list[tuple[str, str]],
+    ) -> None:
+        if cid_val:
+            self._mktdata_failed_tickers.add(cid_val)
+            self._mktdata_active_tickers.discard(cid_val)
+        reasons = _subscription_failure_reasons(msg)
+        failure_reason = "; ".join(reasons) if reasons else ""
+
+        if cid_val and _is_permanent_failure(reasons):
+            self._mktdata_permanently_failed.add(cid_val)
+            self._mktdata_failed_tickers.discard(cid_val)
+            logger.warning(
+                "[MKTDATA PERMFAIL] %s — will not retry. Falling back to //blp/refdata.",
+                cid_val,
+            )
+        batch_failures.append((cid_val or "unknown", failure_reason))
+
+    def _record_subscription_started(
+        self, cid_val: Optional[str], batch_started: list[str],
+    ) -> None:
+        if cid_val:
+            self._mktdata_active_tickers.add(cid_val)
+            self._mktdata_failed_tickers.discard(cid_val)
+        batch_started.append(cid_val or "unknown")
+
+    def _handle_refdata_response(self, event, etype) -> None:
+        completed_refdata_cids: set[str] = set()
+        for msg in event:
+            try:
+                cid = msg.correlationIds()[0] if msg.correlationIds() else None
+                cid_val = str(cid.value()) if cid else ""
+                self._dispatch_refdata_message(msg, cid_val)
+                if cid_val:
+                    completed_refdata_cids.add(cid_val)
+            except Exception as e:
+                logger.debug(f"Error processing refdata response: {e}")
+        if etype == blpapi.Event.RESPONSE:
+            self._mark_refdata_response_complete(completed_refdata_cids)
+
+    def _dispatch_refdata_message(self, msg, cid_val: str) -> None:
+        if cid_val == "__crncy_refdata__":
+            self._process_crncy_refdata_response(msg)
+        elif cid_val == "__round_lot_refdata__":
+            self._process_round_lot_refdata_response(msg)
+        elif cid_val == "__permfail_refdata__":
+            self._process_permfail_refdata_response(msg)
+        else:
+            self._process_fx_refdata_response(msg)
+
+    def _handle_session_status(self, event) -> None:
+        for msg in event:
+            mtype = str(msg.messageType())
+            if "SessionTerminated" in mtype:
+                # 不退出线程：下一轮循环会重建会话（见方法 docstring）
+                logger.error("Mktdata session terminated")
+                self._connection.mktdata_connected = False
+
 
     def _on_mktdata_session_lost(self) -> None:
         """会话丢失后清空本地订阅态，让重建后的会话重新订阅全部标的。

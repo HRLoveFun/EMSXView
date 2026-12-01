@@ -516,6 +516,204 @@ def _percentile(sorted_values: list[float], q: float) -> Optional[float]:
     return sorted_values[low] + (sorted_values[high] - sorted_values[low]) * frac
 
 
+def _new_stats() -> dict[str, Any]:
+    bucket = {"samples": 0, "both_present": 0, "matched": 0, "exact": 0, "near_match": 0}
+    return {
+        "total": 0,
+        "matched": 0,
+        "exact": 0,
+        "near": 0,
+        "both_present": 0,
+        "both_missing": 0,
+        "reasons": {},
+        "errors": 0,
+        "lag_samples": 0,
+        "max_lag": None,
+        "stale_gt_5s": 0,
+        "stale_gt_30s": 0,
+        "by_lag": {name: dict(bucket) for name in LAG_BUCKETS},
+        "by_freshness": {name: dict(bucket) for name in FRESHNESS_BUCKETS},
+        "diff_abs": [],
+        "diff_lt_1e_2": 0,
+        "span_samples": [],
+        "by_field": {},
+    }
+
+
+def _field_bucket(stats: dict[str, Any], field: str) -> dict[str, Any]:
+    return stats["by_field"].setdefault(
+        field,
+        {
+            "total": 0,
+            "both_present": 0,
+            "both_missing": 0,
+            "matched": 0,
+            "exact": 0,
+            "near_match": 0,
+            "max_lag_seconds": None,
+        },
+    )
+
+
+def _record_lag(
+    row: dict, stats: dict[str, Any], bucket: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """记录采样跨度 / 网关陈旧度，并返回该行的 lag / freshness 分桶。"""
+    span = _sampling_span_seconds(row)
+    if span is not None:
+        stats["span_samples"].append(span)
+
+    lag = _lag_seconds(row)
+    if lag is not None:
+        stats["lag_samples"] += 1
+        if stats["max_lag"] is None or lag > stats["max_lag"]:
+            stats["max_lag"] = lag
+        if lag > 5:
+            stats["stale_gt_5s"] += 1
+        if lag > 30:
+            stats["stale_gt_30s"] += 1
+        field_max = bucket["max_lag_seconds"]
+        if field_max is None or lag > field_max:
+            bucket["max_lag_seconds"] = lag
+
+    lag_bucket = stats["by_lag"][_lag_bucket_name(lag)]
+    lag_bucket["samples"] += 1
+    freshness_bucket = stats["by_freshness"][_freshness_bucket_name(lag, stats["fresh_window"])]
+    freshness_bucket["samples"] += 1
+    return lag_bucket, freshness_bucket
+
+
+def _record_match(
+    row: dict,
+    stats: dict[str, Any],
+    bucket: dict[str, Any],
+    lag_bucket: dict[str, Any],
+    freshness_bucket: dict[str, Any],
+) -> bool:
+    """处理 match 行；返回 True 表示该行已计入（无论一致或两侧缺失）。"""
+    if not row.get("match"):
+        return False
+
+    if (
+        _is_placeholder_zero(row.get("direct"))
+        or _is_placeholder_zero(row.get("gateway"))
+        or (row.get("direct") is None and row.get("gateway") is None)
+    ):
+        # 两侧都是占位 0.0 / 两侧都无值：等同两侧无值，不进一致率分母
+        stats["both_missing"] += 1
+        bucket["both_missing"] += 1
+        return True
+
+    stats["matched"] += 1
+    stats["both_present"] += 1
+    bucket["matched"] += 1
+    bucket["both_present"] += 1
+    lag_bucket["matched"] += 1
+    lag_bucket["both_present"] += 1
+    freshness_bucket["matched"] += 1
+    freshness_bucket["both_present"] += 1
+    if row.get("direct") == row.get("gateway"):
+        stats["exact"] += 1
+        bucket["exact"] += 1
+        lag_bucket["exact"] += 1
+        freshness_bucket["exact"] += 1
+    else:
+        stats["near"] += 1
+        bucket["near_match"] += 1
+        lag_bucket["near_match"] += 1
+        freshness_bucket["near_match"] += 1
+    return True
+
+
+def _record_mismatch(
+    row: dict,
+    stats: dict[str, Any],
+    bucket: dict[str, Any],
+    lag_bucket: dict[str, Any],
+    freshness_bucket: dict[str, Any],
+) -> None:
+    """记录 missing 归因或「两侧都有值但不同」的分歧量级。"""
+    reason = row.get("reason")
+    if reason in MISSING_REASONS:
+        reasons = stats["reasons"]
+        reasons[reason] = reasons.get(reason, 0) + 1
+        return
+
+    stats["both_present"] += 1
+    bucket["both_present"] += 1
+    lag_bucket["both_present"] += 1
+    freshness_bucket["both_present"] += 1
+    key = str(reason or "value_diff")
+    reasons = stats["reasons"]
+    reasons[key] = reasons.get(key, 0) + 1
+
+    # 分歧量级：只对「两侧都有值但不同」的样本统计（缺失类不进）
+    rel_diff = row.get("rel_diff")
+    if isinstance(rel_diff, (int, float)):
+        value = abs(float(rel_diff))
+        stats["diff_abs"].append(value)
+        if value < 1e-2:
+            stats["diff_lt_1e_2"] += 1
+
+
+def _with_rates(bucket: dict[str, Any]) -> dict[str, Any]:
+    present = bucket["both_present"]
+    return {
+        **bucket,
+        "match_rate": (bucket["matched"] / present) if present else None,
+        "exact_rate": (bucket["exact"] / present) if present else None,
+    }
+
+
+def _build_summary(stats: dict[str, Any], fresh_window_seconds: float) -> dict[str, Any]:
+    both_present = stats["both_present"]
+    span_samples = stats["span_samples"]
+    diff_abs = stats["diff_abs"]
+    return {
+        "samples": stats["total"],
+        "matched": stats["matched"],
+        "exact": stats["exact"],
+        "near_match": stats["near"],
+        "both_present": both_present,
+        "both_missing": stats["both_missing"],
+        "match_rate": (stats["matched"] / both_present) if both_present else None,
+        "exact_rate": (stats["exact"] / both_present) if both_present else None,
+        "reasons": stats["reasons"],
+        "errors": stats["errors"],
+        "gateway_lag": {
+            "samples": stats["lag_samples"],
+            "max_seconds": stats["max_lag"],
+            "stale_gt_5s": stats["stale_gt_5s"],
+            "stale_gt_30s": stats["stale_gt_30s"],
+        },
+        # 本轮取数跨度（直连快照 → 网关快照取完），用于判断时点差是否被采样放大
+        "sampling_span": {
+            "samples": len(span_samples),
+            "p50_seconds": _percentile(sorted(span_samples), 0.5) if span_samples else None,
+            "p90_seconds": _percentile(sorted(span_samples), 0.9) if span_samples else None,
+            "max_seconds": max(span_samples) if span_samples else None,
+        },
+        "by_lag": {name: _with_rates(bucket) for name, bucket in stats["by_lag"].items()},
+        # 网关值是否新鲜：只有 fresh 分层的样本能用来判「网关算得对不对」
+        "fresh_window_seconds": float(fresh_window_seconds),
+        "by_freshness": {
+            name: _with_rates(bucket) for name, bucket in stats["by_freshness"].items()
+        },
+        "value_diff": {
+            "samples": len(diff_abs),
+            "abs_rel_diff_p50": _percentile(sorted(diff_abs), 0.5) if diff_abs else None,
+            "abs_rel_diff_p90": _percentile(sorted(diff_abs), 0.9) if diff_abs else None,
+            "abs_rel_diff_p99": _percentile(sorted(diff_abs), 0.99) if diff_abs else None,
+            "abs_rel_diff_max": max(diff_abs) if diff_abs else None,
+            "lt_1e_2": stats["diff_lt_1e_2"],
+        },
+        "by_field": {
+            name: _with_rates(bucket)
+            for name, bucket in sorted(stats["by_field"].items())
+        },
+    }
+
+
 def summarize(
     rows: Iterable[dict], *, fresh_window_seconds: float = DEFAULT_FRESH_WINDOW_SECONDS
 ) -> dict[str, Any]:
@@ -567,181 +765,21 @@ def summarize(
     开盘前 Bloomberg 给 `0.0` 占位，旧实现把它当有效值参与数值比较，记成
     `value_diff`；现在按无值归因，不污染「两侧算得不一样」的分母。
     """
-    total = 0
-    matched = 0
-    exact = 0
-    near = 0
-    both_present = 0
-    both_missing = 0
-    reasons: dict[str, int] = {}
-    errors = 0
-    lag_samples = 0
-    max_lag: Optional[float] = None
-    stale_gt_5s = 0
-    stale_gt_30s = 0
-    by_lag = {
-        name: {"samples": 0, "both_present": 0, "matched": 0, "exact": 0, "near_match": 0}
-        for name in LAG_BUCKETS
-    }
-    by_freshness = {
-        name: {"samples": 0, "both_present": 0, "matched": 0, "exact": 0, "near_match": 0}
-        for name in FRESHNESS_BUCKETS
-    }
-    diff_abs: list[float] = []
-    diff_lt_1e_2 = 0
-    span_samples: list[float] = []
-    by_field: dict[str, dict[str, Any]] = {}
+    stats = _new_stats()
+    stats["fresh_window"] = fresh_window_seconds
     for row in rows:
         if row.get("field") is None:
-            errors += 1
+            stats["errors"] += 1
             continue
-        total += 1
-        field = str(row.get("field"))
-        bucket = by_field.setdefault(
-            field,
-            {
-                "total": 0,
-                "both_present": 0,
-                "both_missing": 0,
-                "matched": 0,
-                "exact": 0,
-                "near_match": 0,
-                "max_lag_seconds": None,
-            },
-        )
+        stats["total"] += 1
+        bucket = _field_bucket(stats, str(row.get("field")))
         bucket["total"] += 1
-        span = _sampling_span_seconds(row)
-        if span is not None:
-            span_samples.append(span)
-        # 网关值陈旧度：recv_ts 距离本轮采样时刻有多久（旧格式行无此字段，跳过）
-        lag = _lag_seconds(row)
-        if lag is not None:
-            lag_samples += 1
-            if max_lag is None or lag > max_lag:
-                max_lag = lag
-            if lag > 5:
-                stale_gt_5s += 1
-            if lag > 30:
-                stale_gt_30s += 1
-            field_max = bucket["max_lag_seconds"]
-            if field_max is None or lag > field_max:
-                bucket["max_lag_seconds"] = lag
-        lag_bucket = by_lag[_lag_bucket_name(lag)]
-        lag_bucket["samples"] += 1
-        freshness_bucket = by_freshness[_freshness_bucket_name(lag, fresh_window_seconds)]
-        freshness_bucket["samples"] += 1
-        reason = row.get("reason")
-        if row.get("match"):
-            if _is_placeholder_zero(row.get("direct")) or _is_placeholder_zero(row.get("gateway")):
-                # 两侧都是占位 0.0：等同两侧无值，不进一致率分母
-                both_missing += 1
-                bucket["both_missing"] += 1
-                continue
-            if row.get("direct") is None and row.get("gateway") is None:
-                both_missing += 1
-                bucket["both_missing"] += 1
-                continue
-            matched += 1
-            both_present += 1
-            bucket["matched"] += 1
-            bucket["both_present"] += 1
-            lag_bucket["matched"] += 1
-            lag_bucket["both_present"] += 1
-            freshness_bucket["matched"] += 1
-            freshness_bucket["both_present"] += 1
-            if row.get("direct") == row.get("gateway"):
-                exact += 1
-                bucket["exact"] += 1
-                lag_bucket["exact"] += 1
-                freshness_bucket["exact"] += 1
-            else:
-                near += 1
-                bucket["near_match"] += 1
-                lag_bucket["near_match"] += 1
-                freshness_bucket["near_match"] += 1
+        lag_bucket, freshness_bucket = _record_lag(row, stats, bucket)
+        if _record_match(row, stats, bucket, lag_bucket, freshness_bucket):
             continue
-        if reason in MISSING_REASONS:
-            reasons[reason] = reasons.get(reason, 0) + 1
-            continue
-        both_present += 1
-        bucket["both_present"] += 1
-        lag_bucket["both_present"] += 1
-        freshness_bucket["both_present"] += 1
-        reasons[str(reason or "value_diff")] = reasons.get(str(reason or "value_diff"), 0) + 1
-        # 分歧量级：只对「两侧都有值但不同」的样本统计（缺失类不进）
-        rel_diff = row.get("rel_diff")
-        if isinstance(rel_diff, (int, float)):
-            value = abs(float(rel_diff))
-            diff_abs.append(value)
-            if value < 1e-2:
-                diff_lt_1e_2 += 1
-    return {
-        "samples": total,
-        "matched": matched,
-        "exact": exact,
-        "near_match": near,
-        "both_present": both_present,
-        "both_missing": both_missing,
-        "match_rate": (matched / both_present) if both_present else None,
-        "exact_rate": (exact / both_present) if both_present else None,
-        "reasons": reasons,
-        "errors": errors,
-        "gateway_lag": {
-            "samples": lag_samples,
-            "max_seconds": max_lag,
-            "stale_gt_5s": stale_gt_5s,
-            "stale_gt_30s": stale_gt_30s,
-        },
-        # 本轮取数跨度（直连快照 → 网关快照取完），用于判断时点差是否被采样放大
-        "sampling_span": {
-            "samples": len(span_samples),
-            "p50_seconds": _percentile(sorted(span_samples), 0.5) if span_samples else None,
-            "p90_seconds": _percentile(sorted(span_samples), 0.9) if span_samples else None,
-            "max_seconds": max(span_samples) if span_samples else None,
-        },
-        "by_lag": {
-            name: {
-                **lag_bucket,
-                "match_rate": (lag_bucket["matched"] / lag_bucket["both_present"])
-                if lag_bucket["both_present"]
-                else None,
-                "exact_rate": (lag_bucket["exact"] / lag_bucket["both_present"])
-                if lag_bucket["both_present"]
-                else None,
-            }
-            for name, lag_bucket in by_lag.items()
-        },
-        # 网关值是否新鲜：只有 fresh 分层的样本能用来判「网关算得对不对」
-        "fresh_window_seconds": float(fresh_window_seconds),
-        "by_freshness": {
-            name: {
-                **freshness_bucket,
-                "match_rate": (freshness_bucket["matched"] / freshness_bucket["both_present"])
-                if freshness_bucket["both_present"]
-                else None,
-                "exact_rate": (freshness_bucket["exact"] / freshness_bucket["both_present"])
-                if freshness_bucket["both_present"]
-                else None,
-            }
-            for name, freshness_bucket in by_freshness.items()
-        },
-        "value_diff": {
-            "samples": len(diff_abs),
-            "abs_rel_diff_p50": _percentile(sorted(diff_abs), 0.5) if diff_abs else None,
-            "abs_rel_diff_p90": _percentile(sorted(diff_abs), 0.9) if diff_abs else None,
-            "abs_rel_diff_p99": _percentile(sorted(diff_abs), 0.99) if diff_abs else None,
-            "abs_rel_diff_max": max(diff_abs) if diff_abs else None,
-            "lt_1e_2": diff_lt_1e_2,
-        },
-        "by_field": {
-            name: {
-                **bucket,
-                "match_rate": (bucket["matched"] / bucket["both_present"]) if bucket["both_present"] else None,
-                "exact_rate": (bucket["exact"] / bucket["both_present"]) if bucket["both_present"] else None,
-            }
-            for name, bucket in sorted(by_field.items())
-        },
-    }
+        _record_mismatch(row, stats, bucket, lag_bucket, freshness_bucket)
+
+    return _build_summary(stats, fresh_window_seconds)
 
 
 class ShadowRunner:
