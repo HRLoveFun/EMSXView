@@ -18,8 +18,8 @@
 ### 执行（Agent，worktree 内）
 
 4. **读**：确认当前分支（`git branch --show-current`）；按 `AGENTS.md` 文档地图的「何时读」列取文档（开工前至少读：本文件、`plan.md`、`docs/spec/project-structure.md`、`.codebuddy/rules/module-boundary.md`）；读 `plan.md` 全文，以及 `dl-specs.md` 中目标条目和它依赖的条目。
-5. **写子规格（G1）**：新建 `specs/<feature-id>/plan.md`，沿用 030–048 的单文件写法。抬头写父计划（本伞计划的 DL-xx）、分支与依赖；正文分问题、方案（P2 三栏）、范围锁、验收（P4）四节。三栏与验收取自 `dl-specs.md` 条目，只细化到文件与函数，不扩范围。写完先停下等用户确认；发现条目本身有错或有缺口时也停下报告，计划修订单独走 docs PR，不夹带在实现 PR 里。子规格不走 `/speckit.specify`：它会另生成 spec.md，其建分支钩子也会与 worktree 已有的分支冲突。
-6. **实施（G2）**：只改范围锁内的文件；新能力默认关闭，开关在 Config 声明（宪法 IV）；测试按「检验方法」写；夹具只用虚构或脱敏数据（公开仓库）。单 PR 建议 ≤200 行 diff，超出时拆成多个子编号，各自一个 PR。
+5. **写子规格（G1）**：新建 `specs/<feature-id>/plan.md`，沿用 030–048 的单文件写法。抬头写父计划（本伞计划的 DL-xx）、分支与依赖；正文分问题、方案（P2 三栏）、范围锁、验收（P4）四节。三栏与验收取自 `dl-specs.md` 条目，只细化到文件与函数，不扩范围。写完先停下等用户确认；发现条目本身有错或有缺口时也停下报告，计划修订单独走 docs PR，不夹带在实现 PR 里。子规格不套用自动化 spec 生成命令：它会另生成 spec.md，其建分支钩子也会与 worktree 已有的分支冲突。
+6. **实施（G2）**：只改范围锁内的文件；新能力默认关闭，开关在 Config 声明（配置即契约，ADR-0012）；测试按「检验方法」写；夹具只用虚构或脱敏数据（公开仓库）。单 PR 建议 ≤200 行 diff，超出时拆成多个子编号，各自一个 PR。
 7. **交付（G3）**：`wt-sync.ps1` 同步并跑相关测试，压成一个提交（同文 §4.8），push 后开 PR。标题形如 `feat: <摘要> (057-DL-01/058)`，描述逐条对照「检验方法」给证据。同一 PR 内把状态总览该行改为「已完成」并填子编号；squash 合并的提交标题会带上 PR 号，用 `git log --oneline --grep "057-DL-01"` 可查。几个并行 PR 都改状态表时，后合并的那个 rebase 会在相邻行冲突，两边都保留即可。合并后用户在主工作树运行 `wt-finish.ps1 <feature-id> -DeleteBranch`。
 8. **管道侧条目**：标「管道仓库实施」的条目在 EMSXDataPipeline 仓库按其规范实施；本仓库只做契约镜像、只读适配器与复验，并在管道改动后同步 `docs/EMSXDataPipeline-TECHNICAL_GUIDE.md` 副本。
 

@@ -280,7 +280,7 @@ rg "Assert-ProjectRootValid|Find-EmsxviewRoot" scripts/deploy/  # 应至少出�
 ```
 
 **修复**:
-1. **单一信息源**：项目根放 `.emsxview-root` marker 文件，启动器通过 `Find-EmsxviewRoot` 向上查找 marker（参考 `.specify/scripts/powershell/common.ps1` 的 `Find-SpecifyRoot` 同型模式）
+1. **单一信息源**：项目根放 `.emsxview-root` marker 文件，启动器通过 `Find-EmsxviewRoot` 向上查找 marker（同型实现见 `scripts/devtools/wt-common.ps1` 与 `scripts/deploy/launch-emsxview.ps1`）
 2. **fail-fast 自检**：算出项目根后立即断言 `frontend\package.json`、`backend\api\main.py`、`.emsxview-root` 存在，错路径毫秒级 throw，禁止 120s 超时
 3. **跨宿主陷阱消除**：VBS 削到 < 30 行 thin wrapper，只负责"隐藏窗口 + 调起 PowerShell"，**VBS 内零业务逻辑、零路径深度计算**
 4. **marker 兜底**：marker 丢失时回退到 `$PSScriptRoot\..\..` 仍经自检，保持向后兼容
