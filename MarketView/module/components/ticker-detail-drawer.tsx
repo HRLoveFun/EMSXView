@@ -59,7 +59,7 @@ function useTickIndexes(count: number): number[] {
 }
 
 /** 累计量 / 累计量占比：两张折线图共用一份对齐数据（每桶一个点）。 */
-export function cumulativeSeries(detail: TickerDetailPayload) {
+function cumulativeSeries(detail: TickerDetailPayload) {
   return detail.buckets.map((bucket, index) => {
     const prev = detail.prev_buckets[index];
     return {
@@ -73,7 +73,7 @@ export function cumulativeSeries(detail: TickerDetailPayload) {
   });
 }
 
-export function CumulativeChart({
+function CumulativeChart({
   data,
   dataKeyToday,
   dataKeyPrev,

@@ -80,7 +80,7 @@ export function ScorecardTable({
   );
 }
 
-export function CohortRow({
+function CohortRow({
   cohort,
   config,
   cohortDimension,

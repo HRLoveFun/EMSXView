@@ -81,7 +81,7 @@ export function DimensionPanel({ block }: { block: EvaluationDimensionBlock }) {
   );
 }
 
-export function GroupRow({ row }: { row: EvaluationGroupRow }) {
+function GroupRow({ row }: { row: EvaluationGroupRow }) {
   const stratified = row.vs_others;
   const primary = row.tests['t-test'];
   return (
@@ -105,7 +105,7 @@ export function GroupRow({ row }: { row: EvaluationGroupRow }) {
   );
 }
 
-export function DimensionNotes({ block }: { block: EvaluationDimensionBlock }) {
+function DimensionNotes({ block }: { block: EvaluationDimensionBlock }) {
   const { stratification, highlights } = block;
   const alerts = [...(highlights.alerts ?? []), ...(stratification.alerts ?? [])];
   return (
