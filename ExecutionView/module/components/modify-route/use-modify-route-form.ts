@@ -45,10 +45,15 @@ function initialFromRoute(route: Route | null): ModifyRouteFormInitial {
  */
 export function useModifyRouteForm(route: Route | null) {
   const initial = initialFromRoute(route);
-  const [values, setValues] = useState<ModifyRouteFormValues>(() => {
-    const { broker: _broker, ...rest } = initial;
-    return rest;
-  });
+  const [values, setValues] = useState<ModifyRouteFormValues>(() => ({
+    amount: initial.amount,
+    orderType: initial.orderType,
+    limitPrice: initial.limitPrice,
+    stopPrice: initial.stopPrice,
+    tif: initial.tif,
+    strategy: initial.strategy,
+    notes: initial.notes,
+  }));
 
   const setField = useCallback(
     <K extends keyof ModifyRouteFormValues>(key: K, value: ModifyRouteFormValues[K]) =>
