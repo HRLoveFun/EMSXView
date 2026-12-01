@@ -194,7 +194,7 @@ EMSXView/
 │   │   ├── session.py                 # ExchangeSessionAdapter（会话注册表）
 │   │   ├── monitor.py                 # MarketMonitorAdapter（监控台聚合）
 │   │   └── tca_bridge.py              # TCA service DI + daily summary reader
-│   └── contracts/                      # Cross-module data contracts（实际文件，2026-09-11 核实）
+│   └── contracts/                      # Cross-module data contracts（实际文件，2026-12-01 核实）
 │       ├── __init__.py
 │       ├── handoff_contracts.py
 │       ├── execution_contracts.py
@@ -207,7 +207,6 @@ EMSXView/
 │       ├── exchange_session_contracts.py / monitor_contracts.py
 │       ├── gateway_contracts.py / gateway_schema.json
 │       ├── order_split.py / param_strategy.py / routing_decision.py / strategy_registry.py
-│       ├── data_access.py
 │       ├── db_constants.py
 │       ├── protocols.py
 │       ├── tca_service_protocol.py

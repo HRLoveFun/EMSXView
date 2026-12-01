@@ -1,8 +1,8 @@
-"""文档结构与地图对账（七项）。
+"""文档结构与地图对账（八项）。
 
 只查能机械对账的部分：地图路径是否存在、`.md` 是否被地图覆盖、被索引文档有无
-元信息头、状态枚举与证据列、相对链接是否可解析、已失效说法是否回流。
-**不评价**「写得好不好」。
+元信息头、状态枚举与证据列、相对链接是否可解析、已失效说法是否回流、契约文件
+清单是否与目录一致。**不评价**「写得好不好」。
 
 检测项与失败级别:
 1. AGENTS.md 存在且 docmap 块有数据行                                   [FAIL]
@@ -12,6 +12,7 @@
 5. 状态源表格的状态值合法，`已完成` 行证据列非空                         [FAIL]
 6. 被地图覆盖的文档内，相对链接目标存在（豁免区不查）                    [WARN]
 7. 被地图覆盖的文档不再出现已失效术语（ADR 正文与归档件除外）             [WARN]
+8. `platform_data/contracts/` 与文档清单双向一致                        [FAIL]
 
 执行:
   python scripts/doc_check.py            # 审计；退出码 0 通过（WARN 不计失败）
@@ -78,6 +79,12 @@ FORBIDDEN_SKIP_PREFIXES = ("docs/archive/", "docs/spec/adr/")
 LINK_SKIP_PREFIXES = ("docs/archive/",)
 # 锚点校验跳过第三方导入文档（目录锚点按原样保留，不属本仓库维护范围）
 ANCHOR_SKIP_PREFIXES = ("docs/api/",)
+
+# 检查 8：契约目录 vs 文档清单（两份文档的并集必须完整覆盖目录内 .py）
+CONTRACTS_DIR = "platform_data/contracts"
+CONTRACTS_TREE_DOC = "docs/spec/project-structure.md"
+CONTRACTS_TABLE_DOC = "docs/spec/module-api-contracts.md"
+CONTRACT_PY_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*\.py)")
 
 
 class Report:
@@ -329,6 +336,8 @@ def check_links(report: Report, root: Path, files: list[str]) -> None:
 
 def _slugs(path: Path) -> set[str]:
     """标题 → GitHub 风格锚点集合（小写、去标点、空格转 -，保留中英文与数字）。"""
+    if len(_SLUG_CACHE) >= 512:
+        _SLUG_CACHE.clear()
     cached = _SLUG_CACHE.get(path)
     if cached is not None:
         return cached
@@ -404,6 +413,63 @@ def check_forbidden_terms(report: Report, root: Path, files: list[str]) -> None:
         report.warnf(f"检查 7：另有 {len(hits) - 5} 处（只列前 5 处）")
 
 
+def _contract_refs(root: Path) -> set[str]:
+    """文档中登记的契约文件名：目录树块 + 契约表格首列（排除注释里的历史文件名）。"""
+    refs: set[str] = set()
+
+    tree = root / CONTRACTS_TREE_DOC
+    if tree.is_file():
+        lines = tree.read_text(encoding="utf-8", errors="ignore").splitlines()
+        start = next(
+            (
+                index for index, line in enumerate(lines)
+                if "contracts/" in line and line.startswith("│")
+            ),
+            None,
+        )
+        if start is not None:
+            for line in lines[start + 1:]:
+                if not line.startswith("│"):
+                    break
+                refs.update(CONTRACT_PY_RE.findall(line.split("#", 1)[0]))
+
+    table = root / CONTRACTS_TABLE_DOC
+    if table.is_file():
+        text = table.read_text(encoding="utf-8", errors="ignore")
+        if "## 跨域数据契约" in text:
+            section = text.split("## 跨域数据契约", 1)[1].split("\n## ", 1)[0]
+            for line in section.splitlines():
+                cells = split_row(line)
+                if cells:
+                    refs.update(CONTRACT_PY_RE.findall(cells[0]))
+    return refs
+
+
+def check_contracts(report: Report, root: Path) -> None:
+    """契约目录与文档清单双向一致：无失效引用、无未登记文件。"""
+    directory = root / CONTRACTS_DIR
+    if not directory.is_dir():
+        report.warnf(f"检查 8：找不到契约目录 {CONTRACTS_DIR}")
+        return
+    actual = {path.name for path in directory.glob("*.py")}
+    refs = _contract_refs(root)
+    missing = sorted(refs - actual)
+    undocumented = sorted(actual - refs)
+    if missing:
+        for name in missing[:5]:
+            report.bad(f"检查 8：文档引用了不存在的契约文件：{name}")
+        if len(missing) > 5:
+            report.bad(f"检查 8：另有 {len(missing) - 5} 个失效引用")
+        return
+    if undocumented:
+        for name in undocumented[:5]:
+            report.bad(f"检查 8：契约文件未进入文档清单：{name}")
+        if len(undocumented) > 5:
+            report.bad(f"检查 8：另有 {len(undocumented) - 5} 个未登记文件")
+        return
+    report.ok(f"检查 8：契约清单与目录双向一致（{len(actual)} 个 .py）")
+
+
 def main(argv: list[str]) -> int:
     root = REPO_ROOT
     strict = "--strict" in argv
@@ -438,6 +504,8 @@ def main(argv: list[str]) -> int:
         check_status(report, root, paths)
         check_links(report, root, covered)
         check_forbidden_terms(report, root, covered)
+
+    check_contracts(report, root)
 
     print("")
     print(f"—— 汇总：{report.fail} 项 FAIL，{report.warn} 项 WARN ——")

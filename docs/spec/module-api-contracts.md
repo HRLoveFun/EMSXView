@@ -320,7 +320,7 @@
 
 ## 跨域数据契约（`platform_data/contracts/`）
 
-实际文件清单（2026-09-11 逐文件核实）：
+实际文件清单（2026-12-01 逐文件核实）：
 
 | 文件 | 内容 |
 |---|---|
@@ -329,8 +329,21 @@
 | `execution_contracts.py` | `ExecutionHistoryFillRow`, `ExecutionHistoryOrderSummaryRow`, `ExecutionHistoryRouteSummaryRow` 等 |
 | `handoff_contracts.py` | `HandoffMetadata`, `ExecutionCandidateHandoff`, `ExecutionPostTradeHandoff`, `BrokerStrategyRecommendation` |
 | `intraday_contracts.py` | 日内特征契约（bucket 选项/上限等常量） |
+| `intraday_store_contracts.py` | 盘中库表/列契约 |
+| `monitor_contracts.py` | MarketView 监控台契约 |
+| `order_intent_contracts.py` | 订单意图与 EMSX 导出行契约 |
+| `access_policy.py` | 准入白名单契约（纯数据 + 纯函数） |
+| `algo_params.py` | 算法参数合规契约 |
+| `algo_taxonomy.py` | 算法族分类与意图映射契约 |
+| `broker_param_fields.py` | 券商参数字段注册表 |
+| `broker_score.py` | `BrokerScoreSnapshot` 分项契约 |
+| `exchange_session_contracts.py` | 交易所会话注册表契约 |
+| `gateway_contracts.py` | 行情/参考数据网关契约 |
+| `order_split.py` | 订单拆单与合规契约 |
+| `param_strategy.py` | 参数策略契约 |
+| `routing_decision.py` | 路由决策日志契约 |
+| `strategy_registry.py` | 算法策略参数注册表与外部白名单 |
 | `db_constants.py` | 库常量定义 |
-| `data_access.py` | 数据访问契约 |
 | `protocols.py` | `ConnectionManagerProtocol`, `ConfigProtocol`（数据访问层集成协议，实现见 `data_access/`） |
 | `tca_service_protocol.py` | TCA 查询服务协议 |
 | `boundary_registry.py` | 模块边界注册 |

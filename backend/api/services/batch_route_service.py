@@ -5,8 +5,8 @@ Centralises:
   - Trader-ownership and status guards via existing ``route_service``
   - Concurrent blpapi submission bounded by ``settings.BATCH_CONCURRENCY``
     (the bloomberg adapter still serialises EMSX requests via
-    ``_request_locks[]`` internally, so real throughput is empirical — see
-    docs/knowledge/metrics.md for the live observation entry)
+    ``_request_locks[]`` internally, so real throughput is empirical — observe
+    it in the backend service log)
   - NDJSON streaming of per-item results, yielded as each completes
 
 Two public entry points:

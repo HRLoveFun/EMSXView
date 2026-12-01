@@ -44,9 +44,24 @@ _proposals: dict[int, dict] = {}
 _next_plan_id = 1
 _next_proposal_id = 1
 
-# per-proposal 确认锁 (S3/032)：保证 check→submit→update 的原子性；
-# 随 proposal 生命周期保留，不做 pop 清理（避免新建锁竞态）
+# per-proposal 确认锁 (S3/032)：保证 check→submit→update 的原子性。
+# 终态时清理；另设上限兜底，避免长期运行后无限累积。
 _confirm_locks: dict[int, asyncio.Lock] = {}
+_MAX_CONFIRM_LOCKS = 2048
+
+
+def _confirm_lock(proposal_id: int) -> asyncio.Lock:
+    """取（或创建）单个建议的确认锁；超上限时回收未持有的旧锁。"""
+    lock = _confirm_locks.get(proposal_id)
+    if lock is not None:
+        return lock
+    if len(_confirm_locks) >= _MAX_CONFIRM_LOCKS:
+        for key, candidate in list(_confirm_locks.items()):
+            if key != proposal_id and not candidate.locked():
+                _confirm_locks.pop(key, None)
+                if len(_confirm_locks) < _MAX_CONFIRM_LOCKS:
+                    break
+    return _confirm_locks.setdefault(proposal_id, asyncio.Lock())
 
 
 def _now() -> str:
@@ -599,7 +614,7 @@ async def confirm_proposal(
     不可重发，人工核对后经 /resolve 解除。并发幂等由 per-proposal 锁
     保证（随 proposal 生命周期保留，不 pop）。
     """
-    lock = _confirm_locks.setdefault(proposal_id, asyncio.Lock())
+    lock = _confirm_lock(proposal_id)
     async with lock:
         proposal = _proposals.get(proposal_id)
         if proposal is None:
@@ -752,7 +767,7 @@ async def batch_confirm_proposals(
                 failed += 1
                 continue
             # 与单笔确认共用 per-proposal 锁，防止批量与单笔并发竞态
-            lock = _confirm_locks.setdefault(pid, asyncio.Lock())
+            lock = _confirm_lock(pid)
             async with lock:
                 item_cid = uuid4().hex
 
@@ -850,6 +865,7 @@ async def resolve_proposal(
             proposal_id, status="SUBMITTED", route_id=proposal.get("route_id"),
             confirmed_at=now, submitted_at=now,
         )
+        _confirm_locks.pop(proposal_id, None)
         return ApiResponse(
             success=True,
             message=f"Proposal {proposal_id} resolved as SUBMITTED (manual review)",
@@ -858,6 +874,7 @@ async def resolve_proposal(
     proposal["status"] = "REJECTED"
     proposal["updated_at"] = now
     await _persist_proposal_result(proposal_id, status="REJECTED", confirmed_at=now)
+    _confirm_locks.pop(proposal_id, None)
     return ApiResponse(success=True, message=f"Proposal {proposal_id} resolved as REJECTED (manual review)")
 
 
@@ -876,4 +893,5 @@ async def reject_proposal(proposal_id: int, user: dict = Depends(require_permiss
     proposal["updated_at"] = _now()
     # write-through (S8/038)：拒绝状态落库
     await _persist_proposal_result(proposal_id, status="REJECTED", confirmed_at=proposal["updated_at"])
+    _confirm_locks.pop(proposal_id, None)
     return ApiResponse(success=True, message=f"Proposal {proposal_id} rejected")

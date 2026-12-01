@@ -171,6 +171,8 @@ def _detect_forwarding_wrappers(ctx: ScanContext,
         if tree is None:
             continue
         for func in iter_functions(tree):
+            if (rel, func.name) in config.OE02_WRAPPER_EXEMPT:
+                continue
             if _is_forwarding_wrapper(func) and call_counts.get(func.name, 0) == 1:
                 findings.append(_finding(
                     rel, func, Severity.MEDIUM,

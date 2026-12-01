@@ -41,6 +41,26 @@ router = APIRouter(tags=["Executions"])
 
 _parent_id_counter = 0
 _parent_store: dict[int, object] = {}
+# MOCK 回退态的内存上界：仅淘汰不在调度器 registry 的旧父单（演示态兜底）。
+_MAX_TRACKED_PARENTS = 512
+
+
+def _remember_parent(parent: object, *, evict: bool = True) -> None:
+    """记录父单；超过上界时回收非活跃父单及其切片。"""
+    parent_id = getattr(parent, "id", None)
+    if parent_id is None:
+        return
+    _parent_store[parent_id] = parent
+    if not evict or len(_parent_store) <= _MAX_TRACKED_PARENTS:
+        return
+    active = set(list_active_parent_ids())
+    for pid in list(_parent_store):
+        if pid in active or pid == parent_id:
+            continue
+        _parent_store.pop(pid, None)
+        _slices_store.pop(pid, None)
+        if len(_parent_store) <= _MAX_TRACKED_PARENTS:
+            break
 
 # 切片存储 (S5/035)：模块级、按 parent_id 分桶——此前切片存在
 # _MockParentChildRepo 实例本地列表中，查询端点每次新建 repo 实例，
@@ -139,7 +159,7 @@ async def persist_parent(parent: ParentModel) -> bool:
     db_parent = await provider.run_parent_child_op("create_parent", parent)
     if db_parent is not None and getattr(db_parent, "id", None):
         parent.id = db_parent.id
-        _parent_store[parent.id] = parent
+        _remember_parent(parent)
         return True
     logger.warning("Parent execution persist failed — falling back to in-memory id")
     return False
@@ -158,7 +178,7 @@ async def restore_active_executions() -> int:
         return 0
     restored = 0
     for p in parents:
-        _parent_store[p.id] = p
+        _remember_parent(p, evict=False)
         slices = await provider.run_parent_child_op("list_slices_for_parent", p.id) or []
         bucket = _slices_store.setdefault(p.id, [])
         bucket.extend(slices)
@@ -253,7 +273,7 @@ async def create_parent_execution(
         status="PENDING",
     )
 
-    _parent_store[parent.id] = parent
+    _remember_parent(parent)
 
     # S9/039：持久化可用时父单先落库取 DB 主键（恢复/幂等锚点），
     # 并切换 DB-backed repo；不可用时回退 MOCK（内存态，重启即失）
