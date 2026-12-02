@@ -33,6 +33,9 @@ from platform_data.contracts.monitor_contracts import (
 # 价格分档默认数量（12 档在 8pt 图内仍可辨；行详情按票面价格跨度自适应见 _price_bins）
 DEFAULT_PRICE_BINS = 12
 
+# 用于区分「未传入预取结果」与「预取结果明确为 None」。
+_UNSET = object()
+
 
 def _bucket_label(timestamp: str, bucket_minutes: int) -> str | None:
     """'09:35:20' → '09:30'（按桶宽向下取整）；非法输入返回 None。"""
@@ -183,26 +186,205 @@ class MarketMonitorAdapter:
 
     # ── 监控行 ──────────────────────────────────────────────────────────────
 
+    # ── 批量取数（全池一次 SQL，避免 N+1 连接）─────────────────────────────
+
+    @staticmethod
+    def _chunks(items: list[str], size: int = 500):
+        for index in range(0, len(items), size):
+            yield items[index:index + size]
+
+    def _batch_day_aggregates(
+        self, conn, tickers: list[str], trade_date: str,
+    ) -> dict[str, dict]:
+        """One grouped query + one first/last CTE per ticker chunk."""
+        result: dict[str, dict] = {}
+        for chunk in self._chunks(tickers):
+            placeholders = ",".join("?" * len(chunk))
+            rows = conn.execute(
+                f"SELECT equ_ticker, COUNT(*), MIN(mkt_timestamp), MAX(mkt_timestamp), "
+                f"SUM(volume), MAX(high), MIN(low) FROM {RAW_BDIB_TABLE} "
+                f"WHERE order_as_of_date = ? AND equ_ticker IN ({placeholders}) "
+                f"GROUP BY equ_ticker",
+                [trade_date, *chunk],
+            ).fetchall()
+            for row in rows:
+                result[str(row[0])] = {
+                    "bar_count": int(row[1] or 0),
+                    "first_bar_time": str(row[2]) if row[2] else None,
+                    "last_bar_time": str(row[3]) if row[3] else None,
+                    "total_volume": float(row[4] or 0.0),
+                    "high": float(row[5]) if row[5] is not None else None,
+                    "low": float(row[6]) if row[6] is not None else None,
+                    "open": None,
+                    "last": None,
+                }
+            # PK lookups on (equ_ticker, order_as_of_date, mkt_timestamp) are
+            # ~20µs each; a CTE self-join over the 8GB table was 0.4s+ and
+            # could pick a bad plan.
+            for ticker, item in result.items():
+                first_ts = item["first_bar_time"]
+                last_ts = item["last_bar_time"]
+                if not first_ts:
+                    continue
+                edges = conn.execute(
+                    f"SELECT mkt_timestamp, open, close FROM {RAW_BDIB_TABLE} "
+                    f"WHERE equ_ticker = ? AND order_as_of_date = ? "
+                    f"AND mkt_timestamp IN (?, ?)",
+                    (ticker, trade_date, first_ts, last_ts),
+                ).fetchall()
+                for timestamp, open_, close_ in edges:
+                    if str(timestamp) == first_ts:
+                        item["open"] = float(open_) if open_ is not None else None
+                    if str(timestamp) == last_ts:
+                        item["last"] = float(close_) if close_ is not None else None
+        return result
+
+    def _batch_summaries(
+        self, conn, tickers: list[str], trade_date: str | None,
+    ) -> dict[str, dict]:
+        result: dict[str, dict] = {}
+        for chunk in self._chunks(tickers):
+            placeholders = ",".join("?" * len(chunk))
+            date_filter = "AND trade_date <= ?" if trade_date else ""
+            params = [*chunk, trade_date] if trade_date else [*chunk]
+            rows = conn.execute(
+                f"""
+                WITH ranked AS (
+                    SELECT equ_ticker, trade_date, daily_close, total_volume,
+                           adv_5d, adv_20d, daily_volatility, intraday_volatility,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY equ_ticker ORDER BY trade_date DESC
+                           ) AS rn
+                    FROM {BDIB_DAILY_SUMMARY_TABLE}
+                    WHERE equ_ticker IN ({placeholders}) {date_filter}
+                )
+                SELECT equ_ticker, trade_date, daily_close, total_volume,
+                       adv_5d, adv_20d, daily_volatility, intraday_volatility
+                FROM ranked WHERE rn = 1
+                """,
+                params,
+            ).fetchall()
+            for row in rows:
+                result[str(row[0])] = {
+                    "baseline_date": str(row[1]),
+                    "close": float(row[2]) if row[2] is not None else None,
+                    "baseline_volume": float(row[3]) if row[3] is not None else None,
+                    "adv_5d": float(row[4]) if row[4] is not None else None,
+                    "adv_20d": float(row[5]) if row[5] is not None else None,
+                    "daily_volatility": float(row[6]) if row[6] is not None else None,
+                    "intraday_volatility": float(row[7]) if row[7] is not None else None,
+                }
+        return result
+
+    def _batch_prev_closes(
+        self, conn, tickers: list[str], trade_date: str | None,
+    ) -> dict[str, float]:
+        """Bar close on the latest prior trading day, else prior baseline close."""
+        if not trade_date:
+            return {}
+        result: dict[str, float] = {}
+        # Per-ticker PK lookup is ~20µs. The previous GROUP BY
+        # MAX(order_as_of_date) over 8GB raw_bdib took ~28s because the
+        # optimizer scanned every bar before the target date.
+        for ticker in tickers:
+            row = conn.execute(
+                f"SELECT close FROM {RAW_BDIB_TABLE} "
+                f"WHERE equ_ticker = ? AND order_as_of_date < ? "
+                f"ORDER BY order_as_of_date DESC, mkt_timestamp DESC LIMIT 1",
+                (ticker, trade_date),
+            ).fetchone()
+            if row and row[0] is not None:
+                result[ticker] = float(row[0])
+
+        missing = [ticker for ticker in tickers if ticker not in result]
+        for chunk in self._chunks(missing):
+            placeholders = ",".join("?" * len(chunk))
+            rows = conn.execute(
+                f"""
+                WITH ranked AS (
+                    SELECT equ_ticker, daily_close,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY equ_ticker ORDER BY trade_date DESC
+                           ) AS rn
+                    FROM {BDIB_DAILY_SUMMARY_TABLE}
+                    WHERE equ_ticker IN ({placeholders})
+                      AND trade_date < ? AND daily_close IS NOT NULL
+                )
+                SELECT equ_ticker, daily_close FROM ranked WHERE rn = 1
+                """,
+                [*chunk, trade_date],
+            ).fetchall()
+            for ticker, close in rows:
+                result[str(ticker)] = float(close)
+        return result
+
     def get_quotes(
         self,
         members: list[MonitorPoolMember],
         trade_date: str | None = None,
     ) -> tuple[str | None, list[MonitorQuote]]:
-        """池成员 → (所用交易日, 监控行)。缺数据一律 None + gaps，不填 0。"""
+        """池成员 → (所用交易日, 监控行)。批量取数，缺数据一律 None + gaps。"""
+        if not members:
+            return trade_date, []
         tickers = [member.equ_ticker for member in members]
         resolved = trade_date or self.latest_trade_date(tickers)
+
+        aggregates: dict[str, dict] = {}
+        summaries: dict[str, dict] = {}
+        prev_closes: dict[str, float] = {}
+        batch_ok = True
+        conn = self._connect()
+        try:
+            if resolved:
+                aggregates = self._batch_day_aggregates(conn, tickers, resolved)
+                prev_closes = self._batch_prev_closes(conn, tickers, resolved)
+            summaries = self._batch_summaries(conn, tickers, resolved)
+        except Exception as exc:  # noqa: BLE001 - fall back to per-ticker reads
+            import logging
+
+            logging.getLogger(__name__).warning("monitor batch query failed, falling back: %s", exc)
+            batch_ok = False
+        finally:
+            conn.close()
+
         rows: list[MonitorQuote] = []
         for member in members:
-            rows.append(self._build_quote(member, resolved))
+            if batch_ok:
+                rows.append(
+                    self._build_quote(
+                        member,
+                        resolved,
+                        aggregate=aggregates.get(
+                            member.equ_ticker, {"bar_count": 0},
+                        ),
+                        summary=summaries.get(member.equ_ticker, {}),
+                        prev_close=prev_closes.get(member.equ_ticker),
+                    )
+                )
+            else:
+                rows.append(self._build_quote(member, resolved))
         return resolved, rows
 
-    def _build_quote(self, member: MonitorPoolMember, trade_date: str | None) -> MonitorQuote:
+    def _build_quote(
+        self,
+        member: MonitorPoolMember,
+        trade_date: str | None,
+        *,
+        aggregate: dict | None = None,
+        summary: dict | None = None,
+        prev_close: float | None | object = _UNSET,
+    ) -> MonitorQuote:
         gaps: list[str] = []
-        aggregate = (
-            self._day_aggregate(member.equ_ticker, trade_date) if trade_date else {"bar_count": 0}
-        )
-        summary = self._summary(member.equ_ticker, trade_date)
-        prev_close = self._prev_close(member.equ_ticker, trade_date)
+        if aggregate is None:
+            aggregate = (
+                self._day_aggregate(member.equ_ticker, trade_date)
+                if trade_date
+                else {"bar_count": 0}
+            )
+        if summary is None:
+            summary = self._summary(member.equ_ticker, trade_date)
+        if prev_close is _UNSET:
+            prev_close = self._prev_close(member.equ_ticker, trade_date)
 
         if not summary:
             gaps.append("baseline")
