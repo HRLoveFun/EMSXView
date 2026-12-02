@@ -197,14 +197,16 @@ class BloombergEMSXService:
         """下划线别名（兼容既有调用方）。"""
         return self._enrich.price_changes
 
-    def add_mktdata_tickers(self, tickers):
+    def add_mktdata_tickers(self, tickers, **kwargs):
         """代理到 MarketDataEnrichmentService（057 DL-29：池内标的实时价订阅）。"""
-        return self._enrich.add_mktdata_tickers(tickers)
+        return self._enrich.add_mktdata_tickers(tickers, **kwargs)
 
-    def add_mktdata_tickers_with_stats(self, tickers, *, now=None, priorities=None):
+    def add_mktdata_tickers_with_stats(
+        self, tickers, *, now=None, priorities=None, pool_id=None,
+    ):
         """代理到 enrichment（DL-31/218：会话过滤 + 优先级截断统计）。"""
         return self._enrich.add_mktdata_tickers_with_stats(
-            tickers, now=now, priorities=priorities,
+            tickers, now=now, priorities=priorities, pool_id=pool_id,
         )
 
     @property
