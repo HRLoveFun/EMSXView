@@ -115,9 +115,10 @@ mtime, so a daily pipeline write is visible without restarting MarketView.
 `MARKETVIEW_DEFAULT_POOL` selects the default pool (default `SPX`).
 
 Live subscriptions are **not** full-pool: core keeps the full member list as
-candidates and subscribes only open-market members inside a 850-ticker budget
-(orders reserve the rest of the ~900 Bloomberg quota), allocated per market and
-unsubscribed at session close. Non-subscribed rows still show bars/baseline.
+candidates and subscribes only open-market members inside the remaining
+~900-ticker Bloomberg quota (budget = quota − order tickers − seeded extras),
+allocated per market and unsubscribed at session close. Non-subscribed rows
+still show bars/baseline.
 
 ## Local dev with the React shell
 

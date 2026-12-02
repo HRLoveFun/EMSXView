@@ -129,6 +129,22 @@ def test_shadow_direct_snapshot_only_carries_known_fields():
     }
 
 
+def test_pool_budget_subtracts_order_symbols(monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(settings, "EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS", 10)
+    svc = _svc()
+    svc._orders_symbols = {f"ORD{i} US Equity" for i in range(6)}
+    now = datetime(2026, 11, 25, 15, 0, tzinfo=timezone.utc)  # US open
+    accepted, rejected, total = svc.add_mktdata_tickers(
+        [f"POOL{i} US Equity" for i in range(6)], now=now,
+    )
+    # budget = 10 - 6 orders = 4 pool tickers
+    assert total == 4
+    assert len(accepted) == 4
+    assert rejected == 2
+
+
 def test_session_filter_applies_to_pool_tickers():
     from datetime import datetime, timezone
 

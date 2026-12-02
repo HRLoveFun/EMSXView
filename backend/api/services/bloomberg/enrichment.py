@@ -428,7 +428,15 @@ class MarketDataEnrichmentService:
             )
 
     def gateway_mktdata_targets(self) -> Set[str]:
-        """订阅集合：订单标的 ∪ 额外标的（与直连 `_update_mktdata_subscriptions` 同源）。"""
+        """订阅集合：订单标的 ∪ 当前窗口的池标的。
+
+        `on` 模式没有直连事件泵，周期对账（开盘/收盘切换）必须挂在这里；
+        `GatewayMktdataFeed` 每秒读取 targets，集合变化会重开 WS。
+        """
+        try:
+            self._maybe_reconcile_pool_subscriptions()
+        except Exception as e:  # noqa: BLE001 - 对账失败沿用上一轮集合
+            logger.warning(f"Error reconciling pool subscriptions: {e}")
         return self._orders_symbols | self._extra_mktdata_tickers
 
     def gateway_mktdata_fields(self) -> list:
@@ -1225,7 +1233,12 @@ class MarketDataEnrichmentService:
                 symbol, now_utc=current, lead_minutes=lead, grace_minutes=grace,
             ),
         )
-        budget = max(0, limit - len(self._seeded_extra_tickers))
+        # 订单标的与 seeded 对照标的也占 Bloomberg 配额；池预算必须扣除，
+        # 否则 orders(≈275) + pool(850) 会超过 ~900 的总额度。
+        budget = max(
+            0,
+            limit - len(self._orders_symbols) - len(self._seeded_extra_tickers),
+        )
         allocation = allocate_by_market(
             {symbol: candidates[symbol] for symbol in inside},
             session_market_for_ticker,
