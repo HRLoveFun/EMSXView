@@ -36,3 +36,18 @@
   `adopted`，并在 `docs/spec/contracts/CHANGELOG.md` 登记本仓库 commit
   `db5baf21` + `b4cbafaa` 与上述门禁结果。本仓库按任务约束未修改
   EMSXDataPipeline。
+
+## `sqlite.index_constituent` — 指数成分池（2026-12-02）
+
+- **消费者**：MarketView；`platform_data/adapters/index_pool.py`（只读
+  `index_constituent.db`），`MarketView/pool_registry.py` 表优先、缺表回落
+  `MarketView/pools/index_pools.json`。
+- **接口**：`IndexPool` / `IndexPoolMember`（`platform_data/contracts/index_pool_contracts.py`）；
+  响应透出 `source=table|config` 与 `as_of`，禁止把验证池当实时成分。
+- **消费约定**：`member_name` / `currency` / `weight_pct` 可空（`INDX_MEMBERS`
+  不提供），缺失保持 NULL，禁止 0 填充；`market_code` 由 `session_market`
+  派生；同根多交易所保留本地后缀（SAN FP/SQ 等）。
+- **契约测试**：`pytest MarketView/tests/test_pool_registry_table.py -q`（表源、
+  缺表回落、默认池顺序）；`pytest MarketView/tests -q` → 103 passed。
+- **门禁**：`python scripts/quality_gate.py --ruleset ap --quiet` 退出 0（AP 违规 0）。
+

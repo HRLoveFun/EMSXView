@@ -176,11 +176,14 @@ export async function fetchSecurityNames(tickers: string[]): Promise<SecurityNam
 }
 
 // 057 DL-29 增强：向 core 注册池内标的 mktdata 订阅（实时价）
-export async function subscribeMarketState(tickers: string[]): Promise<SubscribeResult> {
+export async function subscribeMarketState(
+  tickers: string[],
+  poolId?: string,
+): Promise<SubscribeResult> {
   const response = await fetch(`${API_BASE_URL}/api/market-state/subscribe`, {
     method: 'POST',
     headers: getAuthHeaders(),
-    body: JSON.stringify({ tickers }),
+    body: JSON.stringify({ tickers, pool_id: poolId }),
   });
 
   if (!response.ok) {

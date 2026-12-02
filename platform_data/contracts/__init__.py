@@ -282,3 +282,10 @@ from .db_constants import (
     BDIB_DAILY_SUMMARY_TABLE,
     RAW_BDIB_TABLE,
 )
+
+# Index pool contracts（指数成分池：管道 index_constituent.db → MarketView）
+from .index_pool_contracts import (
+    INDEX_POOL_SCHEMA_VERSION,
+    IndexPool,
+    IndexPoolMember,
+)

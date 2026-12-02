@@ -14,7 +14,7 @@ import logging
 import math
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Dict, Set, Any
 
 import blpapi
@@ -157,9 +157,16 @@ class MarketDataEnrichmentService:
         # 可由 `EMSXVIEW_GATEWAY_SHADOW_EXTRA_TICKERS` 预置固定对照标的：订单集不含 IJ/AU 时，
         # shadow 仍需按市场取证（2026-11-17 实测订单集 174 个全为 JP）。
         seeded = str(getattr(self._settings, "EMSXVIEW_GATEWAY_SHADOW_EXTRA_TICKERS", "") or "")
-        self._extra_mktdata_tickers: Set[str] = {
+        self._seeded_extra_tickers: Set[str] = {
             item.strip() for item in seeded.split(",") if item.strip()
         }
+        self._extra_mktdata_tickers: Set[str] = set(self._seeded_extra_tickers)
+        # 2026-12 全量指数池：候选池（MarketView 全量 members）与当前活跃订阅分离。
+        # 活跃集合按开市窗口 + 850 配额每小时段重算，收盘自动退订释放名额。
+        self._pool_candidates: Dict[str, Dict[str, Any]] = {}
+        self._pool_id: str = ""
+        self._pool_stats: Dict[str, Any] = {}
+        self._pool_last_reconcile: Optional[datetime] = None
 
         self._fx_discrepancy_threshold = 0.02
         self._fx_scaled_quote_logged: set[str] = set()
@@ -1053,6 +1060,8 @@ class MarketDataEnrichmentService:
             logger.warning(f"Error refreshing orders snapshot: {e}")
 
         try:
+            # Recompute active session window / quota before diffing subscriptions.
+            self._maybe_reconcile_pool_subscriptions()
             self._update_mktdata_subscriptions(sess)
         except Exception as e:
             logger.warning(f"Error updating mktdata subscriptions: {e}")
@@ -1113,7 +1122,7 @@ class MarketDataEnrichmentService:
             return False
 
     def add_mktdata_tickers(
-        self, tickers, *, now=None, priorities=None,
+        self, tickers, *, now=None, priorities=None, pool_id=None,
     ) -> tuple[set, int, int]:
         """注册额外 mktdata 订阅标的（057 DL-29；DL-31 补会话过滤与截断）。
 
@@ -1121,12 +1130,12 @@ class MarketDataEnrichmentService:
         见 `add_mktdata_tickers_with_stats`；保留三元组签名供既有调用方。
         """
         accepted, rejected, total, _stats = self._add_mktdata_tickers(
-            tickers, now=now, priorities=priorities,
+            tickers, now=now, priorities=priorities, pool_id=pool_id,
         )
         return accepted, rejected, total
 
     def add_mktdata_tickers_with_stats(
-        self, tickers, *, now=None, priorities=None,
+        self, tickers, *, now=None, priorities=None, pool_id=None,
     ) -> dict:
         """同 `add_mktdata_tickers`，另返回会话过滤与截断统计（DL-31/218）。
 
@@ -1136,7 +1145,7 @@ class MarketDataEnrichmentService:
         - `subscription_truncated=true` 表明确有截断，不静默丢。
         """
         accepted, rejected, total, stats = self._add_mktdata_tickers(
-            tickers, now=now, priorities=priorities,
+            tickers, now=now, priorities=priorities, pool_id=pool_id,
         )
         return {
             "accepted": sorted(accepted),
@@ -1145,58 +1154,116 @@ class MarketDataEnrichmentService:
             **stats,
         }
 
-    def _add_mktdata_tickers(self, tickers, *, now=None, priorities=None):
-        from config import settings
-        from services.market_session import is_session_open_or_soon
+    def _add_mktdata_tickers(self, tickers, *, now=None, priorities=None, pool_id=None):
+        """Merge/refresh the pool candidate set and reconcile the active window.
 
-        limit = int(getattr(settings, "EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS", 200))
-        session_filtered: list[str] = []
-        candidates: list[str] = []
+        When ``pool_id`` changes, candidates are replaced (one UI pool at a
+        time). Calls without ``pool_id`` merge, preserving the incremental
+        contract used by older clients. Active subscriptions are recomputed by
+        :meth:`_reconcile_pool_subscriptions`; closing markets release quota.
+        """
+        symbols: list[str] = []
         for ticker in tickers or []:
             symbol = (ticker or "").strip()
             if not symbol:
                 continue
-            if symbol in self._orders_symbols or symbol in self._extra_mktdata_tickers:
+            if symbol in self._orders_symbols or symbol in self._mktdata_permanently_failed:
                 continue
-            if symbol in self._mktdata_permanently_failed:
-                continue
-            if not is_session_open_or_soon(symbol, now_utc=now):
-                session_filtered.append(symbol)
-                continue
-            candidates.append(symbol)
+            symbols.append(symbol)
+        metadata = priorities or {}
+        if pool_id and pool_id != getattr(self, "_pool_id", ""):
+            self._pool_candidates = {}
+            self._pool_id = str(pool_id)
+        for symbol in dict.fromkeys(symbols):
+            self._pool_candidates[symbol] = dict(metadata.get(symbol) or {})
 
-        def _priority_key(symbol: str):
-            meta = (priorities or {}).get(symbol) or {}
-            try:
-                severity = float(meta.get("severity") or 0.0)
-            except (TypeError, ValueError):
-                severity = 0.0
-            try:
-                weight = float(meta.get("weight") or 0.0)
-            except (TypeError, ValueError):
-                weight = 0.0
-            return (-severity, -weight, symbol)
+        before = set(self._extra_mktdata_tickers)
+        stats = self._reconcile_pool_subscriptions(now=now)
+        accepted = (self._extra_mktdata_tickers - before) - self._seeded_extra_tickers
+        return accepted, int(stats.get("rejected", 0)), len(self._extra_mktdata_tickers), stats
 
-        candidates.sort(key=_priority_key)
-        accepted: set = set()
-        rejected = 0
-        for symbol in candidates:
-            if len(self._extra_mktdata_tickers) >= limit:
-                rejected += 1
-                continue
-            self._extra_mktdata_tickers.add(symbol)
-            accepted.add(symbol)
-        stats = {
-            "session_filtered": len(session_filtered),
-            "session_filtered_tickers": sorted(session_filtered),
-            "subscription_truncated": rejected > 0,
-            "limit": limit,
+    def _maybe_reconcile_pool_subscriptions(self, now=None) -> None:
+        from config import settings
+
+        current = now or datetime.now(timezone.utc)
+        interval = max(1, int(getattr(
+            settings, "EMSXVIEW_MKTDATA_SUBSCRIPTION_RECONCILE_SECONDS", 60,
+        )))
+        if self._pool_last_reconcile is not None:
+            if (current - self._pool_last_reconcile).total_seconds() < interval:
+                return
+        self._reconcile_pool_subscriptions(now=current)
+
+    def _reconcile_pool_subscriptions(self, *, now=None) -> dict:
+        """Recompute active pool subscriptions for the current session windows.
+
+        - candidates = the full MarketView pool sent by the browser;
+        - desired = candidates whose session is inside [open-lead, close+grace];
+        - budget = ``EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS`` minus seeded extras;
+        - allocation = proportional per open market with a per-market floor.
+        Orders and permanently-failed tickers are excluded from the pool budget.
+        """
+        from config import settings
+        from services.market_session import is_session_in_window, session_market_for_ticker
+        from .pool_subscription import allocate_by_market, split_window
+
+        current = now or datetime.now(timezone.utc)
+        limit = int(getattr(settings, "EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS", 850))
+        lead = int(getattr(settings, "EMSXVIEW_MKTDATA_SUBSCRIPTION_LEAD_MINUTES", 15))
+        grace = int(getattr(settings, "EMSXVIEW_MKTDATA_SUBSCRIPTION_GRACE_MINUTES", 5))
+        min_per_market = int(getattr(settings, "EMSXVIEW_MKTDATA_MIN_PER_MARKET", 20))
+
+        candidates = {
+            symbol: meta
+            for symbol, meta in self._pool_candidates.items()
+            if symbol not in self._orders_symbols
+            and symbol not in self._mktdata_permanently_failed
         }
-        return accepted, rejected, len(self._extra_mktdata_tickers), stats
+        inside, filtered = split_window(
+            candidates.keys(),
+            lambda symbol: is_session_in_window(
+                symbol, now_utc=current, lead_minutes=lead, grace_minutes=grace,
+            ),
+        )
+        budget = max(0, limit - len(self._seeded_extra_tickers))
+        allocation = allocate_by_market(
+            {symbol: candidates[symbol] for symbol in inside},
+            session_market_for_ticker,
+            budget=budget,
+            min_per_market=min_per_market,
+        )
+        self._extra_mktdata_tickers = set(self._seeded_extra_tickers) | set(allocation.selected)
+        per_market = allocation.per_market
+        rejected = sum(item.get("rejected", 0) for item in per_market.values())
+        self._pool_stats = {
+            "session_filtered": len(filtered),
+            "session_filtered_tickers": sorted(filtered),
+            "subscription_truncated": allocation.truncated,
+            "rejected": rejected,
+            "limit": limit,
+            "budget": budget,
+            "per_market": per_market,
+            "window": {
+                "lead_minutes": lead,
+                "grace_minutes": grace,
+            },
+        }
+        self._pool_last_reconcile = current
+        return self._pool_stats
+
+    #: Bloomberg subscription requests are batched: a single list with ~2000
+    #: tickers is fragile (one bad symbol/oversized message fails the batch).
+    _MKDATA_BATCH_SIZE = 200
 
     def _update_mktdata_subscriptions(self, sess):
         current_tickers = self._orders_symbols | self._extra_mktdata_tickers
-        new_tickers = current_tickers - self._mktdata_subscribed_tickers
+        new_tickers = (
+            current_tickers
+            - self._mktdata_subscribed_tickers
+            - self._mktdata_permanently_failed
+            - self._mktdata_failed_tickers
+        )
+        stale_tickers = self._mktdata_subscribed_tickers - current_tickers
 
         now = datetime.now()
         retry_tickers: set = set()
@@ -1204,38 +1271,63 @@ class MarketDataEnrichmentService:
             if self._mktdata_last_retry is None or (
                 now - self._mktdata_last_retry
             ).total_seconds() >= self._mktdata_retry_interval:
-                retry_tickers = self._mktdata_failed_tickers - self._mktdata_permanently_failed
+                retry_tickers = (
+                    self._mktdata_failed_tickers
+                    - self._mktdata_permanently_failed
+                ) & current_tickers
                 self._mktdata_last_retry = now
                 if retry_tickers:
                     logger.info(f"Retrying {len(retry_tickers)} failed ticker subscriptions")
 
-        all_new_tickers = new_tickers | retry_tickers
+        to_add = sorted(new_tickers | retry_tickers)
+        if to_add:
+            self._subscribe_mktdata_batches(sess, to_add, retry_tickers)
 
-        if not all_new_tickers:
-            return
+        if stale_tickers:
+            # Session closed / pool switched → release quota for the next window.
+            self._unsubscribe_mktdata_batches(sess, sorted(stale_tickers))
 
-        sub_list = blpapi.SubscriptionList()
-
-        for ticker in all_new_tickers:
-            cid = blpapi.CorrelationId(ticker)
-            sub_list.add(
-                topic=f"//blp/mktdata/{ticker}",
-                fields=mktdata_fields(self._settings.EMSXVIEW_INTRADAY_STATE_ENABLED),
-                correlationId=cid,
+    def _subscribe_mktdata_batches(self, sess, tickers: list[str], retry_tickers: set) -> None:
+        fields = mktdata_fields(self._settings.EMSXVIEW_INTRADAY_STATE_ENABLED)
+        for start in range(0, len(tickers), self._MKDATA_BATCH_SIZE):
+            chunk = tickers[start:start + self._MKDATA_BATCH_SIZE]
+            sub_list = blpapi.SubscriptionList()
+            for ticker in chunk:
+                sub_list.add(
+                    topic=f"//blp/mktdata/{ticker}",
+                    fields=fields,
+                    correlationId=blpapi.CorrelationId(ticker),
+                )
+            logger.info(
+                f"Subscribing mktdata batch {start // self._MKDATA_BATCH_SIZE + 1}: "
+                f"{len(chunk)} tickers ({chunk[:5]}...)"
             )
-        logger.info(
-            f"Subscribing mktdata for {len(all_new_tickers)} tickers: "
-            f"{sorted(all_new_tickers)[:10]}{'...' if len(all_new_tickers) > 10 else ''}"
-        )
-        self._mktdata_subscribed_tickers.update(all_new_tickers)
+            try:
+                sess.subscribe(sub_list)
+                self._mktdata_subscribed_tickers.update(chunk)
+                self._mktdata_failed_tickers -= set(chunk)
+            except Exception as e:
+                self._mktdata_failed_tickers.update(chunk)
+                logger.warning(f"Failed to subscribe mktdata batch: {e}")
+        if self._mktdata_last_retry is None:
+            self._mktdata_last_retry = datetime.now()
 
-        try:
-            sess.subscribe(sub_list)
-            self._mktdata_failed_tickers -= retry_tickers
-            if self._mktdata_last_retry is None:
-                self._mktdata_last_retry = now
-        except Exception as e:
-            logger.warning(f"Failed to subscribe mktdata: {e}")
+    def _unsubscribe_mktdata_batches(self, sess, tickers: list[str]) -> None:
+        fields = mktdata_fields(self._settings.EMSXVIEW_INTRADAY_STATE_ENABLED)
+        for start in range(0, len(tickers), self._MKDATA_BATCH_SIZE):
+            chunk = tickers[start:start + self._MKDATA_BATCH_SIZE]
+            sub_list = blpapi.SubscriptionList()
+            for ticker in chunk:
+                sub_list.add(
+                    topic=f"//blp/mktdata/{ticker}",
+                    fields=fields,
+                    correlationId=blpapi.CorrelationId(ticker),
+                )
+            try:
+                sess.unsubscribe(sub_list)
+                self._mktdata_subscribed_tickers.difference_update(chunk)
+            except Exception as e:
+                logger.warning(f"Failed to unsubscribe mktdata batch: {e}")
 
     def _process_mktdata_message(self, msg):
         cid = msg.correlationId()

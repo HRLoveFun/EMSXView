@@ -331,7 +331,10 @@ describe('MonitorBoardPanel', () => {
     const { onUniverseChange } = renderPanel();
 
     await waitFor(() => {
-      expect(onUniverseChange).toHaveBeenCalledWith(['SEC_A US Equity', 'SEC_B EU Equity']);
+      expect(onUniverseChange).toHaveBeenCalledWith(
+        ['SEC_A US Equity', 'SEC_B EU Equity'],
+        'dev-validation',
+      );
     });
   });
 

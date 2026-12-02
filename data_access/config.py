@@ -36,6 +36,7 @@ DB_FETCH_HISTORY = "fill_fetch_history"
 DB_BDIB_FETCH_HISTORY = "bdib_fetch_history"
 DB_EXECUTION_HISTORY = "execution_history"
 DB_TICKER_REGISTRY = "ticker_registry"
+DB_INDEX_CONSTITUENT = "index_constituent"
 
 
 class Config:
@@ -56,6 +57,7 @@ class Config:
     FILL_BDIB_DB: Path = DATA_DIR / "fill_bdib.db"
     EXECUTION_HISTORY_DB: Path = DATA_DIR / "execution_history.db"
     TICKER_REGISTRY_DB: Path = DATA_DIR / "ticker_registry.db"
+    INDEX_CONSTITUENT_DB: Path = DATA_DIR / "index_constituent.db"
 
     # ── 057 DL-06：盘中库（intraday store，管道唯一写入，本侧只读） ──
     # 按交易日分文件 intraday_YYYYMMDD.db；保留期满整文件清理（库内不删行）。

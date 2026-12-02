@@ -45,6 +45,12 @@ from platform_data.adapters.session import (
     ExchangeSessionAdapter,
 )
 
+from platform_data.adapters.index_pool import (
+    IndexPoolAdapter,
+    IndexPoolUnavailable,
+    UnknownIndexPool,
+)
+
 from platform_data.adapters.baseline import (
     DailyBaselineAdapter,
 )

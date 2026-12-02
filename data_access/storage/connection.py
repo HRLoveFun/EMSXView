@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 from urllib.request import pathname2url
 
-from data_access.config import Config, DB_RAW_FILLS, DB_PROCESSED_FILLS, DB_RAW_BDIB, DB_PROCESSED_RAW_BDIB, DB_FILL_BDIB, DB_REGIME, DB_FETCH_HISTORY, DB_BDIB_FETCH_HISTORY, DB_EXECUTION_HISTORY, DB_TICKER_REGISTRY
+from data_access.config import Config, DB_RAW_FILLS, DB_PROCESSED_FILLS, DB_RAW_BDIB, DB_PROCESSED_RAW_BDIB, DB_FILL_BDIB, DB_REGIME, DB_FETCH_HISTORY, DB_BDIB_FETCH_HISTORY, DB_EXECUTION_HISTORY, DB_TICKER_REGISTRY, DB_INDEX_CONSTITUENT
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +240,7 @@ class ConnectionManager:
             DB_BDIB_FETCH_HISTORY: self._config.BDIB_FETCH_HISTORY_DB,
             DB_EXECUTION_HISTORY: self._config.EXECUTION_HISTORY_DB,
             DB_TICKER_REGISTRY: self._config.TICKER_REGISTRY_DB,
+            DB_INDEX_CONSTITUENT: self._config.INDEX_CONSTITUENT_DB,
         }
         if path_overrides:
             for key, path in path_overrides.items():

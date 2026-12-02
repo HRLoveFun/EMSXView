@@ -331,6 +331,7 @@
 | `intraday_contracts.py` | 日内特征契约（bucket 选项/上限等常量） |
 | `intraday_store_contracts.py` | 盘中库表/列契约 |
 | `monitor_contracts.py` | MarketView 监控台契约 |
+| `index_pool_contracts.py` | 指数成分池契约（`IndexPool` / `IndexPoolMember`，管道 `index_constituent.db` → MarketView） |
 | `order_intent_contracts.py` | 订单意图与 EMSX 导出行契约 |
 | `access_policy.py` | 准入白名单契约（纯数据 + 纯函数） |
 | `algo_params.py` | 算法参数合规契约 |

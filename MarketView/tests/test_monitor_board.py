@@ -146,9 +146,10 @@ def test_market_code_aliases():
 
 
 def test_dev_pool_config_has_eight_members():
-    from pool_registry import load_pools
+    from pool_registry import CONFIG_PATH, _load_config_pools
 
-    pools = load_pools()
+    # 明确测试配置回落内容，不依赖 index_constituent.db 是否存在。
+    pools = _load_config_pools(CONFIG_PATH.stat().st_mtime)
     dev = next(pool for pool in pools if pool.pool_id == "dev-validation")
     assert len(dev.members) == 8
     assert {member.equ_ticker for member in dev.members} == {

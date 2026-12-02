@@ -101,6 +101,24 @@ imported by the market adapters. Health probe: `GET /openapi.json` on :8001.
 
 > 实时状态与证券简称由 core backend 提供：`GET/POST /api/market-state/*`、`GET /api/securities/names`（本服务不重复实现）。
 
+## Pool source (2026-12-02)
+
+Pool priority is **table-first, config-fallback**:
+
+1. `index_constituent.db` (pipeline-owned; seven pools: SPX 503 / HSI 95 /
+   SHSZ300 300 / SXXP 600 / NKY 225 / KOSPI2 201 / AS51 201 → 2125 members);
+2. `MarketView/pools/index_pools.json` when the DB/table is absent or empty.
+
+Every response carries `source=table|config` and `as_of`; the JSON list must
+never be presented as live index constituents. Cache invalidation is by DB
+mtime, so a daily pipeline write is visible without restarting MarketView.
+`MARKETVIEW_DEFAULT_POOL` selects the default pool (default `SPX`).
+
+Live subscriptions are **not** full-pool: core keeps the full member list as
+candidates and subscribes only open-market members inside a 850-ticker budget
+(orders reserve the rest of the ~900 Bloomberg quota), allocated per market and
+unsubscribed at session close. Non-subscribed rows still show bars/baseline.
+
 ## Local dev with the React shell
 
 The Vite dev server proxies `/api/marketview/*` to this service, so no Nginx is needed locally:

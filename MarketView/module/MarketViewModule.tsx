@@ -17,9 +17,12 @@ import { useSecurityNames } from './hooks/use-security-names';
 export default function MarketViewModule() {
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
   const [universe, setUniverse] = useState<string[]>([]);
+  const [poolId, setPoolId] = useState<string | null>(null);
 
-  // 池成员登记：面板刷新时把行清单上报，供 WS 订阅与 refdata 取名共用
-  const handleUniverseChange = useCallback((tickers: string[]) => {
+  // 池成员登记：面板刷新时把行清单上报，供 WS 订阅与 refdata 取名共用。
+  // poolId 让 core 在切换池时替换候选集，而不是把两个池的成员合并订阅。
+  const handleUniverseChange = useCallback((tickers: string[], nextPoolId?: string) => {
+    setPoolId((current) => (nextPoolId && nextPoolId !== current ? nextPoolId : current));
     setUniverse((current) => {
       const unchanged =
         current.length === tickers.length && current.every((ticker, index) => ticker === tickers[index]);
@@ -28,7 +31,7 @@ export default function MarketViewModule() {
   }, []);
 
   const securityNames = useSecurityNames(universe);
-  const liveState = useMarketStateStream(universe);
+  const liveState = useMarketStateStream(universe, poolId);
   const live = useMemo(
     () => buildLiveQuotes(liveState.snapshot, liveState.status),
     [liveState.snapshot, liveState.status],

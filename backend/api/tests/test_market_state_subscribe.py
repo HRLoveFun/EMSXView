@@ -31,6 +31,14 @@ def _svc() -> "mde.MarketDataEnrichmentService":
     svc._mktdata_subscribed_tickers = set()
     svc._mktdata_thread = None
     svc._mktdata_stop = threading.Event()
+    svc._seeded_extra_tickers = set()
+    svc._pool_candidates = {}
+    svc._pool_id = ""
+    svc._pool_stats = {}
+    svc._pool_last_reconcile = None
+    svc._mktdata_failed_tickers = set()
+    svc._mktdata_last_retry = None
+    svc._mktdata_retry_interval = 300
     return svc
 
 

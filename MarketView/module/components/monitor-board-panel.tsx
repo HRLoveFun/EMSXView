@@ -36,7 +36,7 @@ interface MonitorBoardPanelProps {
   names: Map<string, string>;
   selectedTicker: string | null;
   onSelectTicker: (ticker: string) => void;
-  onUniverseChange?: (tickers: string[]) => void;
+  onUniverseChange?: (tickers: string[], poolId?: string) => void;
 }
 
 const EMPTY_TEXT: Record<string, string> = {
@@ -64,7 +64,7 @@ export const MonitorBoardPanel = ({
   const [modulesCollapsed, setModulesCollapsed] = useState(false);
   useEffect(() => {
     if (!data?.rows.length) return;
-    onUniverseChange?.(data.rows.map((row) => row.equ_ticker));
+    onUniverseChange?.(data.rows.map((row) => row.equ_ticker), data.pool.pool_id);
   }, [data, onUniverseChange]);
 
   const rows = useMemo(() => data?.rows ?? [], [data]);

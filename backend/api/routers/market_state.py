@@ -79,9 +79,12 @@ async def get_market_state_snapshot(
 
 
 class SubscribeRequest(BaseModel):
-    tickers: list[str] = Field(default_factory=list, max_length=500)
+    # 全量指数池最大 600（SXXP），留余量给合并/未来池。
+    tickers: list[str] = Field(default_factory=list, max_length=3000)
     #: 可选：ticker → {severity, weight}；用于超上限时的优先级截断（DL-31/218）
     priorities: dict[str, dict] | None = None
+    #: 可选池 ID；切换池时替换候选集（不传则按增量合并，兼容旧客户端）。
+    pool_id: str | None = None
 
 
 @router.post("/api/market-state/subscribe", response_model=ApiResponse)
@@ -108,7 +111,11 @@ async def subscribe_market_state(
             "session_filtered": 0, "subscription_truncated": rejected > 0,
         }
     else:
-        data = stats_method(request.tickers, priorities=request.priorities)
+        data = stats_method(
+            request.tickers,
+            priorities=request.priorities,
+            pool_id=request.pool_id,
+        )
     return ApiResponse(
         success=True,
         data=data,

@@ -115,9 +115,24 @@ class Settings:
     EMSXVIEW_MARKET_STATE_PUSH_INTERVAL: float = float(
         os.getenv("EMSXVIEW_MARKET_STATE_PUSH_INTERVAL", "5")
     )
-    # 057 DL-29 增强：mktdata 额外订阅上限（池内标的实时价；订单标的之外的注册）
+    # 057 DL-29 增强：mktdata 额外订阅上限（池内标的实时价；订单标的之外的注册）。
+    # 2026-12 全量指数池：Bloomberg 配额约 900，给订单留 50 → 池预算默认 850。
     EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS: int = int(
-        os.getenv("EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS", "200")
+        os.getenv("EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS", "850")
+    )
+    # 池订阅按开市窗口轮转：开盘前 lead、收盘后 grace、对账周期。
+    EMSXVIEW_MKTDATA_SUBSCRIPTION_LEAD_MINUTES: int = int(
+        os.getenv("EMSXVIEW_MKTDATA_SUBSCRIPTION_LEAD_MINUTES", "15")
+    )
+    EMSXVIEW_MKTDATA_SUBSCRIPTION_GRACE_MINUTES: int = int(
+        os.getenv("EMSXVIEW_MKTDATA_SUBSCRIPTION_GRACE_MINUTES", "5")
+    )
+    EMSXVIEW_MKTDATA_SUBSCRIPTION_RECONCILE_SECONDS: int = int(
+        os.getenv("EMSXVIEW_MKTDATA_SUBSCRIPTION_RECONCILE_SECONDS", "60")
+    )
+    # 每个开市市场的实时保底名额（按比例分配前的 floor）。
+    EMSXVIEW_MKTDATA_MIN_PER_MARKET: int = int(
+        os.getenv("EMSXVIEW_MKTDATA_MIN_PER_MARKET", "20")
     )
 
     # Persistence

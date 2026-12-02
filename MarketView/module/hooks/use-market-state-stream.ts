@@ -38,7 +38,10 @@ interface LiveMarketState {
   error: string | null;
 }
 
-export function useMarketStateStream(tickers: string[]): LiveMarketState {
+export function useMarketStateStream(
+  tickers: string[],
+  poolId?: string | null,
+): LiveMarketState {
   // 白名单按键排序去重：同一批标的的不同顺序不应触发重连
   const tickerKey = useMemo(() => normalizeTickerKey(tickers), [tickers]);
   const [snapshot, setSnapshot] = useState<MarketStateSnapshot | null>(null);
@@ -84,7 +87,7 @@ export function useMarketStateStream(tickers: string[]): LiveMarketState {
 
     // 首帧 + mktdata 订阅注册（后端按白名单订阅，MarketView 不直连 Bloomberg）
     void loadOnce();
-    void subscribeMarketState(list).catch(() => undefined);
+    void subscribeMarketState(list, poolId ?? undefined).catch(() => undefined);
 
     connectTimer = setTimeout(() => {
       connectTimer = null;
@@ -121,7 +124,7 @@ export function useMarketStateStream(tickers: string[]): LiveMarketState {
       stopPolling();
       stream?.close();
     };
-  }, [tickerKey]);
+  }, [tickerKey, poolId]);
 
   return { snapshot, status, error };
 }

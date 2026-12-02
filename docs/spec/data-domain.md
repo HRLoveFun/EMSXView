@@ -64,6 +64,7 @@ Examples:
 - daily summary metrics computation
 - FX rate persistence（`fill_bdib.db` 的 `fx_rates` 表，币种 × 交易日汇率唯一真相源；S5 查表优先、成功拉取落表、失败/暂停按 ≤目标日期 有界回退；仓储 `storage/repositories/fx_rates.py`，回填脚本 `scripts/ops/backfill_fx_rates.py`）
 - pipeline orchestration and migration management
+- index constituent pools (`index_constituent.db`: `index_definition` + daily `index_constituent` snapshots; MarketView consumes read-only)
 - data quality monitoring
 
 Primary code surfaces (current):
