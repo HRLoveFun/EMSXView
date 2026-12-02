@@ -5,6 +5,28 @@ import type { MarketAlertSeverity, MonitorRow } from '../../types';
 export const severityRank = (severity: MarketAlertSeverity): number =>
   severity === 'critical' ? 2 : severity === 'warning' ? 1 : 0;
 
+/** Large-move threshold for the default "alerts" view (matches backend note). */
+export const NOTABLE_MOVE_PCT = 2;
+
+/** A row worth surfacing by default: liquidity/volatility alert or a large move. */
+export const isNotable = (row: MonitorRow): boolean =>
+  severityRank(row.liquidity) > 0 ||
+  severityRank(row.volatility) > 0 ||
+  (row.chg_pct !== null && Math.abs(row.chg_pct) >= NOTABLE_MOVE_PCT);
+
+/** Row severity = worst of liquidity/volatility; used for default sorting. */
+export const rowSeverity = (row: MonitorRow): number =>
+  Math.max(severityRank(row.liquidity), severityRank(row.volatility));
+
+/** Alerts first, then largest absolute move, then ticker. */
+export const compareRows = (a: MonitorRow, b: MonitorRow): number => {
+  const severity = rowSeverity(b) - rowSeverity(a);
+  if (severity !== 0) return severity;
+  const move = Math.abs(b.chg_pct ?? 0) - Math.abs(a.chg_pct ?? 0);
+  if (move !== 0) return move;
+  return a.equ_ticker.localeCompare(b.equ_ticker);
+};
+
 /** ticker → 交易所码（'MC EU Equity' → 'EU'）；用于市场聚合与 Exchange 列。 */
 export const marketOf = (equTicker: string): string => {
   const parts = equTicker.split(' ');

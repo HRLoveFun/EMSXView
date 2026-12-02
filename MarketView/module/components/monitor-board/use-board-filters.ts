@@ -3,7 +3,9 @@ import { useMemo, useState } from 'react';
 import type { MonitorBoardPayload } from '../../types';
 import {
   FILTER_COLUMNS,
+  compareRows,
   effectiveSelection,
+  isNotable,
   marketOf,
   rowValues,
   uniqueValues,
@@ -11,15 +13,26 @@ import {
   type FilterState,
 } from './filters';
 
-/** 监控台的市场标签（跨高亮模块共享）与表格五列筛选状态。 */
+/** 大池默认只显示「有信号」的行；小池（≤20）保持全量，避免空视图。 */
+export const AUTO_ALERT_POOL_SIZE = 20;
+/** 默认最多渲染 100 行；搜索/筛选后可手动展开全部。 */
+export const DEFAULT_ROW_LIMIT = 100;
+
+export type DisplayMode = 'auto' | 'alerts' | 'all';
+
+/** 监控台的市场标签（跨高亮模块共享）与表格筛选/显示状态。 */
 export function useBoardFilters(
   rows: MonitorBoardPayload['rows'],
   highlights: MonitorBoardPayload['highlights'] | undefined,
+  names?: Map<string, string>,
 ) {
   // 市场标签所有模块共享（多选）；null = 默认全选所有市场
   const [selectedMarkets, setSelectedMarkets] = useState<ReadonlySet<string> | null>(null);
   const [filters, setFilters] = useState<FilterState>({});
   const [openFilter, setOpenFilter] = useState<FilterKey | null>(null);
+  const [displayMode, setDisplayMode] = useState<DisplayMode>('auto');
+  const [search, setSearch] = useState('');
+  const [rowLimit, setRowLimit] = useState(DEFAULT_ROW_LIMIT);
 
   // 市场标签：跨三个模块取并集，计数为去重后的信号股票数
   const marketBuckets = useMemo(() => {
@@ -74,17 +87,41 @@ export function useBoardFilters(
     return result;
   }, [rows]);
 
-  const visibleRows = useMemo(
-    () =>
-      rows.filter((row) =>
+  const alertRows = useMemo(() => rows.filter(isNotable), [rows]);
+  const effectiveMode: Exclude<DisplayMode, 'auto'> =
+    displayMode === 'auto'
+      ? rows.length > AUTO_ALERT_POOL_SIZE
+        ? 'alerts'
+        : 'all'
+      : displayMode;
+
+  const matchedRows = useMemo(() => {
+    const base = effectiveMode === 'alerts' ? alertRows : rows;
+    const needle = search.trim().toLowerCase();
+    return base
+      .filter((row) =>
         FILTER_COLUMNS.every((column) => {
           const selection = filters[column];
           if (!selection) return true;
           return rowValues(row, column).some((value) => selection.includes(value));
         }),
-      ),
-    [rows, filters],
+      )
+      .filter((row) => {
+        if (!needle) return true;
+        const name = names?.get(row.equ_ticker) ?? '';
+        return (
+          row.equ_ticker.toLowerCase().includes(needle) ||
+          name.toLowerCase().includes(needle)
+        );
+      })
+      .sort(compareRows);
+  }, [alertRows, effectiveMode, filters, names, rows, search]);
+
+  const visibleRows = useMemo(
+    () => matchedRows.slice(0, rowLimit),
+    [matchedRows, rowLimit],
   );
+  const isCapped = matchedRows.length > visibleRows.length;
 
   const toggleFilterValue = (column: FilterKey, value: string): void => {
     const options = filterOptions[column];
@@ -95,6 +132,7 @@ export function useBoardFilters(
         : [...selection, value];
       return { ...current, [column]: next.length === options.length ? undefined : next };
     });
+    setRowLimit(DEFAULT_ROW_LIMIT);
   };
   const selectAllValues = (column: FilterKey): void =>
     setFilters((current) => ({ ...current, [column]: undefined }));
@@ -128,5 +166,20 @@ export function useBoardFilters(
     openFilter,
     setOpenFilter,
     activeSelection,
+    // Display controls
+    displayMode,
+    setDisplayMode: (mode: DisplayMode) => {
+      setDisplayMode(mode);
+      setRowLimit(DEFAULT_ROW_LIMIT);
+    },
+    effectiveMode,
+    totalCount: rows.length,
+    alertCount: alertRows.length,
+    matchedCount: matchedRows.length,
+    search,
+    setSearch,
+    rowLimit,
+    setRowLimit,
+    isCapped,
   };
 }

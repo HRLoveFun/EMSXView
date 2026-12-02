@@ -19,8 +19,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAsyncData } from '@shared/hooks/use-async-data';
 
 import { fetchMonitorBoard } from '../services/api';
-import { severityRank } from './monitor-board/filters';
-import { useBoardFilters } from './monitor-board/use-board-filters';
+import { NOTABLE_MOVE_PCT, severityRank } from './monitor-board/filters';
+import { DEFAULT_ROW_LIMIT, useBoardFilters } from './monitor-board/use-board-filters';
 import {
   FilterPanel,
   FilterableHeader,
@@ -85,7 +85,16 @@ export const MonitorBoardPanel = ({
     openFilter,
     setOpenFilter,
     activeSelection,
-  } = useBoardFilters(rows, highlights);
+    setDisplayMode,
+    effectiveMode,
+    totalCount,
+    alertCount,
+    matchedCount,
+    search,
+    setSearch,
+    setRowLimit,
+    isCapped,
+  } = useBoardFilters(rows, highlights, names);
 
   const liveCount = live.byTicker.size;
   const liveChip = !live.enabled
@@ -122,7 +131,8 @@ export const MonitorBoardPanel = ({
               trade date {data?.trade_date ?? '—'}
             </span>
             <span className="rounded-full border border-border px-3 py-1">
-              {data?.row_count ?? 0} rows
+              showing {visibleRows.length} / {matchedCount}
+              {effectiveMode === 'alerts' ? ` alerts (${totalCount} total)` : ` of ${totalCount} rows`}
             </span>
             <span
               className={`rounded-full border px-3 py-1 ${
@@ -246,6 +256,61 @@ export const MonitorBoardPanel = ({
             </div>
           </div>
 
+          {/* 行级显示控制：大池默认只显示信号票，支持搜索与手动展开全部 */}
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-background/70 px-3 py-2">
+            <div className="flex overflow-hidden rounded-full border border-border text-[11px]">
+              <button
+                type="button"
+                aria-pressed={effectiveMode === 'alerts'}
+                onClick={() => setDisplayMode('alerts')}
+                className={`px-3 py-1 transition ${
+                  effectiveMode === 'alerts' ? 'bg-sky-500/15 text-sky-700' : 'text-muted-foreground'
+                }`}
+              >
+                Alerts · {alertCount}
+              </button>
+              <button
+                type="button"
+                aria-pressed={effectiveMode === 'all'}
+                onClick={() => setDisplayMode('all')}
+                className={`border-l border-border px-3 py-1 transition ${
+                  effectiveMode === 'all' ? 'bg-sky-500/15 text-sky-700' : 'text-muted-foreground'
+                }`}
+              >
+                All · {totalCount}
+              </button>
+            </div>
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Filter ticker / name"
+              className="h-7 w-56 rounded-full border border-border bg-background px-3 text-[11px] outline-none focus:border-sky-500/60"
+            />
+            <span className="text-[11px] text-muted-foreground">
+              Showing {visibleRows.length} of {matchedCount}
+              {effectiveMode === 'alerts' ? ' alerts' : ' rows'}
+            </span>
+            {isCapped ? (
+              <button
+                type="button"
+                className="rounded-full border border-border px-2 py-1 text-[11px] text-muted-foreground transition hover:text-foreground"
+                onClick={() => setRowLimit(Number.MAX_SAFE_INTEGER)}
+              >
+                Show all {matchedCount}
+              </button>
+            ) : null}
+            {visibleRows.length > DEFAULT_ROW_LIMIT ? (
+              <button
+                type="button"
+                className="rounded-full border border-border px-2 py-1 text-[11px] text-muted-foreground transition hover:text-foreground"
+                onClick={() => setRowLimit(DEFAULT_ROW_LIMIT)}
+              >
+                Show first {DEFAULT_ROW_LIMIT}
+              </button>
+            ) : null}
+          </div>
+
           {/* relative 包裹：筛选弹层浮在表格上方居中，不被 overflow 裁切 */}
           <div className="relative">
             <div className="overflow-hidden rounded-xl border border-border">
@@ -312,9 +377,11 @@ export const MonitorBoardPanel = ({
               </div>
             ) : (
               <div className="p-6 text-sm text-muted-foreground">
-                {rows.length
-                  ? 'No rows under the current filters — adjust the column filters.'
-                  : `Pool “${data.pool.pool_id}” has no members yet.`}
+                {effectiveMode === 'alerts' && totalCount > 0
+                  ? 'No alert rows — switch to All to browse the full pool.'
+                  : rows.length
+                    ? 'No rows under the current filters — adjust the column filters or search.'
+                    : `Pool “${data.pool.pool_id}” has no members yet.`}
               </div>
             )}
             </div>
@@ -332,6 +399,7 @@ export const MonitorBoardPanel = ({
           </div>
 
           <p className="text-[11px] text-muted-foreground">
+            Default view shows liquidity/volatility alerts and moves ≥{NOTABLE_MOVE_PCT}%; use All to browse the full pool.
             Rows with ● use the live feed for Last / Chg% / Total Vol. Click any row to open the three-chart detail
             (price × volume, cumulative volume, cumulative share).
           </p>

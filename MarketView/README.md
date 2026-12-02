@@ -120,6 +120,11 @@ candidates and subscribes only open-market members inside the remaining
 allocated per market and unsubscribed at session close. Non-subscribed rows
 still show bars/baseline.
 
+The monitor table defaults to an **alerts** view when a pool has more than 20
+rows (liquidity/volatility alerts or |move| ≥2%; data gaps alone do not
+count), renders at most 100 rows, and provides ticker/name search plus an
+**All** toggle to browse the full pool.
+
 ## Local dev with the React shell
 
 The Vite dev server proxies `/api/marketview/*` to this service, so no Nginx is needed locally:

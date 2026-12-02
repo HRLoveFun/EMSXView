@@ -346,4 +346,44 @@ describe('MonitorBoardPanel', () => {
       expect(screen.getByText(/monitor board unavailable/)).toBeInTheDocument();
     });
   });
+
+  it('defaults large pools to alerts, then supports All and search', async () => {
+    const base = payload.rows[1]; // normal row with no alerts
+    const rows = Array.from({ length: 30 }, (_, index) => ({
+      ...base,
+      equ_ticker: `T${String(index).padStart(2, '0')} US Equity`,
+      name: `Ticker ${index}`,
+      risk_notes: [],
+      data_gaps: [],
+    }));
+    rows[3] = { ...rows[3], liquidity: 'critical' as const };
+    const big: MonitorBoardPayload = {
+      ...payload,
+      pool: { ...payload.pool, pool_id: 'SPX', label: 'SPX', member_count: 30 },
+      row_count: 30,
+      rows,
+      highlights: { liquidity: [], volatility: [], risk_notes: [] },
+    };
+    stubFetch({ success: true, data: big });
+    renderPanel();
+
+    await waitFor(() => {
+      expect(screen.getByText(/Alerts · 1/)).toBeInTheDocument();
+    });
+    expect(screen.getByText('T03 US Equity')).toBeInTheDocument();
+    expect(screen.queryByText('T00 US Equity')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText(/All · 30/));
+    await waitFor(() => {
+      expect(screen.getByText('T00 US Equity')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('Filter ticker / name'), {
+      target: { value: 'T05' },
+    });
+    await waitFor(() => {
+      expect(screen.getByText('T05 US Equity')).toBeInTheDocument();
+      expect(screen.queryByText('T00 US Equity')).not.toBeInTheDocument();
+    });
+  });
 });
