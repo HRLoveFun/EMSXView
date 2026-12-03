@@ -12,6 +12,7 @@ import { useStartupStatus } from '@shared/hooks/use-startup-status';
 import { createRealtimeClient, type RealtimeClient } from '@shared/services/realtime';
 import { tokenService, getToken } from '@shared/services/token-service';
 import { HandoffContractsProvider } from '@shared/hooks/use-handoff-contracts';
+import { importWithRetry } from '@shared/lib/dynamic-import';
 import { moduleRegistry } from '@shared/lib/module-registry';
 import { ShellContext } from '@shared/lib/shell-context';
 import type { ModuleId, ModuleContribution } from '@shared/lib/module-registry';
@@ -199,7 +200,9 @@ export function AppShell() {
     const registeredModules = moduleRegistry.getAll();
 
     return registeredModules.map(descriptor => {
-      const LazyModule = lazy(descriptor.loader);
+      // 容错：dev server 重启/HMR 失效时，模块懒加载首请求可能失败；
+      // 重试 + 必要的受控刷新，避免 React.lazy 永久缓存失败。
+      const LazyModule = lazy(() => importWithRetry(descriptor.loader));
 
       return {
         moduleId: descriptor.id,

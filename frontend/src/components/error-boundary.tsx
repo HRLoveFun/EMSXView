@@ -21,6 +21,8 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 
+import { isChunkLoadError } from '@shared/lib/dynamic-import';
+
 interface Props {
   children: ReactNode;
   /** Optional human-readable label for the faulty region (e.g. "Batch Route Dialog"). */
@@ -51,6 +53,12 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   private handleRetry = () => {
+    // chunk 加载失败已被 React.lazy 永久缓存，重置 boundary 只会立即再次失败；
+    // 必须整页刷新才能重新触发 import。
+    if (isChunkLoadError(this.state.error)) {
+      window.location.reload();
+      return;
+    }
     this.setState({ hasError: false, error: null });
   };
 
