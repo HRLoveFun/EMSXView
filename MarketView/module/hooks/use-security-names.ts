@@ -10,6 +10,20 @@ import { normalizeTickerKey } from '../lib/workspace';
 
 import { fetchSecurityNames } from '../services/api';
 
+/**
+ * 单次请求的 ticker 数。整池 500+ 个拼进 GET URL 会逼近 8KB 请求行上限
+ * （uvicorn/Nginx 默认头缓冲），按 150 个分批约 2.5KB，留足余量。
+ */
+const NAMES_BATCH_SIZE = 150;
+
+function chunkTickers(tickers: string[]): string[][] {
+  const batches: string[][] = [];
+  for (let i = 0; i < tickers.length; i += NAMES_BATCH_SIZE) {
+    batches.push(tickers.slice(i, i + NAMES_BATCH_SIZE));
+  }
+  return batches;
+}
+
 export function useSecurityNames(tickers: string[]): Map<string, string> {
   const [resolved, setResolved] = useState<Record<string, string>>({});
   const cacheRef = useRef<Record<string, string>>({});
@@ -24,11 +38,18 @@ export function useSecurityNames(tickers: string[]): Map<string, string> {
     if (!missing.length) return;
 
     let cancelled = false;
-    fetchSecurityNames(missing)
-      .then((data) => {
-        if (cancelled || !data?.names) return;
-        cacheRef.current = { ...cacheRef.current, ...data.names };
-        setResolved(cacheRef.current);
+    // 分批并发；单批失败不影响其他批的名称落地
+    Promise.allSettled(chunkTickers(missing).map((batch) => fetchSecurityNames(batch)))
+      .then((results) => {
+        if (cancelled) return;
+        const merged = { ...cacheRef.current };
+        for (const result of results) {
+          if (result.status === 'fulfilled' && result.value?.names) {
+            Object.assign(merged, result.value.names);
+          }
+        }
+        cacheRef.current = merged;
+        setResolved(merged);
       })
       .catch(() => {
         // 名称是锦上添花：终端不可用时列显示 —，不影响行情与成本列

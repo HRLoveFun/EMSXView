@@ -16,8 +16,9 @@ from services.bloomberg.security_names import FIELD, SecurityNamesService
 
 router = APIRouter(tags=["Securities"])
 
-#: 单次请求的 ticker 上限（一次池板最多 100 行，留足余量）
-MAX_TICKERS = 300
+#: 单次请求的 ticker 上限（与 /api/market-state 对齐）。指数池最大 600（SXXP），
+#: 上限必须覆盖整池；前端按 150 分批请求，避免 GET 请求行超过 8KB。
+MAX_TICKERS = 3000
 
 _name_service = SecurityNamesService()
 
