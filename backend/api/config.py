@@ -116,10 +116,11 @@ class Settings:
         os.getenv("EMSXVIEW_MARKET_STATE_PUSH_INTERVAL", "5")
     )
     # 057 DL-29 增强：mktdata 额外订阅上限（池内标的实时价；订单标的之外的注册）。
-    # 2026-12 全量指数池：Bloomberg 总配额约 900。该值作为总订阅预算，
-    # 对账时扣除订单标的与 seeded 对照标的后才是池预算。
+    # 2026-12-03 用户指令：Bloomberg 总配额提高到 2000。该值作为总订阅预算，
+    # 对账时扣除订单标的与 seeded 对照标的后才是池预算（当前订单约 1180 只，
+    # 池预算约 800，可覆盖 SPX 503 / SXXP 600 中未被订单覆盖的成员）。
     EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS: int = int(
-        os.getenv("EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS", "900")
+        os.getenv("EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS", "2000")
     )
     # 池订阅按开市窗口轮转：开盘前 lead、收盘后 grace、对账周期。
     EMSXVIEW_MKTDATA_SUBSCRIPTION_LEAD_MINUTES: int = int(

@@ -162,7 +162,8 @@ class MarketDataEnrichmentService:
         }
         self._extra_mktdata_tickers: Set[str] = set(self._seeded_extra_tickers)
         # 2026-12 全量指数池：候选池（MarketView 全量 members）与当前活跃订阅分离。
-        # 活跃集合按开市窗口 + 850 配额每小时段重算，收盘自动退订释放名额。
+        # 活跃集合按开市窗口 + EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS（默认 2000）
+        # 配额每小时段重算，收盘自动退订释放名额。
         self._pool_candidates: Dict[str, Dict[str, Any]] = {}
         self._pool_id: str = ""
         self._pool_stats: Dict[str, Any] = {}
@@ -1216,7 +1217,7 @@ class MarketDataEnrichmentService:
         from .pool_subscription import allocate_by_market, split_window
 
         current = now or datetime.now(timezone.utc)
-        limit = int(getattr(settings, "EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS", 850))
+        limit = int(getattr(settings, "EMSXVIEW_MKTDATA_MAX_EXTRA_TICKERS", 2000))
         lead = int(getattr(settings, "EMSXVIEW_MKTDATA_SUBSCRIPTION_LEAD_MINUTES", 15))
         grace = int(getattr(settings, "EMSXVIEW_MKTDATA_SUBSCRIPTION_GRACE_MINUTES", 5))
         min_per_market = int(getattr(settings, "EMSXVIEW_MKTDATA_MIN_PER_MARKET", 20))
@@ -1233,8 +1234,8 @@ class MarketDataEnrichmentService:
                 symbol, now_utc=current, lead_minutes=lead, grace_minutes=grace,
             ),
         )
-        # 订单标的与 seeded 对照标的也占 Bloomberg 配额；池预算必须扣除，
-        # 否则 orders(≈275) + pool(850) 会超过 ~900 的总额度。
+        # 订单标的与 seeded 对照标的也占 Bloomberg 配额；池预算必须扣除。
+        # 当前订单约 1180 只，总配额 2000 时池预算约 800。
         budget = max(
             0,
             limit - len(self._orders_symbols) - len(self._seeded_extra_tickers),
