@@ -203,7 +203,7 @@ export interface PoolBoardPayload {
 
 // ── 057 节点一：监控台（高亮面板 + 监控表 + 行详情三联图）──────────────
 
-interface MonitorPoolSummary {
+export interface MonitorPoolSummary {
   pool_id: string;
   label: string;
   description: string;

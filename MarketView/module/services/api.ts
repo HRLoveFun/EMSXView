@@ -1,6 +1,6 @@
 import type { MarketStateSnapshot } from '../types';
 import type { PoolBoardPayload } from '../types';
-import type { MonitorBoardPayload, TickerDetailPayload } from '../types';
+import type { MonitorBoardPayload, MonitorPoolSummary, TickerDetailPayload } from '../types';
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
 const TOKEN_KEY = 'emsx_token';
@@ -108,6 +108,17 @@ export async function fetchPoolBoard(
 }
 
 // ── 057 节点一：监控台（高亮面板 + 监控表 + 行详情）─────────────────────
+
+/** 可用指数池（表源优先；缺表时后端回落 config 验证池）。 */
+export async function fetchMonitorPools(): Promise<MonitorPoolSummary[]> {
+  const response = await fetch(`${API_BASE_URL}/api/marketview/pools`, {
+    headers: getAuthHeaders(),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response));
+  }
+  return (await response.json()) as MonitorPoolSummary[];
+}
 
 export async function fetchMonitorBoard(
   poolId?: string,

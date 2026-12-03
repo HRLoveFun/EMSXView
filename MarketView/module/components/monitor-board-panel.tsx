@@ -120,7 +120,7 @@ export const MonitorBoardPanel = ({
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               {data?.pool.description ??
-                'Pool members come from config; switches to index constituents once the table lands (DL-31).'}
+                'Select an index pool; members come from index_constituent.db (config fallback).'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
