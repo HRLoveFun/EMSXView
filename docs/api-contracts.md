@@ -279,6 +279,8 @@ export function getAuthHeaders(): HeadersInit {
 |------|------|------|
 | GET | `/api/marketview/snapshot?pool_id=&limit=&sort_by=` | 市场快照数据 |
 | GET | `/api/marketview/intraday-features?tickers=&bucket_minutes=` | 日内特征数据 |
+| GET | `/api/market-state/snapshot?tickers=&pool_id=` | 盘中市场状态快照；`pool_id` 由服务端展开整池白名单（整池不要用 tickers，避免超 8KB 握手行） |
+| WS | `/ws/market-state?tickers=&pool_id=` | 每 5 秒推送市场状态；白名单可为 `tickers` 或 `pool_id` |
 | POST | `/api/market-state/subscribe` | 注册池内额外 mktdata 订阅；请求 `tickers`（可选 `priorities`），响应含 `accepted/rejected/total_extra`、`session_filtered`、`subscription_truncated`（DL-31/218） |
 
 ### 5.9 Debug Router (`🔒`)

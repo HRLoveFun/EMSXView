@@ -66,7 +66,7 @@ export function useMarketStateStream(
 
     const loadOnce = async (): Promise<void> => {
       try {
-        const data = await fetchMarketStateSnapshot(list);
+        const data = await fetchMarketStateSnapshot(list, poolId);
         if (!cancelled) {
           setSnapshot(data);
           setError(null);
@@ -92,7 +92,7 @@ export function useMarketStateStream(
     connectTimer = setTimeout(() => {
       connectTimer = null;
       stream = createMarketStateStream({
-        url: resolveMarketStateStreamUrl(list),
+        url: resolveMarketStateStreamUrl(list, poolId),
         onSnapshot: (data) => {
           if (cancelled) return;
           setSnapshot(data);

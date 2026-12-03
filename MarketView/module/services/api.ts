@@ -43,15 +43,33 @@ async function readError(response: Response): Promise<string> {
   return text || `Request failed: ${response.status}`;
 }
 
+/**
+ * 超过该数量时改用 `pool_id`：几百个 ticker 拼进 URL 会把 WS 握手请求行推到
+ * uvicorn/websockets 的 ~8KB 上限之上，服务端直接 400（表现为实时列一直
+ * connecting）。300 个约 6KB，留足余量。
+ */
+const POOL_ID_TICKER_THRESHOLD = 300;
+
+function marketStateWhitelistParams(
+  tickers: string[] | undefined,
+  poolId?: string | null,
+): URLSearchParams {
+  const params = new URLSearchParams();
+  const usePoolId = Boolean(poolId) && (tickers?.length ?? 0) > POOL_ID_TICKER_THRESHOLD;
+  if (usePoolId) {
+    params.set('pool_id', poolId as string);
+  } else if (tickers?.length) {
+    params.set('tickers', tickers.join(','));
+  }
+  return params;
+}
+
 // 057 DL-15：盘中市场状态快照（实时列数据源；开关关闭时 enabled=false）
 export async function fetchMarketStateSnapshot(
   tickers?: string[],
+  poolId?: string | null,
 ): Promise<MarketStateSnapshot> {
-  const params = new URLSearchParams();
-  if (tickers?.length) {
-    params.set('tickers', tickers.join(','));
-  }
-  const query = params.toString();
+  const query = marketStateWhitelistParams(tickers, poolId).toString();
   const response = await fetch(
     `${API_BASE_URL}/api/market-state/snapshot${query ? `?${query}` : ''}`,
     { headers: getAuthHeaders() },
@@ -69,18 +87,18 @@ export async function fetchMarketStateSnapshot(
  * 盘中市场状态 WebSocket 地址（core 后端 `/ws/market-state`）。
  *
  * `VITE_API_URL` 为空时走同源（dev server 的 `/ws` 代理）；配置为 http(s) 绝对
- * 地址时同端口换成 ws(s)。tickers 作为连接期白名单，切换股票池时由调用方重连。
+ * 地址时同端口换成 ws(s)。tickers/pool_id 作为连接期白名单，切换股票池时由
+ * 调用方重连；整池较大时只传 pool_id，避免触发握手请求行长度上限。
  */
-export function resolveMarketStateStreamUrl(tickers: string[] = []): string {
+export function resolveMarketStateStreamUrl(
+  tickers: string[] = [],
+  poolId?: string | null,
+): string {
   const base = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
   const origin = base
     ? base.replace(/^http/, 'ws')
     : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`;
-  const params = new URLSearchParams();
-  if (tickers.length) {
-    params.set('tickers', tickers.join(','));
-  }
-  const query = params.toString();
+  const query = marketStateWhitelistParams(tickers, poolId).toString();
   return `${origin}/ws/market-state${query ? `?${query}` : ''}`;
 }
 

@@ -462,11 +462,12 @@ while not stop:
 - 契约：`MarketStateTickerState`（`platform_data/contracts/market_contracts.py`），`MARKET_STATE_SCHEMA_VERSION = "market-state-v2"`，v2 新增 `pct_change_1d`。
 - `GET /api/market-state/snapshot?tickers=A,B`：一次性快照（开关关闭时 `enabled:false`）。
 - `WS /ws/market-state?tickers=A,B`：每 `EMSXVIEW_MARKET_STATE_PUSH_INTERVAL`（默认 5）秒推送 `{"type":"market_state","data":…}`；`tickers` 为连接期白名单，切换股票池时以新 URL 重连。
+- `pool_id=SPX` 可替代 `tickers`：由服务端从 `index_constituent.db` 展开整池成员。**整池必须走 `pool_id`**——WS 握手请求行约 8KB 上限（uvicorn/websockets），SPX 503 只拼进 URL 约 10KB，会在应用层之前被 400 拒绝；前端在 tickers > 300 时自动改传 `pool_id`。
 - 白名单上限 3000（`routers/market_state.py::MAX_TICKERS`，与 `/subscribe` 的 `max_length` 对齐；当前最大指数池 SXXP 600、SPX 503），超出返回 400。
 
 ### 15.5 前端消费
 
-`useMarketStateStream(tickers)`（单连接，模块级持有）：首帧走 REST 避免空等 → 注册 mktdata 订阅（`POST /api/market-state/subscribe`）→ 打开 WS；WS 断开期间自动 5 秒 REST 轮询，重连成功后停止。表格层用 `buildLiveQuotes()` 把快照索引成 `Map<equ_ticker, state>`，实时列缺失回落 `—` / `n/a`，不填 0。
+`useMarketStateStream(tickers, poolId?)`（单连接，模块级持有）：整池（>300）只传 `pool_id`；首帧走 REST 避免空等 → 注册 mktdata 订阅（`POST /api/market-state/subscribe`）→ 打开 WS；WS 断开期间自动 5 秒 REST 轮询，重连成功后停止。表格层用 `buildLiveQuotes()` 把快照索引成 `Map<equ_ticker, state>`，实时列缺失回落 `—` / `n/a`，不填 0。
 
 ### 15.6 现场核对清单
 

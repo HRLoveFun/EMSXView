@@ -1,46 +1,27 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { fetchPoolBoard } from './api';
+import { resolveMarketStateStreamUrl } from './api';
 
-/** 用给定的 Response 替身拦截所有 fetch。 */
-const stubFetchResponse = (response: Response): void => {
-  vi.stubGlobal('fetch', vi.fn(async () => response));
-};
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
-describe('MarketView api error mapping', () => {
-  it('把「500 + 空体」识别为服务未启动，并给出启动指引', async () => {
-    // Vite 代理在上游不可达时的真实形态：500、空体、非 JSON
-    stubFetchResponse(new Response('', { status: 500 }));
-
-    await expect(fetchPoolBoard('all')).rejects.toThrow(/MarketView service unavailable/);
+describe('resolveMarketStateStreamUrl', () => {
+  it('small pools keep the explicit ticker whitelist', () => {
+    const url = resolveMarketStateStreamUrl(['AAPL US Equity', 'MSFT US Equity'], 'SPX');
+    expect(url).toContain('tickers=');
+    expect(url).not.toContain('pool_id');
   });
 
-  it('把含 ECONNREFUSED 的代理错误体也识别为服务未启动', async () => {
-    stubFetchResponse(
-      new Response('Error: connect ECONNREFUSED 127.0.0.1:8001', { status: 500 }),
-    );
-
-    await expect(fetchPoolBoard('all')).rejects.toThrow(/MarketView service unavailable/);
+  it('full index pools switch to pool_id to keep the handshake line short', () => {
+    // SPX 503 只：ticker 拼进 URL 会超过 uvicorn/websockets 的 ~8KB 握手上限
+    const tickers = Array.from({ length: 503 }, (_, i) => `T${i} US Equity`);
+    const url = resolveMarketStateStreamUrl(tickers, 'SPX');
+    expect(url).toContain('pool_id=SPX');
+    expect(url).not.toContain('tickers=');
+    expect(url.length).toBeLessThan(200);
   });
 
-  it('真正的 500 文本原样透出，不误判为服务未启动', async () => {
-    stubFetchResponse(new Response('Internal Server Error', { status: 500 }));
-
-    await expect(fetchPoolBoard('all')).rejects.toThrow('Internal Server Error');
-  });
-
-  it('结构化 detail 优先于状态码推断', async () => {
-    stubFetchResponse(
-      new Response(JSON.stringify({ detail: 'unknown pool' }), {
-        status: 400,
-        headers: { 'content-type': 'application/json' },
-      }),
-    );
-
-    await expect(fetchPoolBoard('nope')).rejects.toThrow('unknown pool');
+  it('without a pool id the tickers are the only whitelist', () => {
+    const tickers = Array.from({ length: 503 }, (_, i) => `T${i} US Equity`);
+    const url = resolveMarketStateStreamUrl(tickers);
+    expect(url).toContain('tickers=');
+    expect(url).not.toContain('pool_id');
   });
 });

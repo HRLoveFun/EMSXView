@@ -31,6 +31,8 @@ TICKERS_QUERY = (
     "逗号分隔的 ticker 白名单（如 `AAPL US Equity,MSFT US Equity`）；"
     f"缺省返回全部订阅标的，上限 {MAX_TICKERS} 个"
 )
+#: 池 ID 说明：整池标的由服务端展开，避免把几百个 ticker 拼进 URL
+POOL_QUERY = "指数池 ID（如 `SPX`）；整池白名单由服务端从 index_constituent 展开"
 
 
 def _baseline_lookup(tickers: list) -> dict:
@@ -55,15 +57,49 @@ def parse_tickers(raw: str | None) -> list[str] | None:
     return items
 
 
+def _pool_tickers(pool_id: str) -> list[str]:
+    """按池 ID 从 index_constituent 展开成员（服务端白名单）。"""
+    from platform_data.adapters.index_pool import IndexPoolAdapter
+
+    pool = IndexPoolAdapter().get_pool(pool_id)
+    return [member.equ_ticker for member in pool.members]
+
+
+def resolve_tickers(raw: str | None, pool_id: str | None = None) -> list[str] | None:
+    """白名单解析：显式 tickers 优先，否则按 pool_id 展开。
+
+    WS 握手请求行有约 8KB 上限（uvicorn/websockets），整池几百个 ticker 拼进
+    URL 会被直接 400 拒绝；池 ID 只占几十字节，由服务端展开成员。
+    """
+    if raw:
+        return parse_tickers(raw)
+    if not pool_id:
+        return None
+    from platform_data.adapters.index_pool import IndexPoolUnavailable, UnknownIndexPool
+
+    try:
+        items = _pool_tickers(pool_id)
+    except (UnknownIndexPool, IndexPoolUnavailable) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if len(items) > MAX_TICKERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Pool {pool_id} has {len(items)} tickers; max {MAX_TICKERS}",
+        )
+    return items
+
+
 @router.get("/api/market-state/snapshot", response_model=ApiResponse)
 async def get_market_state_snapshot(
     tickers: str | None = Query(default=None, description=TICKERS_QUERY),
+    pool_id: str | None = Query(default=None, description=POOL_QUERY),
     user: dict = Depends(verify_token),
     bloomberg=Depends(get_bloomberg_service),
 ) -> ApiResponse:
     """逐票盘中状态快照（开关关闭时返回 `enabled:false`，不报错）。
 
-    `tickers` 可选：MarketView 股票池工作站只取池内标的，避免把全量订单标的推给前端。
+    `tickers`/`pool_id` 可选：MarketView 股票池工作站只取池内标的，
+    避免把全量订单标的推给前端。整池较大时前端只传 `pool_id`，由服务端展开。
     """
     if not mss.intraday_state_enabled():
         return ApiResponse(
@@ -71,11 +107,13 @@ async def get_market_state_snapshot(
             data={"enabled": False, "tickers": []},
             message="intraday market state disabled (EMSXVIEW_INTRADAY_STATE_ENABLED)",
         )
+    # 池展开涉及 SQLite 读取，放到线程池，避免阻塞事件循环
+    wanted = await asyncio.to_thread(resolve_tickers, tickers, pool_id)
     snapshot = await asyncio.to_thread(
         mss.build_market_state_snapshot,
         bloomberg,
         baseline_lookup=_baseline_lookup,
-        tickers=parse_tickers(tickers),
+        tickers=wanted,
     )
     return ApiResponse(success=True, data=mss.snapshot_payload(snapshot))
 
@@ -135,15 +173,17 @@ async def get_monitor_thresholds(user: dict = Depends(verify_token)) -> ApiRespo
 async def ws_market_state(
     ws: WebSocket,
     tickers: str | None = Query(default=None, description=TICKERS_QUERY),
+    pool_id: str | None = Query(default=None, description=POOL_QUERY),
 ):
     """每 5 秒推送一次快照；开关关闭时推送 `enabled:false` 心跳。
 
-    `tickers` 与 REST 同义：连接期固定白名单（前端切换股票池时以新 URL 重连），
-    服务端按白名单裁剪推送内容并跳过无关标的的基线查询。白名单超限直接拒绝
-    握手，不降级成「推送全部标的」。
+    `tickers`/`pool_id` 与 REST 同义：连接期固定白名单（前端切换股票池时以新
+    URL 重连），服务端按白名单裁剪推送内容并跳过无关标的的基线查询。白名单
+    超限或池不可用时直接拒绝握手，不降级成「推送全部标的」。
     """
     try:
-        wanted = parse_tickers(tickers)
+        # 池展开涉及 SQLite 读取，放到线程池，避免阻塞事件循环
+        wanted = await asyncio.to_thread(resolve_tickers, tickers, pool_id)
     except HTTPException:
         await ws.close(code=1008)
         return

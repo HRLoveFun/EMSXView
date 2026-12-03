@@ -111,6 +111,31 @@ def test_snapshot_accepts_largest_index_pool(monkeypatch):
     assert response.status_code == 200
 
 
+def test_snapshot_expands_pool_id_whitelist(monkeypatch):
+    """整池只传 pool_id：服务端展开成员，避免几百个 ticker 撑爆 WS 握手行。"""
+    monkeypatch.setattr(settings, "EMSXVIEW_INTRADAY_STATE_ENABLED", True)
+    monkeypatch.setattr(market_state, "_baseline_lookup", lambda tickers: {})
+    monkeypatch.setattr(
+        market_state, "_pool_tickers", lambda pool_id: ["MSFT US Equity"],
+    )
+    response = _client().get("/api/market-state/snapshot?pool_id=SPX")
+    assert response.status_code == 200
+    tickers = [state["equ_ticker"] for state in response.json()["data"]["tickers"]]
+    assert tickers == ["MSFT US Equity"]
+
+
+def test_snapshot_rejects_unknown_pool(monkeypatch):
+    from platform_data.adapters.index_pool import UnknownIndexPool
+
+    monkeypatch.setattr(settings, "EMSXVIEW_INTRADAY_STATE_ENABLED", True)
+
+    def _raise(pool_id: str):
+        raise UnknownIndexPool(f"Unknown index pool: {pool_id}")
+
+    monkeypatch.setattr(market_state, "_pool_tickers", _raise)
+    response = _client().get("/api/market-state/snapshot?pool_id=NOPE")
+    assert response.status_code == 400
+
 
 @pytest.mark.asyncio
 async def test_gateway_broadcasts_market_state():
