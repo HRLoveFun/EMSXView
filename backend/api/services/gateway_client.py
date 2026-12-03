@@ -294,7 +294,21 @@ def parse_stream_message(raw: str | bytes) -> StreamMessage:
         payload = json.loads(raw)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"WS 帧不是合法 JSON: {exc}") from exc
-    if not isinstance(payload, dict) or "type" not in payload:
+    if not isinstance(payload, dict):
+        raise ValueError("WS 帧不是 JSON 对象")
+    if "type" not in payload:
+        # 网关拒绝订阅时先发错误包再关闭（无 type，带 code/message，契约
+        # `error_envelope`）。识别成 error 帧，让消费方拿到真实原因，而不是
+        # 被当成协议损坏反复重连。
+        if "code" in payload:
+            return StreamMessage(
+                type="error",
+                ts=str(payload.get("ts", "")),
+                data={
+                    "code": payload.get("code"),
+                    "message": payload.get("message"),
+                },
+            )
         raise ValueError("WS 帧缺少 type 字段")
     kind = str(payload["type"])
     ts = str(payload.get("ts", ""))

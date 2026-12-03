@@ -450,6 +450,20 @@ def test_parse_stream_message_rejects_non_json() -> None:
         gc.parse_stream_message("not-json")
 
 
+def test_parse_stream_message_recognises_gateway_error_envelope() -> None:
+    """网关拒绝订阅时发的是无 type 的错误包，必须还原真实原因。"""
+    msg = gc.parse_stream_message(
+        '{"code": 2002, "message": "订阅数已达上限 2000", "data": null, "ts": "t"}'
+    )
+    assert msg.type == "error"
+    assert msg.data == {"code": 2002, "message": "订阅数已达上限 2000"}
+
+
+def test_parse_stream_message_rejects_non_object_payload() -> None:
+    with pytest.raises(ValueError):
+        gc.parse_stream_message("[1, 2, 3]")
+
+
 @pytest.mark.asyncio
 async def test_stream_yields_frames_in_order() -> None:
     """帧按到达顺序产出，且关闭时释放连接。"""

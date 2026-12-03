@@ -346,6 +346,15 @@ class GatewayMktdataFeed:
             if message.data:
                 self._on_quotes(message.data, message.ts, message.type)
             return
+        if message.type == "error":
+            # 网关拒绝订阅（额度/参数）时发的错误包；不识别会让下游误以为
+            # 是协议损坏并静默重连。
+            logger.warning(
+                "Gateway rejected marketdata stream: code=%s message=%s",
+                message.data.get("code"),
+                message.data.get("message"),
+            )
+            return
         if message.type == "status":
             dropped = message.data.get("dropped") if isinstance(message.data, dict) else None
             if dropped:
