@@ -462,7 +462,7 @@ while not stop:
 - 契约：`MarketStateTickerState`（`platform_data/contracts/market_contracts.py`），`MARKET_STATE_SCHEMA_VERSION = "market-state-v2"`，v2 新增 `pct_change_1d`。
 - `GET /api/market-state/snapshot?tickers=A,B`：一次性快照（开关关闭时 `enabled:false`）。
 - `WS /ws/market-state?tickers=A,B`：每 `EMSXVIEW_MARKET_STATE_PUSH_INTERVAL`（默认 5）秒推送 `{"type":"market_state","data":…}`；`tickers` 为连接期白名单，切换股票池时以新 URL 重连。
-- 白名单上限 500（`routers/market_state.py::MAX_TICKERS`），超出返回 400。
+- 白名单上限 3000（`routers/market_state.py::MAX_TICKERS`，与 `/subscribe` 的 `max_length` 对齐；当前最大指数池 SXXP 600、SPX 503），超出返回 400。
 
 ### 15.5 前端消费
 

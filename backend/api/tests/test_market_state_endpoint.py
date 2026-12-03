@@ -98,6 +98,20 @@ def test_snapshot_rejects_oversized_ticker_list(monkeypatch):
     assert response.status_code == 400
 
 
+def test_snapshot_accepts_largest_index_pool(monkeypatch):
+    """回归：最大指数池（SXXP 600 / SPX 503）整池订阅不得被白名单上限拒绝。
+
+    上限小于池大小时，REST 首帧 400 + WS 握手 403，前端实时列会永远停在
+    connecting（表现为页面一直在加载）。
+    """
+    monkeypatch.setattr(settings, "EMSXVIEW_INTRADAY_STATE_ENABLED", True)
+    monkeypatch.setattr(market_state, "_baseline_lookup", lambda tickers: {})
+    largest_pool = ",".join(f"T{i} US Equity" for i in range(600))
+    response = _client().get(f"/api/market-state/snapshot?tickers={largest_pool}")
+    assert response.status_code == 200
+
+
+
 @pytest.mark.asyncio
 async def test_gateway_broadcasts_market_state():
     """网关广播 market_state 事件（真实 WS 握手属部署期观测，不在 CI）。"""

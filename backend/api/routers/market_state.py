@@ -22,8 +22,10 @@ from services.realtime_gateway import realtime_gw
 
 router = APIRouter(tags=["MarketState"])
 
-#: 单次请求/单条 WS 连接的 ticker 白名单上限（与 /subscribe 的 max_length 对齐）
-MAX_TICKERS = 500
+#: 单次请求/单条 WS 连接的 ticker 白名单上限（与 /subscribe 的 max_length 对齐）。
+#: 全量指数池最大 600（SXXP），SPX 为 503；上限必须覆盖最大池，否则前端整池订阅
+#: 会在 REST 拿到 400、WS 握手被 403，实时列永远停在 connecting。
+MAX_TICKERS = 3000
 #: REST 与 WS 共用的 tickers 说明
 TICKERS_QUERY = (
     "逗号分隔的 ticker 白名单（如 `AAPL US Equity,MSFT US Equity`）；"
