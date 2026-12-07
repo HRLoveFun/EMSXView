@@ -60,14 +60,21 @@ def _parse_date(raw: str) -> date:
 
 @dataclass(frozen=True)
 class MarketClock:
-    """所选市场各自的本地日期（用于单日目标与区间参考日）。"""
+    """所选市场各自的本地日期（用于单日目标与区间参考日）。
+
+    ``unknown`` 为会话注册表未覆盖的交易所代码（如 PW/CN/SZ）：这些市场
+    无法换算本地日期，按服务器本地日期兜底并记入 ``unknown``，**不得**因此
+    让正式查询失败（正式库仍可按这些代码过滤）。
+    """
 
     today: date
     per_market: dict[str, date]
+    unknown: tuple[str, ...] = ()
 
     @property
     def mixed(self) -> bool:
-        return len(set(self.per_market.values())) > 1
+        known = [value for code, value in self.per_market.items() if code not in self.unknown]
+        return len(set(known)) > 1
 
     def describe(self) -> str:
         return "、".join(f"{code}={_fmt(value)}" for code, value in self.per_market.items())
@@ -90,7 +97,7 @@ class BriefTarget:
 
 
 def market_clock(markets: Iterable[str], now: Optional[datetime] = None) -> MarketClock:
-    """按市场时区取各自「今天」；无市场时退回服务器本地日期。"""
+    """按市场时区取各自「今天」；未注册市场按服务器日期兜底，不阻断查询。"""
     codes = tuple(
         dict.fromkeys(code.strip().upper() for code in markets if code and code.strip())
     )
@@ -99,12 +106,16 @@ def market_clock(markets: Iterable[str], now: Optional[datetime] = None) -> Mark
         return MarketClock(reference.date(), {})
     adapter = ExchangeSessionAdapter()
     per_market: dict[str, date] = {}
+    unknown: list[str] = []
     for code in codes:
         session = adapter.get_session(code)
         if session is None:
-            raise ValueError(f"未注册的市场代码：{code}")
+            per_market[code] = reference.date()
+            unknown.append(code)
+            continue
         per_market[code] = reference.astimezone(ZoneInfo(session.timezone)).date()
-    return MarketClock(max(per_market.values()), per_market)
+    known = [value for code, value in per_market.items() if code not in unknown]
+    return MarketClock(max(known) if known else reference.date(), per_market, tuple(unknown))
 
 
 def prepare_target(

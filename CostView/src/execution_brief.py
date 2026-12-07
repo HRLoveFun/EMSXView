@@ -911,6 +911,14 @@ _INTRADAY_UNAVAILABLE = (
 )
 
 
+def _merge_availability(overrides: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """按 key 覆盖基础缺口声明，避免同一 key 在列表中出现两次（React key 冲突）。"""
+    pending = dict(overrides)
+    merged = [pending.pop(item["key"], dict(item)) for item in DATA_AVAILABILITY]
+    merged.extend(pending.values())
+    return merged
+
+
 def build_intraday_brief(
     *,
     trade_date: Optional[str] = None,
@@ -1034,25 +1042,24 @@ def build_intraday_brief(
         "top_traders": _dimension_rows(rows, "trader_name", 20),
         "top_orders": _top_orders(rows, max(1, top_n)),
         "anomaly": _anomaly(rows, thresholds),
-        "data_availability": [
-            *[dict(item) for item in DATA_AVAILABILITY],
-            *(
-                {"key": key, "label": label, "status": "unavailable", "reason": reason}
+        "data_availability": _merge_availability({
+            **{
+                key: {"key": key, "label": label, "status": "unavailable", "reason": reason}
                 for key, label, reason in _INTRADAY_UNAVAILABLE
-            ),
-            {
+            },
+            "arrival_cost": {
                 "key": "arrival_cost",
                 "label": "到达价成本",
                 "status": "partial",
                 "reason": "运营库仅部分订单提供 arrivalPrice，缺失订单不计入加权",
             },
-            {
+            "order_status": {
                 "key": "order_status",
                 "label": "订单状态",
                 "status": "partial",
                 "reason": "盘中仅有下单与成交进度，撤单/拒单需正式库",
             },
-        ],
+        }),
         "notes": [
             *BRIEF_NOTES,
             INTRADAY_NOTE,

@@ -270,6 +270,23 @@ def test_router_data_not_ready_is_503(tmp_path, monkeypatch):
     assert response.json()["detail"]["code"] == "data_not_ready"
 
 
+def test_router_unknown_market_uses_server_date_fallback(tmp_path, monkeypatch):
+    """未注册市场（如 PW）仍可查正式数据：日期按服务器兜底，不得 422。"""
+    client = _client(monkeypatch, make_manager(tmp_path, [
+        {"OrderId": "P1", "Exchange": "PW", "Side": "BUY",
+         "order_as_of_date": "20261022"},
+    ]))
+    response = client.get(
+        "/api/tca/brief",
+        params={"last": "day", "exchange": "PW", "source": "auto"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["period"]["start_date"] == "20261022"
+    assert data["resolution"]["source"] == "formal"
+
+
 def test_router_auto_range_degrades_to_formal(tmp_path, monkeypatch):
     """区间期间不支持盘中：auto 自动降级为正式，并在 resolution 说明原因。"""
     client = _client(monkeypatch, make_manager(tmp_path, _rows()))
@@ -427,6 +444,18 @@ def test_intraday_brief_missing_store_raises(tmp_path, monkeypatch):
         execution_brief.build_intraday_brief(trade_date="20261207")
 
 
+def test_intraday_availability_keys_are_unique(tmp_path, monkeypatch):
+    """盘中缺口声明按 key 覆盖基础列表，不能出现重复 key（前端 React key 冲突）。"""
+    trade_date = _write_intraday_snapshot(tmp_path, monkeypatch, [_snapshot()])
+
+    data = execution_brief.build_intraday_brief(trade_date=trade_date)
+
+    keys = [item["key"] for item in data["data_availability"]]
+    assert len(keys) == len(set(keys))
+    status = {item["key"]: item["status"] for item in data["data_availability"]}
+    assert status["order_status"] == "partial"
+
+
 def test_intraday_brief_filters_by_exchange(tmp_path, monkeypatch):
     """指定市场后只保留该市场订单（此前盘中口径忽略筛选）。"""
     trade_date = _write_intraday_snapshot(tmp_path, monkeypatch, [
@@ -489,6 +518,23 @@ def test_brief_time_today_prev_and_future():
         brief_time.prepare_target(last="today", markets=["US", "JP"], now=now)
     with pytest.raises(ValueError):
         brief_time.prepare_target(trade_date="20261209", markets=["US"], now=now)
+
+
+def test_brief_time_unknown_market_falls_back_without_error():
+    """未注册市场（PW/CN 等）不得阻断正式查询：按服务器日期兜底并记录。"""
+    from datetime import datetime, timedelta, timezone
+
+    from CostView.src import brief_time
+
+    now = datetime(2026, 12, 8, 5, 0, tzinfo=timezone(timedelta(hours=8)))
+    clock = brief_time.market_clock(["PW"], now)
+    assert clock.unknown == ("PW",)
+    assert clock.today == now.date()
+
+    target = brief_time.prepare_target(
+        last="day", markets=["PW"], latest_data_date="20261022", now=now,
+    )
+    assert target.trade_date == "20261022"
 
 
 def test_intraday_missing_table_is_not_ready(tmp_path, monkeypatch):
