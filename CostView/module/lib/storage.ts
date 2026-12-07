@@ -21,6 +21,7 @@ const COSTVIEW_SCORECARD_KEY = 'emsx_costview_scorecard_v1';
 // 而 month 规模的 BDIB 健康扫描必然撞上后端 25s 超时护栏（见 bdib_health），
 // 因此换 key 让历史配置一次性失效，避免老浏览器继续落在超时路径上。
 const COSTVIEW_MONITORING_KEY = 'emsx_costview_monitoring_v2';
+const COSTVIEW_BRIEF_REFRESH_KEY = 'emsx_costview_brief_refresh_v1';
 
 export const DEFAULT_FILTER_FORM_STATE: CostViewFilterFormState = {
   orderIds: '',
@@ -279,4 +280,27 @@ export function loadCostViewMonitoringState(): MonitoringViewState {
 export function saveCostViewMonitoringState(state: MonitoringViewState): void {
   if (typeof window === 'undefined') return;
   localStorage.setItem(COSTVIEW_MONITORING_KEY, JSON.stringify(state));
+}
+
+// ── 执行简报自动刷新（页面层探测式刷新）──────────────────────────────────────
+
+/** 允许的检查间隔：1 分钟 / 5 分钟 / 关闭（0）；其它值一律回落默认。 */
+const VALID_BRIEF_REFRESH_MS: readonly number[] = [60000, 300000, 0];
+const DEFAULT_BRIEF_REFRESH_MS = 60000;
+
+export function loadBriefAutoRefreshMs(): number {
+  if (typeof window === 'undefined') return DEFAULT_BRIEF_REFRESH_MS;
+  const raw = safeParse<number>(
+    localStorage.getItem(COSTVIEW_BRIEF_REFRESH_KEY),
+    DEFAULT_BRIEF_REFRESH_MS,
+  );
+  return VALID_BRIEF_REFRESH_MS.includes(raw) ? raw : DEFAULT_BRIEF_REFRESH_MS;
+}
+
+export function saveBriefAutoRefreshMs(intervalMs: number): void {
+  if (typeof window === 'undefined') return;
+  const value = VALID_BRIEF_REFRESH_MS.includes(intervalMs)
+    ? intervalMs
+    : DEFAULT_BRIEF_REFRESH_MS;
+  localStorage.setItem(COSTVIEW_BRIEF_REFRESH_KEY, JSON.stringify(value));
 }

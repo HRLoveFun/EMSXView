@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAsyncData } from '@shared/hooks/use-async-data';
+import { useAutoRefresh } from '@shared/hooks/use-auto-refresh';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -12,6 +13,7 @@ import {
   type TcaDataFreshness,
 } from '../../services/api';
 import { createDefaultCostViewConfig, thresholdsToPayload } from '../../lib/thresholds';
+import { loadBriefAutoRefreshMs, saveBriefAutoRefreshMs } from '../../lib/storage';
 import type { BriefPeriodPreset, CostViewConfig } from '../../types';
 import {
   DIMENSION_CHIPS,
@@ -61,12 +63,35 @@ const FRESHNESS_TONES: Record<TcaDataFreshness['status'], string> = {
   fail: 'text-red-600',
 };
 
+const REFRESH_OPTIONS = [
+  { value: '60000', label: '1 分钟' },
+  { value: '300000', label: '5 分钟' },
+  { value: '0', label: '关闭' },
+];
+
+/** 探测结果：基线（首次）→ 无变化 / 大区间跳过 / 已重取 */
+type ProbeStatus = 'baseline' | 'unchanged' | 'skipped' | 'updated';
+
+const PROBE_LABELS: Record<ProbeStatus, string> = {
+  baseline: '已就绪',
+  unchanged: '数据无新版本',
+  skipped: '数据已更新（大区间请手动刷新）',
+  updated: '检测到新数据，已重新取数',
+};
+
 /** ``YYYYMMDD`` → ``YYYY-MM-DD``；其它值原样展示。 */
 function formatFreshnessDate(value: string | null): string {
   if (!value) return '—';
   return /^\d{8}$/.test(value)
     ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`
     : value;
+}
+
+/** 时间戳或 ISO 字符串 → 本地 ``HH:mm:ss``；非法值显示占位。 */
+function formatClock(value: number | string | null): string {
+  if (value === null || value === '') return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString();
 }
 
 /** 执行简报主视图（230）：期间选择 + 订单级摘要 + 重点订单 + 数据缺口。 */
@@ -87,13 +112,61 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
   const [formError, setFormError] = useState<string | null>(null);
 
   const options = useAsyncData('brief-filter-options', () => fetchTraderFilterOptions());
+
+  const [refreshMs, setRefreshMs] = useState(() => loadBriefAutoRefreshMs());
+  const [probeStatus, setProbeStatus] = useState<ProbeStatus>('baseline');
+  // 上一次见到的数据日与简报重取函数：在 onData 回调里比对，避免渲染期读 ref
+  const lastLatestDateRef = useRef<string | null | undefined>(undefined);
+  const briefReloadRef = useRef<() => void>(() => {});
+
   // 数据就绪标识：走独立的新鲜度端点，不继承 Analysis 的筛选条件。
-  const freshness = useAsyncData('tca-data-freshness', () => fetchDataFreshness());
+  // 探测优先：只有数据日变化、且当前是轻区间（day/week）时才重取简报。
+  const freshness = useAsyncData(
+    'tca-data-freshness',
+    () => fetchDataFreshness(),
+    (data) => {
+      const previous = lastLatestDateRef.current;
+      lastLatestDateRef.current = data.latest_date;
+      if (previous === undefined) {
+        setProbeStatus('baseline');
+        return;
+      }
+      if (previous === data.latest_date) {
+        setProbeStatus('unchanged');
+        return;
+      }
+      // 月/季/年为数十秒级同步聚合，自动重查会与用户操作抢后端信号量
+      if (applied.preset !== 'day' && applied.preset !== 'week') {
+        setProbeStatus('skipped');
+        return;
+      }
+      briefReloadRef.current();
+      setProbeStatus('updated');
+    },
+  );
   const queryKey = applied.preset === 'custom'
     && (!applied.startDate || !applied.endDate)
     ? null
     : JSON.stringify(applied);
   const brief = useAsyncData(queryKey, () => fetchExecutionBrief(applied));
+
+  // effect 内只同步引用、不触发渲染（brief 声明在 freshness 之后，用 ref 打破顺序）
+  useEffect(() => {
+    briefReloadRef.current = brief.reload;
+  });
+
+  const { lastTickAt } = useAutoRefresh({
+    intervalMs: refreshMs,
+    enabled: refreshMs > 0,
+    onTick: freshness.reload,
+  });
+
+  const changeRefresh = (value: string | string[]) => {
+    const raw = Array.isArray(value) ? value[0] : value;
+    const next = Number(raw ?? 0);
+    setRefreshMs(next);
+    saveBriefAutoRefreshMs(next);
+  };
 
   const patch = (update: Partial<BriefFilterForm>) =>
     setFilters((current) => ({ ...current, ...update }));
@@ -182,7 +255,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span className="font-medium text-foreground">数据新鲜度</span>
-                {freshness.isLoading ? (
+                {freshness.isLoading && !freshness.data ? (
                   <span>加载中…</span>
                 ) : freshness.error || !freshness.data ? (
                   <span className="text-amber-600">不可用</span>
@@ -193,13 +266,26 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
                     </span>
                     <span>最新 {formatFreshnessDate(freshness.data.latest_date)}</span>
                     <span>滞后 {freshness.data.lag_business_days ?? '—'} 个交易日</span>
-                    <span>· 检查于 {new Date(freshness.data.checked_at).toLocaleTimeString()}</span>
+                    <span>· 检查于 {formatClock(freshness.data.checked_at)}</span>
                   </>
                 )}
+                <span className="mx-1 text-border">|</span>
+                <span className="font-medium text-foreground">自动检查</span>
+                <SegmentedField
+                  ariaLabel="简报自动刷新间隔"
+                  options={REFRESH_OPTIONS}
+                  value={String(refreshMs)}
+                  onChange={changeRefresh}
+                />
+                <span>
+                  {refreshMs > 0
+                    ? `每 ${refreshMs / 60000} 分钟 · 最近 ${formatClock(lastTickAt ?? freshness.data?.checked_at ?? null)} · ${PROBE_LABELS[probeStatus]}`
+                    : '已关闭'}
+                </span>
               </div>
             </div>
             <div className="flex flex-col items-end gap-1">
-              <Button onClick={generate} disabled={loading}>
+              <Button onClick={generate} disabled={!data && loading}>
                 <RefreshCw className={`mr-2 h-4 w-4 ${brief.isLoading ? 'animate-spin' : ''}`} />
                 生成简报
               </Button>
@@ -344,7 +430,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
               )}
             </div>
             <div>
-              口径 v{data.spec_version} · 订单 {data.coverage.orders.toLocaleString()} · 标的 {data.coverage.symbols.toLocaleString()}
+              口径 v{data.spec_version} · 简报生成于 {formatClock(data.generated_at)} · 订单 {data.coverage.orders.toLocaleString()} · 标的 {data.coverage.symbols.toLocaleString()}
               {data.coverage.fx_missing_orders > 0 && (
                 <span className="ml-2 text-amber-600">
                   · USD 未换算 {data.coverage.fx_missing_orders} 单

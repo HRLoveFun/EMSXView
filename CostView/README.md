@@ -143,6 +143,7 @@ python main.py
 - 最近使用值按 scope 记录（`lib/recent-values.ts`），同一作用域最多 6 个，列表顶部置顶。
 - 筛选变更立即生效；页码统一由 `lib/trader-filters.ts` 的 `traderFiltersToQuery` 换算，非翻页变更回到第 1 页。
 - **Brief 是暂存式筛选**：维度选择不立即查询，点击「生成简报」才生效；已选标签统一由 `FilterSummaryBar` 在筛选区底部展示（`SearchableSelect` 传 `showSelectedChips={false}`），不在每个下拉框下方堆叠 chip 挤动布局。草稿与已生效口径不一致时按钮旁提示「筛选已修改，生成后生效」。
+- **Brief 自动刷新是「探测式」**：每 1 分钟（可切 5 分钟或关闭）只调 `/api/tca/data-freshness`（后端即 `SELECT MAX(order_as_of_date)`），数据日变化时才重取简报；`day` / `week` 自动重取，`month` / `quarter` / `year` / 自定义只提示「数据已更新（大区间请手动刷新）」，避免数十秒级同步聚合被后台定时触发。间隔存 `localStorage`（`emsx_costview_brief_refresh_v1`），页面隐藏时不探测、恢复可见时立即补一次。该行为只刷新页面，不改变数据时效——盘中 `latest_date` 仍为上一交易日。
 
 ## 指标口径（2026-11-27 起）
 

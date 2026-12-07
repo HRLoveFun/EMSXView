@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ExecutionBriefView } from '../components/brief/ExecutionBriefView';
 import type { ExecutionBriefPayload } from '../types';
 
@@ -224,5 +224,111 @@ describe('ExecutionBriefView', () => {
 
     expect(screen.getByText('筛选条件不完整')).toBeInTheDocument();
     expect(mockFetchBrief).toHaveBeenCalledTimes(callsBefore);
+  });
+});
+
+describe('ExecutionBriefView 自动刷新', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  /** fake timers 下 waitFor 会按真实定时器轮询而卡住，改用微任务批次落地 */
+  async function flushAsync(): Promise<void> {
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+  }
+
+  it('默认启用 1 分钟自动检查，并显示就绪状态', async () => {
+    render(<ExecutionBriefView />);
+    await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
+
+    expect(screen.getByRole('button', { name: '1 分钟' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/每 1 分钟/)).toBeInTheDocument();
+    expect(screen.getByText(/已就绪/)).toBeInTheDocument();
+  });
+
+  it('到点只探测新鲜度，数据日未变时不重查简报', async () => {
+    vi.useFakeTimers();
+    try {
+      render(<ExecutionBriefView />);
+      await flushAsync();
+      const briefCalls = mockFetchBrief.mock.calls.length;
+      const freshnessCalls = mockFetchFreshness.mock.calls.length;
+
+      await act(async () => { vi.advanceTimersByTime(60000); });
+      await flushAsync();
+
+      expect(mockFetchFreshness.mock.calls.length).toBe(freshnessCalls + 1);
+      expect(mockFetchBrief.mock.calls.length).toBe(briefCalls);
+      expect(screen.getByText(/数据无新版本/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('数据日变化时自动重查简报', async () => {
+    vi.useFakeTimers();
+    try {
+      render(<ExecutionBriefView />);
+      await flushAsync();
+      const briefCalls = mockFetchBrief.mock.calls.length;
+
+      mockFetchFreshness.mockResolvedValueOnce({
+        latest_date: '20261130', lag_business_days: 0, status: 'ok',
+        thresholds: { warn: 1, fail: 3 }, checked_at: '2026-12-01T10:00:00',
+      });
+
+      await act(async () => { vi.advanceTimersByTime(60000); });
+      await flushAsync();
+
+      expect(mockFetchBrief.mock.calls.length).toBe(briefCalls + 1);
+      expect(screen.getByText(/检测到新数据/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('切到关闭后不再探测', async () => {
+    vi.useFakeTimers();
+    try {
+      render(<ExecutionBriefView />);
+      await flushAsync();
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+      await flushAsync();
+      const briefCalls = mockFetchBrief.mock.calls.length;
+      const freshnessCalls = mockFetchFreshness.mock.calls.length;
+
+      await act(async () => { vi.advanceTimersByTime(180000); });
+      await flushAsync();
+
+      expect(mockFetchFreshness.mock.calls.length).toBe(freshnessCalls);
+      expect(mockFetchBrief.mock.calls.length).toBe(briefCalls);
+      expect(screen.getByText('已关闭')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('大区间只提示新数据，不自动重查', async () => {
+    vi.useFakeTimers();
+    try {
+      render(<ExecutionBriefView />);
+      await flushAsync();
+      fireEvent.click(screen.getByRole('button', { name: '每月' }));
+      await flushAsync();
+      const briefCalls = mockFetchBrief.mock.calls.length;
+
+      mockFetchFreshness.mockResolvedValueOnce({
+        latest_date: '20261130', lag_business_days: 0, status: 'ok',
+        thresholds: { warn: 1, fail: 3 }, checked_at: '2026-12-01T10:00:00',
+      });
+      await act(async () => { vi.advanceTimersByTime(60000); });
+      await flushAsync();
+
+      expect(mockFetchBrief.mock.calls.length).toBe(briefCalls);
+      expect(screen.getByText(/大区间请手动刷新/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
