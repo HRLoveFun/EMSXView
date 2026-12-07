@@ -349,6 +349,21 @@ def test_intraday_brief_filters_by_exchange(tmp_path, monkeypatch):
     assert data["coverage"]["exchanges"] == ["JP"]
 
 
+def test_intraday_brief_empty_market_returns_same_day_zero(tmp_path, monkeypatch):
+    """已收盘市场当日无订单：返回当天 0 单临时简报，不回退前一日。"""
+    trade_date = _write_intraday_snapshot(tmp_path, monkeypatch, [
+        _snapshot(sequence=1, exchange="JP", symbol="7203 JP Equity"),
+    ])
+
+    data = execution_brief.build_intraday_brief(trade_date=trade_date, exchange="HK")
+
+    assert data["provisional"] is True
+    assert data["period"]["start_date"] == trade_date
+    assert data["coverage"]["orders"] == 0
+    assert data["filters"]["exchange"] == ["HK"]
+    assert any("没有订单或成交" in note for note in data["notes"])
+
+
 def test_markets_all_closed_uses_market_local_clock():
     """auto 口径：按市场本地收盘时刻判断，未指定/未注册一律 False。"""
     from datetime import datetime, timezone

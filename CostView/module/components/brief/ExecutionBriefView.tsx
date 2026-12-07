@@ -491,6 +491,16 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
             </Alert>
           )}
 
+          {data.provisional && data.coverage.orders === 0 && (
+            <Alert>
+              <AlertTitle>当日无订单</AlertTitle>
+              <AlertDescription>
+                当前筛选范围在今天没有订单或成交（临时口径），不会回退到前一交易日的正式数据。
+                如需查看上一交易日，请把口径切到「正式」。
+              </AlertDescription>
+            </Alert>
+          )}
+
           <BriefKpiCards brief={data} />
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

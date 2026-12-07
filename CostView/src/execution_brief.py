@@ -751,6 +751,11 @@ INTRADAY_NOTE = (
     "排名与对外结论只用正式数据。"
 )
 
+INTRADAY_EMPTY_NOTE = (
+    "筛选范围内当日没有订单或成交（临时口径），"
+    "这里不回退到前一交易日的正式数据。"
+)
+
 # 盘中不可得的指标（依赖收盘价 / 决策价 / 当日 bar）：显式披露，不静默填 0
 _INTRADAY_UNAVAILABLE = (
     ("wagner_is", "Wagner IS", "需决策价与收盘价，盘中不可得"),
@@ -797,12 +802,9 @@ def build_intraday_brief(
         "strategy_type": _multi_csv(strategy_type),
         "broker": _multi_csv(broker),
     }
+    # 筛选后为空 = 当日该市场确实没有订单，不是数据源缺失：
+    # 返回空临时简报，避免回退到前一交易日的正式数据造成误读。
     snapshots = [item for item in snapshots if _snapshot_matches(item, wanted)]
-    if not snapshots:
-        raise DataNotReadyError(
-            f"盘中库 {target} 无符合筛选的订单快照（筛选："
-            f"exchange={exchange or '全部'}）"
-        )
 
     fx_map = _usd_fx_map()
     rows = [_intraday_row(item, fx_map) for item in snapshots]
@@ -819,7 +821,15 @@ def build_intraday_brief(
             "start_date": target, "end_date": target, "preset": "day",
             "label": "当日（临时）", "as_of_date": target,
         },
-        "filters": {key: [] for key, _ in _DIMENSIONS},
+        "filters": {
+            "trader": sorted(wanted["trader"]),
+            "ticker": sorted(wanted["ticker"]),
+            "exchange": sorted(wanted["exchange"]),
+            "side": sorted(wanted["side"]),
+            "strategy_type": sorted(wanted["strategy_type"]),
+            "algo": [],
+            "broker": sorted(wanted["broker"]),
+        },
         "coverage": coverage,
         "overview": {
             **overview,
@@ -854,7 +864,11 @@ def build_intraday_brief(
                 "reason": "盘中仅有下单与成交进度，撤单/拒单需正式库",
             },
         ],
-        "notes": [*BRIEF_NOTES, INTRADAY_NOTE],
+        "notes": [
+            *BRIEF_NOTES,
+            INTRADAY_NOTE,
+            *([INTRADAY_EMPTY_NOTE] if not rows else []),
+        ],
     }
     return payload
 
