@@ -463,7 +463,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<ApiResp
 ### RouteStatus
 | 值 |
 |-----|
-| `SENT`, `WORKING`, `PARTFILLED`, `FILLED`, `CANCEL`, `CXLREQ`, `CXLREJ`, `CXLREP`, `CXLRPRQ`, `CXLRPRJ`, `REJECTED`, `DONE`, `QUEUED`, `HOLD`, `BUST`, `CORRECTED`, `REPPEN`, `ROUTE-ERR`, `OMS-PEND`, `A-SENT`, `ALLOCATED`, `OA-SENT` |
+| `SENT`, `WORKING`, `PARTFILLED`, `PARTFILL`, `FILLED`, `CANCEL`, `CXLREQ`, `CXLREJ`, `CXLREP`, `CXLRPRQ`, `CXLRPRJ`, `REJECTED`, `DONE`, `QUEUED`, `HOLD`, `BUST`, `CORRECTED`, `REPPEN`, `ROUTE-ERR`, `OMS-PEND`, `A-SENT`, `ALLOCATED`, `OA-SENT` |
 
 ---
 
