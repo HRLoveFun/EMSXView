@@ -13,7 +13,8 @@
     - Graceful shutdown with cleanup
 
 .PARAMETER Action
-    The action to perform: start, stop, restart, status, logs
+    The action to perform: start, stop, restart, status, logs, start-marketview
+    （start-marketview 供桌面启动器复用：MarketView 启动逻辑只在本脚本实现一次）
 
 .PARAMETER Environment
     The environment to run: dev (default) or prod
@@ -33,7 +34,7 @@
 
 param(
     [Parameter(Position=0)]
-    [ValidateSet("start", "stop", "restart", "status", "logs", "kill", "wait-frontend")]
+    [ValidateSet("start", "stop", "restart", "status", "logs", "kill", "wait-frontend", "start-marketview")]
     [string]$Action = "status",
 
     [Parameter()]
@@ -899,6 +900,12 @@ switch ($Action) {
             Write-Status "Frontend failed to start cleanly. Backend summary shown above." "Warning"
             exit 1
         }
+    }
+    "start-marketview" {
+        # 供 scripts/deploy/launch-emsxview.ps1（桌面快捷方式）复用：MarketView 的
+        # 幂等判定、启动参数与日志路径只在 Start-MarketViewService 实现一次，
+        # 避免两条启动路径能力分叉（本次缺陷根因：桌面启动器完全没有 MarketView 分支）。
+        if (Start-MarketViewService) { exit 0 } else { exit 1 }
     }
     "status" {
         Show-ServiceStatus

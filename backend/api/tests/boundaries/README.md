@@ -23,6 +23,7 @@
 | `test_db_path_from_config.py` | 数据库路径硬编码 | AP-04 |
 | `test_module_registry_consistency.py` | 模块注册与文档一致性 | DOC-DRIFT |
 | `test_ps1_encoding.py` | PowerShell 脚本 UTF-8 BOM | — |
+| `test_launch_entrypoint_services.py` | 桌面启动器与 service-manager 均覆盖 MarketView | AP-16 |
 | `test_frontend_module_layout.py` | 前端模块目录布局 | — |
 | `test_pre_trade_checks_single_entry.py` | 下单前检查单入口 | AP-02 |
 

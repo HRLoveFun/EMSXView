@@ -20,12 +20,14 @@
 
 # ---- 配置 ----
 $Script:Config = @{
-    FrontendPort       = 5173
-    BackendPort        = 3000
-    FrontendTimeoutSec = 120   # 前端最多等 120 秒（Vite 冷启动较快）
-    BackendTimeoutSec  = 180   # 后端最多等 180 秒（Bloomberg BPIPE 初始化需 30-120s）
-    PollIntervalMs    = 1000
-    HttpProbeTimeoutMs = 800
+    FrontendPort         = 5173
+    BackendPort          = 3000
+    MarketViewPort       = 8001   # 与 service-manager.ps1 的 MarketView.Port 保持一致
+    FrontendTimeoutSec   = 120    # 前端最多等 120 秒（Vite 冷启动较快）
+    BackendTimeoutSec    = 180    # 后端最多等 180 秒（Bloomberg BPIPE 初始化需 30-120s）
+    MarketViewTimeoutSec = 10     # 打开页面前只等这么久；超时仅告警，不阻塞前端
+    PollIntervalMs       = 1000
+    HttpProbeTimeoutMs   = 800
 }
 
 # ---- 工具函数 ----
@@ -69,14 +71,16 @@ function Start-HiddenScript {
     <#
     .SYNOPSIS
         隐藏窗口、不阻塞地启动一个 .ps1 子脚本。
+    .PARAMETER ScriptArguments
+        传给子脚本的参数串（如 'start-marketview -Environment dev'）。
     #>
-    param([string]$ScriptPath)
+    param([string]$ScriptPath, [string]$ScriptArguments = '')
     if (-not (Test-Path -LiteralPath $ScriptPath)) {
         throw "启动脚本不存在: $ScriptPath"
     }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'powershell.exe'
-    $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptPath`""
+    $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptPath`" $ScriptArguments"
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     [void][System.Diagnostics.Process]::Start($psi)
@@ -453,6 +457,15 @@ if (-not $backendAlreadyRunning) {
     Start-HiddenScript -ScriptPath (Join-Path $ProjectRoot 'scripts\deploy\start-backend.ps1')
 }
 
+# MarketView 是独立微服务（:8001），core 后端没有 /api/marketview/* 桥接：
+# 未启动时前端 Market View 标签页全部数据面板报 500。启动逻辑复用
+# service-manager.ps1 的 start-marketview（幂等，已在运行会直接返回），
+# 失败只告警、不阻断 backend/frontend。
+Write-Host '[launch] Starting MarketView service...' -ForegroundColor Cyan
+Start-HiddenScript `
+    -ScriptPath (Join-Path $ProjectRoot 'scripts\ops\service-manager.ps1') `
+    -ScriptArguments 'start-marketview -Environment dev'
+
 # 前端依赖预检：缺失时先自动 npm install，避免 120s 后才发现 'vite' 不可用。
 # 安装日志写入 vite-startup.log；成功启动后 start-frontend.ps1 会覆盖为本次 Vite 日志。
 $logRoot = Join-Path $ProjectRoot 'logs'
@@ -507,7 +520,18 @@ if (-not $frontendReady) {
     exit 1
 }
 
-Write-Host '[launch] Frontend ready; opening browser...' -ForegroundColor Green
+Write-Host '[launch] Frontend ready.' -ForegroundColor Green
+
+# MarketView 与前端无启动依赖，但页面打开后再点 Market View 标签页时若它尚未就绪
+# 就会看到 500。这里只等短窗口：超时仅告警，不把打开页面拖住。
+if (Wait-PortReady -Port $Script:Config.MarketViewPort -TimeoutSec $Script:Config.MarketViewTimeoutSec -Label 'MarketView') {
+    Write-Host '[launch] MarketView ready.' -ForegroundColor Green
+}
+else {
+    Write-Host '[launch] MarketView not ready yet; Market View tab may show 500 until it finishes starting (see logs/service/marketview-*.log)' -ForegroundColor Yellow
+}
+
+Write-Host '[launch] Opening browser...' -ForegroundColor Green
 Start-Process "http://localhost:$($Script:Config.FrontendPort)"
 
 # 若已复用健康后端，无需再等待新实例启动

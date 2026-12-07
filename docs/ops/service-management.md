@@ -33,7 +33,7 @@
 - **Ready 探针**: `<MARKETVIEW_BASE_URL>/openapi.json`（FastAPI 自带路由，不触库、不受鉴权影响）
 - **依赖**: 不依赖 core backend 与 Bloomberg 会话；core 侧**没有** `/api/marketview/*` 桥接，只能独立运行
 - **未启动的后果**: 前端 Market View 标签页**所有**数据面板返回 500（Vite 代理上游 `ECONNREFUSED`），日志另见 §Troubleshooting
-- **启停**: `emsxview.bat start|stop|restart|status` 与 `service-manager.ps1` 均已覆盖；启动失败只告警，不阻断 backend/frontend
+- **启停**: `emsxview.bat start|stop|restart|status` 与 `service-manager.ps1` 均已覆盖；桌面快捷方式（`scripts/deploy/launch-emsxview.ps1`）经 `service-manager.ps1 start-marketview` 复用同一实现（幂等），两条路径覆盖的服务集合一致；启动失败只告警，不阻断 backend/frontend
 - **生产容器**: `backend/docker-compose.yml` 与 `docker-compose.host.yml` 均包含 `marketview` 服务（镜像由 `MarketView/Dockerfile` 构建）。容器内监听 `MARKETVIEW_HOST=0.0.0.0`，bridge 模式仅把端口发布到 `127.0.0.1:<MARKETVIEW_PORT>`；Nginx 的 `location /api/marketview/` 直接转发到该服务（core 后端不挂载）。数据根以只读方式挂载到 `/data`（`EMSXVIEW_DATA_DIR`），导出收件箱挂载到 `/export-inbox`（`EMSXVIEW_EXPORT_INBOX_DIR`）。
 
 ## Synchronized Startup Process
@@ -335,6 +335,10 @@ powershell -ExecutionPolicy Bypass -File "service-manager.ps1" logs
 
 原因：MarketView 微服务（`:8001`）未启动。前端 `/api/marketview/*` 由 Vite 代理转发，
 上游不可达时代理返回 500——不是数据问题，也不是后端异常。
+
+桌面快捷方式（`scripts/deploy/launch-emsxview.ps1`）与 `emsxview.bat start` 都会拉起该服务；
+自 2026-12-07 起两条路径共用 `service-manager.ps1` 的 `start-marketview` 动作（幂等）。
+若仍报 500，先看 `logs/service/marketview-*.log` 的最新一份。
 
 ```powershell
 # 1) 看状态（MarketView 段应显示 RUNNING / READY）

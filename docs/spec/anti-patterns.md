@@ -264,6 +264,7 @@ rg "localhost:(3000|8001|8002)" backend/ frontend/src/ | rg -v "vite.config|conf
 - VBS 路径算错时不会立即报错，而是让子进程跑一个不存在的 `.ps1`、然后等 120s 超时——症状像"环境问题"实为代码 bug，极易误导
 - 诊断日志目录 `logs\` 与错误页 `startup-error.html` 都派生自算错的项目根，于是扫到**完全无关的运维日志**（如 `cleanup_b4_*.log`、`observation_*.log`）冒充启动日志，进一步误导排查方向
 - "重启电脑后启动失败但 `restart-all.bat` 又能救回"是典型症状——因为只有桌面快捷方式走 VBS 一条路径，手动修复命令走的是 `service-manager.ps1` 正确路径
+- 两条路径的**服务集合**也会分叉：某条路径新增/遗漏旁路服务时没有任何保护，症状只在前端表现为局部接口 500
 
 **检测**:
 ```bash
@@ -284,11 +285,13 @@ rg "Assert-ProjectRootValid|Find-EmsxviewRoot" scripts/deploy/  # 应至少出�
 2. **fail-fast 自检**：算出项目根后立即断言 `frontend\package.json`、`backend\api\main.py`、`.emsxview-root` 存在，错路径毫秒级 throw，禁止 120s 超时
 3. **跨宿主陷阱消除**：VBS 削到 < 30 行 thin wrapper，只负责"隐藏窗口 + 调起 PowerShell"，**VBS 内零业务逻辑、零路径深度计算**
 4. **marker 兜底**：marker 丢失时回退到 `$PSScriptRoot\..\..` 仍经自检，保持向后兼容
+5. **服务集合同源**：旁路服务（如 MarketView）的启动逻辑只在 `service-manager.ps1` 实现一次，桌面启动器经 action（如 `start-marketview`）复用；守卫 `backend/api/tests/boundaries/test_launch_entrypoint_services.py`
 
 **参考**:
 - `scripts/deploy/launch-emsxview.ps1`（Find-EmsxviewRoot + Assert-ProjectRootValid）
 - `scripts/deploy/launch-emsxview.vbs`（thin wrapper 范式）
 - 事故根因：2026-06-29 VBS `GetParentFolderName` 少算一层导致 `EMSXVIEW_ROOT` 落到 `scripts\`，每次重启都 120s 超时且诊断页显示 B4 数据库清理日志
+- 事故根因：2026-12-07 桌面快捷方式只拉起 backend/frontend，从未启动 MarketView（`:8001`），前端 Market View 标签页全部 500 并提示 "MarketView service unavailable"，而 `emsxview.bat start` 正常；修复为两条路径共用 `start-marketview` 动作
 
 ---
 

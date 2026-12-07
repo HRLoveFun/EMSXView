@@ -205,6 +205,7 @@ rg "\.db['\"]" backend/ data_access/ | rg -v "config\.py"
 | `DailyBaselineAdapter` | `platform_data/adapters/baseline.py` | `get_baseline`（057 DL-10 个股 60 日稳健分布基线：log 量 z / 波动分位 / 跳空 σ / 竞价占比 / ADV 比 / 价差代理；契约见 `market_contracts.py::MarketBaseline`） | `_baseline_for`, `_load_daily`, `_load_bars`, `_empty_baseline` 等取数与装配内部 |
 | `EventRegimeAdapter` | `platform_data/adapters/events.py` | `get_market_state`, `get_market_states`, `event_flags_for_ticker`（057 DL-11 市场级日级状态 + 宏观事件窗口 + 半日市 + 导出事件尽力而为；数据见 `regime.db` 与 DL-03 静态表） | `_load_regimes`, `_load_macro_events` 等取数内部 |
 | `MarketMonitorAdapter` | `platform_data/adapters/monitor.py` | `latest_trade_date`, `get_quotes`, `get_detail`（057 节点一监控台：池成员 → 监控行 / 行详情序列；契约见 `monitor_contracts.py`） | `_connect`, `_day_aggregate`, `_summary`, `_prev_close`, `_build_quote`, `_load_bars`, `_prev_dates`, `_aggregate_buckets`, `_price_bins`, `_spread_volume`, `_assemble_detail`, `_prev_series`, `_cells` 等取数与装配内部 |
+| `IndexPoolAdapter` | `platform_data/adapters/index_pool.py` | `list_pools`, `get_pool`（指数成分池：只读 `index_constituent.db`；契约见 `platform_data/contracts/index_pool_contracts.py`；DB/表缺失抛 `IndexPoolUnavailable`，供调用方回退静态验证池） | `_connect`, `_definitions`, `_latest_as_of`, `_members`, `_build_pool` |
 
 #### 平台级函数（适配器工厂）
 

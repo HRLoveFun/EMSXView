@@ -133,4 +133,5 @@ npm run dev
 - 启动器算出项目根后**必须** `Assert-ProjectRootValid` 自检，错路径立即 throw，**禁止**进入 120s 超时黑盒。
 - 桌面快捷方式启动前端前**必须**做依赖预检：根 `node_modules` 缺少 `vite` 等关键探针时，先在仓库根自动执行 `npm install`（日志写 `logs/vite-startup.log`）；安装失败立即生成诊断页，**禁止**让 Vite 空等 120s 后报 `'vite' is not recognized`。
 - VBS 启动器只做 thin wrapper（隐藏窗口 + 调起 PS1），**禁止**在 VBS 内做路径深度计算或业务逻辑。
+- 启动器与旁路服务（backend / frontend 之外，如 MarketView `<MARKETVIEW_PORT>`）**必须**同源：桌面快捷方式（`scripts/deploy/launch-emsxview.ps1`）不重复实现启动逻辑，经 `service-manager.ps1` 的动作（如 `start-marketview`）复用；两条路径覆盖的服务集合必须一致（守卫：`backend/api/tests/boundaries/test_launch_entrypoint_services.py`）。
 - 详见 [AP-16 启动器路径硬编码 + 跨宿主语义错位](spec/anti-patterns.md#ap-16-启动器路径硬编码--跨宿主语义错位)。
