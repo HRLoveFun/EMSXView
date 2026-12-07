@@ -113,7 +113,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
 
   const options = useAsyncData('brief-filter-options', () => fetchTraderFilterOptions());
 
-  const [intradayMode, setIntradayMode] = useState(false);
+  const [sourceMode, setSourceMode] = useState<'auto' | 'formal' | 'intraday'>('auto');
   const [refreshMs, setRefreshMs] = useState(() => loadBriefAutoRefreshMs());
   const [probeStatus, setProbeStatus] = useState<ProbeStatus>('baseline');
   // 上一次见到的数据日与简报重取函数：在 onData 回调里比对，避免渲染期读 ref
@@ -126,9 +126,9 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     'tca-data-freshness',
     () => fetchDataFreshness(),
     (data) => {
-      // 盘中口径的数据日恒为上一交易日，靠 latest_date 比对永远不会重取；
+      // 显式盘中口径的数据日恒为上一交易日，靠 latest_date 比对永远不会重取；
       // 该模式下由定时器直接 reload（读单表，成本低）。
-      if (intradayMode) return;
+      if (sourceMode === 'intraday') return;
       const previous = lastLatestDateRef.current;
       lastLatestDateRef.current = data.latest_date;
       if (previous === undefined) {
@@ -149,10 +149,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     },
   );
   const intradayAvailable = freshness.data?.intraday?.available === true;
-  const effectiveMode = intradayMode && intradayAvailable;
-  const activeQuery: ExecutionBriefQuery = effectiveMode
-    ? { ...applied, source: 'intraday' }
-    : applied;
+  const activeQuery: ExecutionBriefQuery = { ...applied, source: sourceMode };
   const queryKey = applied.preset === 'custom'
     && (!applied.startDate || !applied.endDate)
     ? null
@@ -164,10 +161,11 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     briefReloadRef.current = brief.reload;
   });
 
+  // 当前展示临时口径时数据日恒为上一交易日，直接重取才跟得上成交进度
   const { lastTickAt } = useAutoRefresh({
     intervalMs: refreshMs,
     enabled: refreshMs > 0,
-    onTick: effectiveMode ? brief.reload : freshness.reload,
+    onTick: brief.data?.provisional ? brief.reload : freshness.reload,
   });
 
   const changeRefresh = (value: string | string[]) => {
@@ -177,14 +175,9 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     saveBriefAutoRefreshMs(next);
   };
 
-  const toggleIntraday = (enabled: boolean) => {
-    setIntradayMode(enabled);
+  const changeSource = (value: string) => {
+    setSourceMode(value === 'intraday' ? 'intraday' : value === 'formal' ? 'formal' : 'auto');
     setFormError(null);
-    if (enabled) {
-      // 盘中口径不支持维度筛选：清空草稿与已生效筛选，避免展示不生效的 chip
-      setFilters(EMPTY_FILTERS);
-      setApplied((current) => ({ ...current, ...filtersToQuery(EMPTY_FILTERS) }));
-    }
   };
 
   const patch = (update: Partial<BriefFilterForm>) =>
@@ -295,12 +288,13 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
                     <SegmentedField
                       ariaLabel="简报数据口径"
                       options={[
+                        { value: 'auto', label: '自动' },
                         { value: 'formal', label: '正式' },
                         { value: 'intraday', label: '当日临时' },
                       ]}
-                      value={effectiveMode ? 'intraday' : 'formal'}
-                      onChange={(value) => toggleIntraday(
-                        (Array.isArray(value) ? value[0] : value) === 'intraday',
+                      value={sourceMode}
+                      onChange={(value) => changeSource(
+                        Array.isArray(value) ? value[0] : value,
                       )}
                     />
                   </>

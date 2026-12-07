@@ -144,7 +144,7 @@ python main.py
 - 筛选变更立即生效；页码统一由 `lib/trader-filters.ts` 的 `traderFiltersToQuery` 换算，非翻页变更回到第 1 页。
 - **Brief 是暂存式筛选**：维度选择不立即查询，点击「生成简报」才生效；已选标签统一由 `FilterSummaryBar` 在筛选区底部展示（`SearchableSelect` 传 `showSelectedChips={false}`），不在每个下拉框下方堆叠 chip 挤动布局。草稿与已生效口径不一致时按钮旁提示「筛选已修改，生成后生效」。
 - **Brief 自动刷新是「探测式」**：每 1 分钟（可切 5 分钟或关闭）只调 `/api/tca/data-freshness`（后端即 `SELECT MAX(order_as_of_date)`），数据日变化时才重取简报；`day` / `week` 自动重取，`month` / `quarter` / `year` / 自定义只提示「数据已更新（大区间请手动刷新）」，避免数十秒级同步聚合被后台定时触发。间隔存 `localStorage`（`emsx_costview_brief_refresh_v1`），页面隐藏时不探测、恢复可见时立即补一次。该行为只刷新页面，不改变数据时效——盘中 `latest_date` 仍为上一交易日。
-- **Brief 盘中临时口径**：当日盘中库可用时（`/api/tca/data-freshness` 的 `intraday.available`）显示「正式 / 当日临时」切换；临时口径读 `intraday_order_snapshots`（运营库订单投影的只读镜像），标 `provisional`、不支持维度筛选，IS / 机会成本 / 延迟成本与未成交订单的委托金额不可得，均在 `data_availability` 披露。次日日更后同一订单以正式数据为准，排名与对外结论只用正式口径。
+- **Brief 盘中临时口径**：当日盘中库可用时（`/api/tca/data-freshness` 的 `intraday.available`）显示「自动 / 正式 / 当日临时」切换。`auto` 按市场本地收盘时刻判定：指定市场当天已收盘、且正式库该日尚不存在 → 直接读当日临时数据；未收盘或未指定市场 → 正式库。临时口径读 `intraday_order_snapshots`（运营库订单投影的只读镜像），支持与正式口径相同的维度筛选，标 `provisional`；IS / 机会成本 / 延迟成本与未成交订单的委托金额不可得，均在 `data_availability` 披露。次日日更后同一订单以正式数据为准，排名与对外结论只用正式口径。
 
 ## 指标口径（2026-11-27 起）
 

@@ -76,30 +76,42 @@ async def get_execution_brief(
     """执行简报：订单级概览 / 买卖拆分 / 完成分桶 / 成本桥 / 异常 / 数据缺口。"""
     # 在通用异常兜底之前完成解析，确保非法 JSON 仍返回 422（而非被转成 500）
     rules = _parse_thresholds(thresholds)
+    intraday_args = {
+        "trade_date": trade_date or start_date,
+        "trader": trader, "ticker": ticker, "exchange": exchange, "side": side,
+        "strategy_type": strategy_type, "broker": broker,
+        "top_n": top_n, "thresholds": rules,
+    }
+    formal_args = {
+        "start_date": start_date, "end_date": end_date, "last": last,
+        "trader": trader, "ticker": ticker, "exchange": exchange, "side": side,
+        "strategy_type": strategy_type, "algo": algo, "broker": broker,
+        "top_n": top_n, "thresholds": rules,
+    }
+
+    async def _build_formal() -> dict:
+        # 大区间（季度/年度）订单级聚合为同步重查询：卸载到线程池并受并发/超时护栏，
+        # 避免阻塞事件循环（与 analyze / 交易员导出同一约定）。
+        return await run_bounded(execution_brief.build_brief, **formal_args)
+
     try:
-        if source == "intraday":
-            data = await run_bounded(
-                execution_brief.build_intraday_brief,
-                trade_date=trade_date or start_date,
-                top_n=top_n, thresholds=rules,
-            )
+        # auto：指定市场当天已收盘 → 直接用当日临时口径（正式库该日尚不存在）；
+        # 未指定市场或未收盘 → 正式库；正式库为空时再尝试盘中兜底。
+        use_intraday = source == "intraday" or (
+            source == "auto" and execution_brief.markets_all_closed(exchange)
+        )
+        if use_intraday:
+            try:
+                data = await run_bounded(execution_brief.build_intraday_brief, **intraday_args)
+            except DataNotReadyError:
+                if source == "intraday":
+                    raise
+                data = await _build_formal()
         else:
-            # 大区间（季度/年度）订单级聚合为同步重查询：卸载到线程池并受并发/超时护栏，
-            # 避免阻塞事件循环（与 analyze / 交易员导出同一约定）。
-            data = await run_bounded(
-                execution_brief.build_brief,
-                start_date=start_date, end_date=end_date, last=last,
-                trader=trader, ticker=ticker, exchange=exchange, side=side,
-                strategy_type=strategy_type, algo=algo, broker=broker,
-                top_n=top_n, thresholds=rules,
-            )
+            data = await _build_formal()
             if source == "auto" and data["coverage"]["orders"] == 0:
                 try:
-                    data = await run_bounded(
-                        execution_brief.build_intraday_brief,
-                        trade_date=trade_date or start_date,
-                        top_n=top_n, thresholds=rules,
-                    )
+                    data = await run_bounded(execution_brief.build_intraday_brief, **intraday_args)
                 except DataNotReadyError:
                     # 正式为空且盘中不可用：保留正式的空结果，不让 503 覆盖已得结果
                     pass

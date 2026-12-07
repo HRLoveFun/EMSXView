@@ -762,6 +762,12 @@ _INTRADAY_UNAVAILABLE = (
 def build_intraday_brief(
     *,
     trade_date: Optional[str] = None,
+    trader: Optional[str] = None,
+    ticker: Optional[str] = None,
+    exchange: Optional[str] = None,
+    side: Optional[str] = None,
+    strategy_type: Optional[str] = None,
+    broker: Optional[str] = None,
     top_n: int = 10,
     thresholds: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
@@ -781,6 +787,21 @@ def build_intraday_brief(
         raise DataNotReadyError(
             f"盘中库 {target} 无订单快照；请确认 EMSXVIEW_INTRADAY_ENABLED 与 "
             "EMSXVIEW_OPS_DB 已配置且 J1 已运行"
+        )
+
+    wanted = {
+        "exchange": _multi_csv(exchange),
+        "trader": _multi_csv(trader),
+        "ticker": _multi_csv(ticker),
+        "side": _multi_csv(side),
+        "strategy_type": _multi_csv(strategy_type),
+        "broker": _multi_csv(broker),
+    }
+    snapshots = [item for item in snapshots if _snapshot_matches(item, wanted)]
+    if not snapshots:
+        raise DataNotReadyError(
+            f"盘中库 {target} 无符合筛选的订单快照（筛选："
+            f"exchange={exchange or '全部'}）"
         )
 
     fx_map = _usd_fx_map()
@@ -963,3 +984,53 @@ def _manifest_as_of(manifest: Any, dataset_name: str) -> Optional[str]:
         if entry.dataset == dataset_name:
             return entry.as_of or None
     return None
+
+
+def _multi_csv(raw: Optional[str]) -> set[str]:
+    """逗号分隔多值 → 大写集合（与正式端点同语义）。"""
+    if not raw:
+        return set()
+    return {part.strip().upper() for part in str(raw).split(",") if part.strip()}
+
+
+def _snapshot_matches(snapshot: dict[str, Any], wanted: dict[str, set[str]]) -> bool:
+    """订单快照是否命中全部维度筛选（空集合 = 不限）。"""
+    fields = (
+        ("exchange", "exchange"),
+        ("trader", "trader"),
+        ("ticker", "symbol"),
+        ("side", "side"),
+        ("strategy_type", "strategy_type"),
+        ("broker", "broker"),
+    )
+    for key, snapshot_field in fields:
+        allowed = wanted.get(key) or set()
+        if allowed and str(snapshot.get(snapshot_field) or "").upper() not in allowed:
+            return False
+    return True
+
+
+def markets_all_closed(exchange: Optional[str], now: Optional[datetime] = None) -> bool:
+    """指定市场是否全部已收盘（auto 口径的切换条件）。
+
+    未指定市场、未注册市场、或任一市场尚未到收盘时刻 → False（保守走正式数据）。
+    按市场本地日期取当日收盘时刻，半日市覆盖由会话注册表处理。
+    """
+    wanted = sorted(_multi_csv(exchange))
+    if not wanted:
+        return False
+    from zoneinfo import ZoneInfo
+
+    from platform_data.adapters.session import ExchangeSessionAdapter
+
+    adapter = ExchangeSessionAdapter()
+    reference = now or datetime.now().astimezone()
+    for code in wanted:
+        session = adapter.get_session(code)
+        if session is None:
+            return False
+        local_now = reference.astimezone(ZoneInfo(session.timezone))
+        close = adapter.closing_time_for(code, local_now.date().isoformat())
+        if not close or local_now.strftime("%H:%M") < close:
+            return False
+    return True

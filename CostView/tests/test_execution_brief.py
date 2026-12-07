@@ -334,3 +334,31 @@ def test_intraday_brief_missing_store_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(Config, "INTRADAY_DIR", tmp_path / "intraday")
     with pytest.raises(execution_brief.DataNotReadyError):
         execution_brief.build_intraday_brief(trade_date="20261207")
+
+
+def test_intraday_brief_filters_by_exchange(tmp_path, monkeypatch):
+    """指定市场后只保留该市场订单（此前盘中口径忽略筛选）。"""
+    trade_date = _write_intraday_snapshot(tmp_path, monkeypatch, [
+        _snapshot(sequence=1, exchange="JP", symbol="7203 JP Equity"),
+        _snapshot(sequence=2, exchange="US", symbol="AAPL US Equity"),
+    ])
+
+    data = execution_brief.build_intraday_brief(trade_date=trade_date, exchange="JP")
+
+    assert data["coverage"]["orders"] == 1
+    assert data["coverage"]["exchanges"] == ["JP"]
+
+
+def test_markets_all_closed_uses_market_local_clock():
+    """auto 口径：按市场本地收盘时刻判断，未指定/未注册一律 False。"""
+    from datetime import datetime, timezone
+
+    # 东京 15:30（收盘 15:00）已收盘；纽约 10:00（收盘 16:00）未收盘
+    assert execution_brief.markets_all_closed(
+        "JP", now=datetime(2026, 12, 7, 6, 30, tzinfo=timezone.utc),
+    ) is True
+    assert execution_brief.markets_all_closed(
+        "US", now=datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc),
+    ) is False
+    assert execution_brief.markets_all_closed("") is False
+    assert execution_brief.markets_all_closed("ZZ") is False

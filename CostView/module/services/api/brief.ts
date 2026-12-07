@@ -20,8 +20,8 @@ export interface ExecutionBriefQuery {
   topN?: number;
   /** Configure 阈值覆盖（与 Report 同契约；缺省用后端默认） */
   thresholds?: Record<string, ExportHtmlThresholdPayload>;
-  /** formal=正式库（默认）；intraday=当日盘中临时（provisional） */
-  source?: 'formal' | 'intraday';
+  /** auto=指定市场已收盘则用当日临时；formal=正式库；intraday=强制当日临时 */
+  source?: 'formal' | 'auto' | 'intraday';
 }
 
 /** GET /api/tca/brief：订单级执行摘要（概览 / 买卖 / 完成分桶 / 成本 / 异常）。 */
@@ -41,7 +41,7 @@ export async function fetchExecutionBrief(
     if (value) extra[key] = value;
   }
   if (query.topN != null) extra.top_n = String(query.topN);
-  if (query.source === 'intraday') extra.source = 'intraday';
+  if (query.source) extra.source = query.source;
   if (query.thresholds && Object.keys(query.thresholds).length) {
     extra.thresholds = JSON.stringify(query.thresholds);
   }
