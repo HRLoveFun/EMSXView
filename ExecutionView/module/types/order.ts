@@ -16,7 +16,7 @@ export type OrderType = 'LIMIT' | 'MARKET' | 'STOP' | 'STOP_LIMIT';
 export type TimeInForce = 'DAY' | 'GTC' | 'IOC' | 'FOK';
 
 export type RouteStatus =
-  | 'SENT' | 'WORKING' | 'PARTFILLED' | 'FILLED' | 'CANCEL'
+  | 'SENT' | 'WORKING' | 'PARTFILLED' | 'PARTFILL' | 'FILLED' | 'CANCEL'
   | 'CXLREQ' | 'CXLREJ' | 'CXLREP' | 'CXLRPRQ' | 'CXLRPRJ'
   | 'REJECTED' | 'DONE' | 'QUEUED' | 'HOLD' | 'BUST'
   | 'CORRECTED' | 'REPPEN' | 'ROUTE-ERR' | 'OMS-PEND'

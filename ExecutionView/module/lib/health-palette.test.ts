@@ -195,6 +195,23 @@ describe('computeIdleShare', () => {
     expect(computeIdleShare(order, routes)).toBe(500);
   });
 
+  it('PARTFILL（EMSX 实际返回的缩写）也计入在途量，不误判 Lazy', () => {
+    // 线上案例 ZAB PW：父单剩 127576，路由 status=PARTFILL、working=127576。
+    // 只认 PARTFILLED 会漏掉该在途量，把整张单误判为 Lazy。
+    const order = createOrder({
+      id: '5071042', quantity: 132475, filledQuantity: 4899, remainingQuantity: 127576,
+    });
+    const routes = [
+      createRoute({
+        id: '5071042.1', sequence: 5071042, status: 'PARTFILL',
+        amount: 132475, filled: 4899, working: 127576,
+      }),
+    ];
+    const idle = computeIdleShareByOrder([order], routes);
+    expect(idle.get('5071042')).toBe(0);
+    expect(isLazyOrder(order, { idleShareByOrderId: idle })).toBe(false);
+  });
+
   it('returns 0 when pending exceeds remaining', () => {
     const order = createOrder({ quantity: 50, filledQuantity: 0, remainingQuantity: 50 });
     const routes = [pendingRoute({ sequence: 1, amount: 60, working: 60 })];

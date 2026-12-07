@@ -446,8 +446,9 @@ def _validate_split_totals(
     # Statuses whose quantity is still committed at the broker. Mirrors
     # the frontend PENDING_ROUTE_STATUSES set so user UI and server agree
     # on what counts as "already routed and not back yet".
+    # EMSX 部分成交实际返回 PARTFILL（无 ED），与 PARTFILLED 并存，两者都要算。
     pending_route_statuses = {
-        "SENT", "WORKING", "PARTFILLED", "QUEUED", "HOLD",
+        "SENT", "WORKING", "PARTFILLED", "PARTFILL", "QUEUED", "HOLD",
         "CXLREQ", "CXLREJ", "CXLREP", "CXLRPRQ", "CXLRPRJ",
         "REPPEN", "A-SENT", "OA-SENT",
     }

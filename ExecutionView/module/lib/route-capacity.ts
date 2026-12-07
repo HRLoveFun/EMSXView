@@ -20,10 +20,13 @@ import type { Order } from '@execution/types';
  * 终态路由（FILLED / CANCEL / DONE / REJECTED…）的成交量已体现在父单
  * `remainingQuantity` 上，不得重复扣减。
  *
+ * EMSX 部分成交实际返回 `PARTFILL`（无 `ED`），与文档值表的 `PARTFILLED`
+ * 并存，两者都必须计入，否则在途量会被当成 idle。
+ *
  * 与后端 `pending_route_statuses` 逐项一致，改动需同步后端。
  */
 export const PENDING_ROUTE_STATUSES: ReadonlySet<string> = new Set([
-  'SENT', 'WORKING', 'PARTFILLED', 'QUEUED', 'HOLD',
+  'SENT', 'WORKING', 'PARTFILLED', 'PARTFILL', 'QUEUED', 'HOLD',
   'CXLREQ', 'CXLREJ', 'CXLREP', 'CXLRPRQ', 'CXLRPRJ',
   'REPPEN', 'A-SENT', 'OA-SENT',
 ]);

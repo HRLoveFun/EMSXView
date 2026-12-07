@@ -341,6 +341,30 @@ def test_batch_route_split_oversum_blocks_all_destinations(
         assert "exceeds available capacity" in item["message"]
 
 
+def test_batch_route_partfill_route_counts_as_pending(
+    app_with_mock_bloomberg, make_order_record,
+):
+    """PARTFILL 路由的在途量必须占用父单额度（EMSX 部分成交返回 PARTFILL 而非 PARTFILLED）。"""
+    app, bloomberg = app_with_mock_bloomberg
+    bloomberg._orders["80"] = make_order_record(
+        "80", price=200.0, lastPrice=200.0, remainingQuantity=1000,
+    )
+    bloomberg._routes["80.1"] = make_route(
+        80, 1, status="PARTFILL", amount=600, filled=100, working=500,
+    )
+    client = TestClient(app)
+    payload = {
+        "template": {"broker": "BB", "orderType": "LIMIT", "timeInForce": "DAY", "price": 200.0},
+        "items": [{"orderId": "80", "clientKey": "80#0", "override": {"quantity": 600}}],
+        "dryRun": True,
+    }
+    resp = client.post("/api/orders/batch-route", json=payload)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["blocked"] == 1
+    assert "exceeds available capacity" in data["items"][0]["message"]
+
+
 def test_batch_route_split_within_limit_streams_success(
     app_with_mock_bloomberg, make_order_record,
 ):

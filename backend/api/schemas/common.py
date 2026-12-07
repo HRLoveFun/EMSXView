@@ -49,6 +49,8 @@ class RouteStatus(str, enum.Enum):
     SENT = "SENT"
     WORKING = "WORKING"
     PARTFILLED = "PARTFILLED"
+    # EMSX 部分成交实际返回的缩写，与 PARTFILLED 并存
+    PARTFILL = "PARTFILL"
     FILLED = "FILLED"
     CANCEL = "CANCEL"
     CXLREQ = "CXLREQ"
