@@ -1,14 +1,48 @@
 import type { LastPreset } from './common';
 import type { TraderAnomalySummary } from './trader';
 
-export type BriefPeriodPreset = LastPreset | 'custom';
+/** 前端可选期间：单日预设（今天/上一交易日）与相对区间、自定义区间。 */
+export type BriefPeriodPreset = LastPreset | 'today' | 'prev' | 'custom';
+
+/** 后端解析后可能返回的预设（custom 单日会归一为 trade_date）。 */
+export type BriefResolvedPreset = BriefPeriodPreset | 'trade_date';
+
+export type BriefDataStatus = 'ok' | 'no_data' | 'no_trades' | 'not_ready';
 
 interface ExecutionBriefPeriod {
   start_date: string;
   end_date: string;
-  preset: BriefPeriodPreset;
+  preset: BriefResolvedPreset;
   label: string;
   as_of_date: string | null;
+  /** 相对期间的计算基准日（非「数据截至日」） */
+  reference_date?: string | null;
+  /** 期间内实际最新成交日；期间无数据时为 null */
+  data_as_of?: string | null;
+}
+
+/** 请求期间与实际解析结果的差异说明（前端只展示，不参与计算）。 */
+export interface BriefResolution {
+  requested: {
+    last: string | null;
+    start_date: string | null;
+    end_date: string | null;
+    trade_date: string | null;
+    source: 'formal' | 'auto' | 'intraday';
+    markets: string[];
+  };
+  resolved: {
+    preset: BriefResolvedPreset;
+    label: string;
+    start_date: string;
+    end_date: string;
+    trade_date: string | null;
+  };
+  source: 'formal' | 'intraday';
+  /** formal_requested / formal_has_target_date / formal_missing_intraday / ... */
+  reason: string;
+  market_today: string;
+  non_trading_day: boolean;
 }
 
 /** 一组订单的汇总块（概览 / 买卖 / 分组共用；null = 不可得，显示「—」） */
@@ -142,4 +176,12 @@ export interface ExecutionBriefPayload {
   notes: string[];
   /** 表/视图缺失等数据源提示（缺省 = 无） */
   data_source_warning?: string;
+  /** 数据就绪状态：ok / no_data（期间无数据）/ no_trades（盘中确无订单）/ not_ready */
+  data_status?: BriefDataStatus;
+  /** 正式库可用区间，空结果时用于提示「最近可用日」 */
+  available_range?: { start: string; end: string } | null;
+  /** 临时口径快照滞后分钟数（无清单或解析失败时为 null） */
+  stale_minutes?: number | null;
+  /** 请求期间 → 实际期间 / 来源 / 原因 */
+  resolution?: BriefResolution;
 }

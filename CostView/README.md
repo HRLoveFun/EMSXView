@@ -15,7 +15,7 @@ all connections `mode=ro`), and never writes to any database.
 
 > 成熟度分级定义见主 [README.md §0](../README.md#0-模块成熟度分级契约定义)。定级 **Beta** 的证据：`python -m pytest CostView/tests/ -q` 全绿（含 CLI 入口与黄金样本回归）；已知限制清单公开发布；**22 个** API 端点全部可追溯到代码。欠缺（诚实列出）：测试覆盖率未量化（`pyproject.toml` 已配 pytest + coverage 但未设 `--cov-fail-under` 门槛）、无 CostView 专项运维手册（`docs/ops/service-management.md` 未覆盖本模块，故不进 GA）、黄金样本回归依赖冻结快照与 golden 基线（缺失时自动 skip）。
 
-> **执行简报（230）**：前端 `CostView → Brief`，端点 `GET /api/tca/brief`，期间可选每日 / 每周 / 每月 / 每季 / 每年 / 自定义区间；以订单为主粒度输出概览、买卖拆分、完成分桶、成本、重点订单、异常与数据缺口。口径与数据边界以 `CostView/src/execution_brief.py` 的模块文档与 `docs/report-tca-known-limitations.md` 为准。
+> **执行简报（230）**：前端 `CostView → Brief`，端点 `GET /api/tca/brief`，期间可选当天 / 上一交易日 / 最近数据日 / 每周 / 每月 / 每季 / 每年 / 自定义区间；以订单为主粒度输出概览、买卖拆分、完成分桶、成本、重点订单、异常与数据缺口。单日期间按**所选市场的本地日期**解析（`CostView/src/brief_time.py`），`auto` 只在同一目标日内选择正式/临时来源，不改变日期或期间。口径与数据边界以 `CostView/src/execution_brief.py` 的模块文档与 `docs/report-tca-known-limitations.md` 为准。
 
 ## Architecture
 
@@ -110,7 +110,7 @@ python main.py
 | `GET /api/tca/trader/orders/{order_id}/peer` | 同类 peer 分位（8 维指纹 + 两级口径 + 延迟 p90；样本不足不给分位） | `api/routers/trader.py` |
 | `GET /api/tca/trader/export` | CSV 导出（订单汇总 / 成交明细；服务端流式输出，UTF-8-SIG + 3 行 `#` 注释 + 公式注入防护；orders 50k / fills 500k 上限在首块前判定 → 422） | `api/routers/trader.py` |
 | `GET /api/tca/trader/filter-options` | 交易员筛选下拉（traders/strategy_types + 维度表；含市场 `exchanges`，维度表缺失时回退 `Exchange` DISTINCT） | `api/routers/trader.py` |
-| `GET /api/tca/brief` | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 重点订单 / 异常 / 数据缺口；期间 `day/week/month/quarter/year` 或显式 `start_date/end_date`；`source=formal|auto|intraday`，`intraday` 为当日临时口径并标 provisional） | `api/routers/brief.py` |
+| `GET /api/tca/brief` | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 重点订单 / 异常 / 数据缺口；期间 `today/prev/day/week/month/quarter/year`、显式 `start_date/end_date` 或单日 `trade_date`（三者互斥）；`source=formal|auto|intraday`，`auto` 正式优先、缺目标日再盘中；响应含 `resolution`（请求→实际/来源/原因）与 `data_status`（ok/no_data/no_trades/not_ready） | `api/routers/brief.py` |
 
 > 报告口径缺陷清单见 [`docs/report-tca-known-limitations.md`](../docs/report-tca-known-limitations.md)（§一 硬缺口 / §三 口径脚注）。
 >
@@ -142,9 +142,10 @@ python main.py
 - 多选控件不因选择而关闭，允许连续勾选；单选控件选中即关闭。
 - 最近使用值按 scope 记录（`lib/recent-values.ts`），同一作用域最多 6 个，列表顶部置顶。
 - 筛选变更立即生效；页码统一由 `lib/trader-filters.ts` 的 `traderFiltersToQuery` 换算，非翻页变更回到第 1 页。
-- **Brief 是暂存式筛选**：维度选择不立即查询，点击「生成简报」才生效；已选标签统一由 `FilterSummaryBar` 在筛选区底部展示（`SearchableSelect` 传 `showSelectedChips={false}`），不在每个下拉框下方堆叠 chip 挤动布局。草稿与已生效口径不一致时按钮旁提示「筛选已修改，生成后生效」。
-- **Brief 自动刷新是「探测式」**：每 1 分钟（可切 5 分钟或关闭）只调 `/api/tca/data-freshness`（后端即 `SELECT MAX(order_as_of_date)`），数据日变化时才重取简报；`day` / `week` 自动重取，`month` / `quarter` / `year` / 自定义只提示「数据已更新（大区间请手动刷新）」，避免数十秒级同步聚合被后台定时触发。间隔存 `localStorage`（`emsx_costview_brief_refresh_v1`），页面隐藏时不探测、恢复可见时立即补一次。该行为只刷新页面，不改变数据时效——盘中 `latest_date` 仍为上一交易日。
-- **Brief 盘中临时口径**：当日盘中库可用时（`/api/tca/data-freshness` 的 `intraday.available`）显示「自动 / 正式 / 当日临时」切换。`auto` 按市场本地收盘时刻判定：指定市场当天已收盘、且正式库该日尚不存在 → 直接读当日临时数据；未收盘或未指定市场 → 正式库。临时口径读 `intraday_order_snapshots`（运营库订单投影的只读镜像），支持与正式口径相同的维度筛选，标 `provisional`；IS / 机会成本 / 延迟成本与未成交订单的委托金额不可得，均在 `data_availability` 披露。次日日更后同一订单以正式数据为准，排名与对外结论只用正式口径。
+- **Brief 是暂存式条件**：期间、自定义日期、维度筛选与条数都不立即查询，点击「生成简报」才生效；参数未变时该按钮等价于刷新（会真正重取）。已选标签统一由 `FilterSummaryBar` 在筛选区底部展示（`SearchableSelect` 传 `showSelectedChips={false}`）。草稿与已生效口径不一致时按钮旁提示「条件已修改，生成后生效」。
+- **Brief 单日按市场本地日期解析**：`today` = 所选市场本地当天，`prev` = 上一交易日（周末回退到周五，暂未接交易所节假日日历），`day` = 该市场正式库最近数据日；多市场当前不在同一交易日时单日请求返回 422，要求只选一个市场或改用正式区间。自定义区间结束日不得晚于市场今天，未来日期 422。
+- **Brief 自动刷新是「探测式」**：每 1 分钟（可切 5 分钟或关闭）调用 `/api/tca/data-freshness`；`today` / `prev` / `day` / `week` 在数据日变化时自动重取，`month` / `quarter` / `year` / 自定义区间只提示「数据已更新（大区间请手动刷新）」。展示临时口径或自动口径的「当天/上一交易日」时直接重取简报，以便收盘后及时切到当日临时。间隔存 `localStorage`（`emsx_costview_brief_refresh_v1`），页面隐藏时不探测、恢复可见时立即补一次。
+- **Brief 数据来源与期间解耦**：`auto` 只在**同一目标日**内选择来源——正式库已有该日 → 正式；否则 → 当日临时；区间期间固定正式并在 `resolution.reason` 说明。临时口径读 `intraday_order_snapshots`（运营库订单投影的只读镜像），支持同一套维度筛选（暂不支持 Algo，选中时 422），标 `provisional`；IS / 机会成本 / 延迟成本与未成交订单的委托金额不可得，均在 `data_availability` 披露。文件存在但表缺失、清单状态异常或清单交易日不一致时返回 503 `data_not_ready`，只有清单可用且确实 0 单才返回 `data_status=no_trades`。次日日更后同一订单以正式数据为准，排名与对外结论只用正式口径。
 
 ## 指标口径（2026-11-27 起）
 

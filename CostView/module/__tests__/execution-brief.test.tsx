@@ -35,10 +35,29 @@ const block = {
 const brief: ExecutionBriefPayload = {
   spec_version: '2026.11.27',
   generated_at: '2026-11-27T08:00:00',
+  source: 'formal',
+  data_status: 'ok',
   period: {
     start_date: '20261126', end_date: '20261126',
-    preset: 'day', label: '每日', as_of_date: '20261126',
+    preset: 'day', label: '最近数据日', as_of_date: '20261126',
+    reference_date: '20261126', data_as_of: '20261126',
   },
+  resolution: {
+    requested: {
+      last: 'day', start_date: null, end_date: null,
+      trade_date: null, source: 'auto', markets: ['US'],
+    },
+    resolved: {
+      preset: 'day', label: '最近数据日',
+      start_date: '20261126', end_date: '20261126', trade_date: '20261126',
+    },
+    source: 'formal',
+    reason: 'formal_has_target_date',
+    market_today: '20261127',
+    non_trading_day: false,
+  },
+  available_range: null,
+  stale_minutes: null,
   filters: { trader: [], ticker: [], exchange: [], side: [], strategy_type: [], algo: [], broker: [] },
   coverage: {
     orders: 2, symbols: 2, traders: 1, exchanges: ['US'], route_count: 3,
@@ -154,12 +173,17 @@ describe('ExecutionBriefView', () => {
     );
   });
 
-  it('相对期间切换后立即按新预设取数', async () => {
+  it('相对期间切换只改草稿，点击生成后才按新预设取数', async () => {
     render(<ExecutionBriefView />);
     await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
+    const callsBefore = mockFetchBrief.mock.calls.length;
 
     fireEvent.click(screen.getByRole('button', { name: '每周' }));
 
+    expect(screen.getByText('条件已修改，生成后生效')).toBeInTheDocument();
+    expect(mockFetchBrief).toHaveBeenCalledTimes(callsBefore);
+
+    fireEvent.click(screen.getByRole('button', { name: '生成简报' }));
     await waitFor(() => expect(mockFetchBrief).toHaveBeenLastCalledWith(
       expect.objectContaining({ preset: 'week' }),
     ));
@@ -175,28 +199,29 @@ describe('ExecutionBriefView', () => {
     // 标签不再挂在单个下拉框下方，而是汇总到筛选区底部的摘要条
     expect(screen.getByText('交易员：HRCHEN')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '移除 HRCHEN' })).not.toBeInTheDocument();
-    expect(screen.getByText('筛选已修改，生成后生效')).toBeInTheDocument();
+    expect(screen.getByText('条件已修改，生成后生效')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '生成简报' }));
 
     await waitFor(() => expect(mockFetchBrief).toHaveBeenLastCalledWith(
       expect.objectContaining({ trader: ['HRCHEN'] }),
     ));
-    await waitFor(() => expect(screen.queryByText('筛选已修改，生成后生效')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('条件已修改，生成后生效')).not.toBeInTheDocument());
   });
 
-  it('切换相对期间时一并下发当前维度筛选，摘要与结果保持一致', async () => {
+  it('切换相对期间并生成时一并下发当前维度筛选', async () => {
     render(<ExecutionBriefView />);
     await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: '交易员' }));
     fireEvent.click(await screen.findByRole('option', { name: /HRCHEN/ }));
     fireEvent.click(screen.getByRole('button', { name: '每周' }));
+    fireEvent.click(screen.getByRole('button', { name: '生成简报' }));
 
     await waitFor(() => expect(mockFetchBrief).toHaveBeenLastCalledWith(
       expect.objectContaining({ preset: 'week', trader: ['HRCHEN'] }),
     ));
-    expect(screen.queryByText('筛选已修改，生成后生效')).not.toBeInTheDocument();
+    expect(screen.queryByText('条件已修改，生成后生效')).not.toBeInTheDocument();
   });
 
   it('条数变更在生成后同步生效，提示随之消失', async () => {
@@ -204,14 +229,24 @@ describe('ExecutionBriefView', () => {
     await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: 'Top 5' }));
-    expect(screen.getByText('筛选已修改，生成后生效')).toBeInTheDocument();
+    expect(screen.getByText('条件已修改，生成后生效')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '生成简报' }));
 
     await waitFor(() => expect(mockFetchBrief).toHaveBeenLastCalledWith(
       expect.objectContaining({ topN: 5 }),
     ));
-    await waitFor(() => expect(screen.queryByText('筛选已修改，生成后生效')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('条件已修改，生成后生效')).not.toBeInTheDocument());
+  });
+
+  it('参数未变时点击生成简报仍会重新取数', async () => {
+    render(<ExecutionBriefView />);
+    await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
+    const callsBefore = mockFetchBrief.mock.calls.length;
+
+    fireEvent.click(screen.getByRole('button', { name: '生成简报' }));
+
+    await waitFor(() => expect(mockFetchBrief.mock.calls.length).toBe(callsBefore + 1));
   });
 
   it('自定义期间缺日期时不发请求并提示', async () => {
@@ -220,6 +255,8 @@ describe('ExecutionBriefView', () => {
     const callsBefore = mockFetchBrief.mock.calls.length;
 
     fireEvent.click(screen.getByRole('button', { name: '自定义' }));
+    fireEvent.change(screen.getByLabelText('起始日期'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('截止日期'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: '生成简报' }));
 
     expect(screen.getByText('筛选条件不完整')).toBeInTheDocument();
@@ -315,6 +352,7 @@ describe('ExecutionBriefView 自动刷新', () => {
       render(<ExecutionBriefView />);
       await flushAsync();
       fireEvent.click(screen.getByRole('button', { name: '每月' }));
+      fireEvent.click(screen.getByRole('button', { name: '生成简报' }));
       await flushAsync();
       const briefCalls = mockFetchBrief.mock.calls.length;
 

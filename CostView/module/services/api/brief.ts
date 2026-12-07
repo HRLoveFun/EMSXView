@@ -1,4 +1,4 @@
-import type { BriefPeriodPreset, ExecutionBriefPayload, LastPreset } from '../../types';
+import type { BriefPeriodPreset, ExecutionBriefPayload } from '../../types';
 import { buildMonitoringUrl, fetchMonitoringJson, joinFilter } from './client';
 import type { ExportHtmlThresholdPayload } from './client';
 
@@ -20,7 +20,7 @@ export interface ExecutionBriefQuery {
   topN?: number;
   /** Configure 阈值覆盖（与 Report 同契约；缺省用后端默认） */
   thresholds?: Record<string, ExportHtmlThresholdPayload>;
-  /** auto=指定市场已收盘则用当日临时；formal=正式库；intraday=强制当日临时 */
+  /** auto=正式库已有目标日则正式，否则盘中；formal=正式库；intraday=强制盘中（仅单日） */
   source?: 'formal' | 'auto' | 'intraday';
 }
 
@@ -50,7 +50,7 @@ export async function fetchExecutionBrief(
         startDate: query.startDate?.replace(/-/g, ''),
         endDate: query.endDate?.replace(/-/g, ''),
       }
-    : { last: query.preset as LastPreset };
+    : { last: query.preset };
   return fetchMonitoringJson<ExecutionBriefPayload>(
     buildMonitoringUrl('/api/tca/brief', period, extra),
   );

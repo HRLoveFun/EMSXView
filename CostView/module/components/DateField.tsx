@@ -8,6 +8,10 @@ interface DateFieldProps {
   value: string;
   onChange: (value: string) => void;
   className?: string;
+  /** 可选下界 YYYY-MM-DD（浏览器选择器与原生校验同时生效） */
+  min?: string;
+  /** 可选上界 YYYY-MM-DD（例如限制不能选未来日期） */
+  max?: string;
 }
 
 /**
@@ -17,7 +21,7 @@ interface DateFieldProps {
  * 只有点右侧小日历图标才弹日历，用户体感「时好时坏」。这里用 `showPicker()`
  * 把两种点击统一为「弹日历」；不支持该 API 的浏览器自动退回原生行为。
  */
-export function DateField({ label, value, onChange, className }: DateFieldProps) {
+export function DateField({ label, value, onChange, className, min, max }: DateFieldProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   // 不支持 showPicker() 的浏览器（旧 Safari/Firefox）：保留原生日历图标，收起自定义按钮，
   // 否则自定义按钮会盖住唯一能弹日历的原生入口。
@@ -41,6 +45,8 @@ export function DateField({ label, value, onChange, className }: DateFieldProps)
         type="date"
         aria-label={label}
         value={value}
+        min={min}
+        max={max}
         onChange={(event) => onChange(event.target.value)}
         onClick={openPicker}
         className={cn('w-40', supportsShowPicker && 'pr-9 [&::-webkit-calendar-picker-indicator]:hidden')}
