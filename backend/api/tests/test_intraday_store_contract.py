@@ -1,7 +1,7 @@
 """057 DL-06 — 盘中库契约测试（镜像与父计划 §4.0 冻结条款互锁）。
 
 锁死行为：
-1. INTRADAY_TABLES 与 §4.0 冻结条款逐字一致（6 张）；
+1. INTRADAY_TABLES 与 §4.0 冻结条款逐字一致（v2：7 张）；
 2. TABLE_COLUMNS 覆盖全部表、列名非空无重复；
 3. intraday_db_path 行为（目录/模板/日期原样）；
 4. manifest 条目字段与「as_of/水位/行数/状态/last_error」一致；
@@ -40,8 +40,7 @@ from platform_data.contracts import (  # noqa: E402
 )
 from platform_data.contracts import OrderIntent  # noqa: E402
 
-# 父计划 §4.0 冻结条款（057 plan.md：盘中库表 intraday_fills、blotter_snapshots、
-# order_intent、route_params_snapshot、bars_10s_t0、snapshot_t0）
+# 父计划 §4.0 冻结条款（v1 六张 + v2 新增 intraday_order_snapshots）
 FROZEN_TABLES = {
     "intraday_fills",
     "blotter_snapshots",
@@ -49,6 +48,7 @@ FROZEN_TABLES = {
     "route_params_snapshot",
     "bars_10s_t0",
     "snapshot_t0",
+    "intraday_order_snapshots",
 }
 
 
@@ -57,7 +57,7 @@ class TestFrozenTables:
 
     def test_tables_match_frozen_clause(self):
         assert set(INTRADAY_TABLES) == FROZEN_TABLES
-        assert len(INTRADAY_TABLES) == 6
+        assert len(INTRADAY_TABLES) == 7
 
     def test_table_columns_cover_all_tables(self):
         assert set(TABLE_COLUMNS) == FROZEN_TABLES
@@ -73,6 +73,9 @@ class TestFrozenTables:
         assert "equ_ticker" in TABLE_COLUMNS["bars_10s_t0"]
         assert "equ_ticker" in TABLE_COLUMNS["snapshot_t0"]
         assert "export_ts" in TABLE_COLUMNS["blotter_snapshots"]
+        assert "sequence" in TABLE_COLUMNS["intraday_order_snapshots"]
+        assert "trade_date" in TABLE_COLUMNS["intraday_order_snapshots"]
+        assert "arrival_price" in TABLE_COLUMNS["intraday_order_snapshots"]
 
 
 class TestDbPath:
@@ -118,7 +121,7 @@ class TestSemantics:
         assert INTRADAY_RETENTION_DAYS == 30
 
     def test_version(self):
-        assert INTRADAY_STORE_VERSION == "intraday-store-v1"
+        assert INTRADAY_STORE_VERSION == "intraday-store-v2"
 
 
 class TestCrossContractAlignment:

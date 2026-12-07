@@ -7,6 +7,7 @@ from datetime import date
 
 import pytest
 
+from data_access.config import Config, intraday_db_path
 from data_access.storage.connection import ConnectionManager
 
 from CostView.src import execution_brief
@@ -267,3 +268,69 @@ def test_router_data_not_ready_is_503(tmp_path, monkeypatch):
     response = client.get("/api/tca/brief", params={"last": "day"})
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "data_not_ready"
+
+
+# ── 盘中临时简报（provisional，v2）──────────────────────────────────────────
+
+def _write_intraday_snapshot(tmp_path, monkeypatch, rows: list[dict]) -> str:
+    """按契约列在临时数据根写一个当日盘中库，返回交易日。"""
+    from platform_data.contracts import TABLE_COLUMNS
+
+    monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(Config, "INTRADAY_DIR", tmp_path / "intraday")
+    Config.INTRADAY_DIR.mkdir(exist_ok=True)
+
+    trade_date = "20261207"
+    columns = TABLE_COLUMNS["intraday_order_snapshots"]
+    conn = sqlite3.connect(intraday_db_path(trade_date))
+    conn.execute(f"CREATE TABLE intraday_order_snapshots ({', '.join(columns)})")
+    placeholders = ", ".join("?" for _ in columns)
+    conn.executemany(
+        f"INSERT INTO intraday_order_snapshots ({', '.join(columns)}) VALUES ({placeholders})",
+        [[row.get(col) for col in columns] for row in rows],
+    )
+    conn.commit()
+    conn.close()
+    return trade_date
+
+
+def _snapshot(**overrides) -> dict:
+    base = {
+        "sequence": 1001, "trade_date": "20261207",
+        "trader": "HRCHEN", "symbol": "AAPL US Equity", "exchange": "US",
+        "side": "BUY", "currency": "USD", "status": "WORKING",
+        "quantity": 1000, "filled_shares": 400, "remaining_shares": 600,
+        "avg_price": 200.4, "arrival_price": 200.0,
+        "notional_usd": 80160.0, "fx_rate": 1.0,
+        "broker": "BB", "strategy_type": "VWAP", "adv_5d": 500000,
+        "route_count": 1, "updated_at": "2026-12-07T10:00:00+00:00",
+        "collected_at": "2026-12-07T10:00:05+00:00",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_intraday_brief_provisional(tmp_path, monkeypatch):
+    """盘中简报：只填当日可算字段；成本类缺口显式披露。"""
+    trade_date = _write_intraday_snapshot(tmp_path, monkeypatch, [_snapshot()])
+
+    data = execution_brief.build_intraday_brief(trade_date=trade_date)
+
+    assert data["provisional"] is True
+    assert data["source"] == "intraday"
+    assert data["period"]["start_date"] == trade_date
+    assert data["coverage"]["orders"] == 1
+    assert data["overview"]["completion"] == pytest.approx(0.4)
+    # BUY：到达价 200、成交均价 200.4 → (200-200.4)/200*1e4 = -20 bps（负 = 不利）
+    assert data["overview"]["arrival_cost_bps"] == pytest.approx(-20.0)
+    assert data["overview"]["wagner_is_bps"] is None
+    assert data["top_orders"]["by_opportunity"] == []
+    unavailable = {item["key"] for item in data["data_availability"] if item["status"] == "unavailable"}
+    assert {"wagner_is", "opportunity_cost", "delay_cost"} <= unavailable
+
+
+def test_intraday_brief_missing_store_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(Config, "INTRADAY_DIR", tmp_path / "intraday")
+    with pytest.raises(execution_brief.DataNotReadyError):
+        execution_brief.build_intraday_brief(trade_date="20261207")

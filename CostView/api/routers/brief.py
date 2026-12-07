@@ -65,20 +65,44 @@ async def get_execution_brief(
     thresholds: Optional[str] = Query(
         None, description="JSON 阈值规则覆盖（与 Report 同契约；缺省用后端默认）",
     ),
+    source: str = Query(
+        "formal", pattern="^(formal|auto|intraday)$",
+        description="formal=正式库（默认）；intraday=当日盘中临时；auto=正式为空时回退盘中",
+    ),
+    trade_date: Optional[str] = Query(
+        None, pattern=_DATE_PATTERN, description="盘中临时简报的交易日（缺省今天）",
+    ),
 ):
     """执行简报：订单级概览 / 买卖拆分 / 完成分桶 / 成本桥 / 异常 / 数据缺口。"""
     # 在通用异常兜底之前完成解析，确保非法 JSON 仍返回 422（而非被转成 500）
     rules = _parse_thresholds(thresholds)
     try:
-        # 大区间（季度/年度）订单级聚合为同步重查询：卸载到线程池并受并发/超时护栏，
-        # 避免阻塞事件循环（与 analyze / 交易员导出同一约定）。
-        data = await run_bounded(
-            execution_brief.build_brief,
-            start_date=start_date, end_date=end_date, last=last,
-            trader=trader, ticker=ticker, exchange=exchange, side=side,
-            strategy_type=strategy_type, algo=algo, broker=broker,
-            top_n=top_n, thresholds=rules,
-        )
+        if source == "intraday":
+            data = await run_bounded(
+                execution_brief.build_intraday_brief,
+                trade_date=trade_date or start_date,
+                top_n=top_n, thresholds=rules,
+            )
+        else:
+            # 大区间（季度/年度）订单级聚合为同步重查询：卸载到线程池并受并发/超时护栏，
+            # 避免阻塞事件循环（与 analyze / 交易员导出同一约定）。
+            data = await run_bounded(
+                execution_brief.build_brief,
+                start_date=start_date, end_date=end_date, last=last,
+                trader=trader, ticker=ticker, exchange=exchange, side=side,
+                strategy_type=strategy_type, algo=algo, broker=broker,
+                top_n=top_n, thresholds=rules,
+            )
+            if source == "auto" and data["coverage"]["orders"] == 0:
+                try:
+                    data = await run_bounded(
+                        execution_brief.build_intraday_brief,
+                        trade_date=trade_date or start_date,
+                        top_n=top_n, thresholds=rules,
+                    )
+                except DataNotReadyError:
+                    # 正式为空且盘中不可用：保留正式的空结果，不让 503 覆盖已得结果
+                    pass
     except QueryTimeoutError as exc:
         raise HTTPException(
             status_code=503, detail={"code": "query_timeout", "message": str(exc)},

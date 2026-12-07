@@ -113,6 +113,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
 
   const options = useAsyncData('brief-filter-options', () => fetchTraderFilterOptions());
 
+  const [intradayMode, setIntradayMode] = useState(false);
   const [refreshMs, setRefreshMs] = useState(() => loadBriefAutoRefreshMs());
   const [probeStatus, setProbeStatus] = useState<ProbeStatus>('baseline');
   // 上一次见到的数据日与简报重取函数：在 onData 回调里比对，避免渲染期读 ref
@@ -125,6 +126,9 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     'tca-data-freshness',
     () => fetchDataFreshness(),
     (data) => {
+      // 盘中口径的数据日恒为上一交易日，靠 latest_date 比对永远不会重取；
+      // 该模式下由定时器直接 reload（读单表，成本低）。
+      if (intradayMode) return;
       const previous = lastLatestDateRef.current;
       lastLatestDateRef.current = data.latest_date;
       if (previous === undefined) {
@@ -144,11 +148,16 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
       setProbeStatus('updated');
     },
   );
+  const intradayAvailable = freshness.data?.intraday?.available === true;
+  const effectiveMode = intradayMode && intradayAvailable;
+  const activeQuery: ExecutionBriefQuery = effectiveMode
+    ? { ...applied, source: 'intraday' }
+    : applied;
   const queryKey = applied.preset === 'custom'
     && (!applied.startDate || !applied.endDate)
     ? null
-    : JSON.stringify(applied);
-  const brief = useAsyncData(queryKey, () => fetchExecutionBrief(applied));
+    : JSON.stringify(activeQuery);
+  const brief = useAsyncData(queryKey, () => fetchExecutionBrief(activeQuery));
 
   // effect 内只同步引用、不触发渲染（brief 声明在 freshness 之后，用 ref 打破顺序）
   useEffect(() => {
@@ -158,7 +167,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
   const { lastTickAt } = useAutoRefresh({
     intervalMs: refreshMs,
     enabled: refreshMs > 0,
-    onTick: freshness.reload,
+    onTick: effectiveMode ? brief.reload : freshness.reload,
   });
 
   const changeRefresh = (value: string | string[]) => {
@@ -166,6 +175,16 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     const next = Number(raw ?? 0);
     setRefreshMs(next);
     saveBriefAutoRefreshMs(next);
+  };
+
+  const toggleIntraday = (enabled: boolean) => {
+    setIntradayMode(enabled);
+    setFormError(null);
+    if (enabled) {
+      // 盘中口径不支持维度筛选：清空草稿与已生效筛选，避免展示不生效的 chip
+      setFilters(EMPTY_FILTERS);
+      setApplied((current) => ({ ...current, ...filtersToQuery(EMPTY_FILTERS) }));
+    }
   };
 
   const patch = (update: Partial<BriefFilterForm>) =>
@@ -267,6 +286,23 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
                     <span>最新 {formatFreshnessDate(freshness.data.latest_date)}</span>
                     <span>滞后 {freshness.data.lag_business_days ?? '—'} 个交易日</span>
                     <span>· 检查于 {formatClock(freshness.data.checked_at)}</span>
+                  </>
+                )}
+                {intradayAvailable && (
+                  <>
+                    <span className="mx-1 text-border">|</span>
+                    <span className="font-medium text-foreground">口径</span>
+                    <SegmentedField
+                      ariaLabel="简报数据口径"
+                      options={[
+                        { value: 'formal', label: '正式' },
+                        { value: 'intraday', label: '当日临时' },
+                      ]}
+                      value={effectiveMode ? 'intraday' : 'formal'}
+                      onChange={(value) => toggleIntraday(
+                        (Array.isArray(value) ? value[0] : value) === 'intraday',
+                      )}
+                    />
                   </>
                 )}
                 <span className="mx-1 text-border">|</span>
@@ -425,6 +461,11 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
             <div className="text-sm font-medium text-foreground">
               {data.period.label} · {data.period.start_date} ~ {data.period.end_date}
+              {data.provisional && (
+                <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                  临时
+                </span>
+              )}
               {data.period.as_of_date && (
                 <span className="ml-2 text-xs font-normal">数据截至 {data.period.as_of_date}</span>
               )}
@@ -443,6 +484,16 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
             <Alert>
               <AlertTitle>数据源提示</AlertTitle>
               <AlertDescription>{data.data_source_warning}</AlertDescription>
+            </Alert>
+          )}
+
+          {data.provisional && (
+            <Alert>
+              <AlertTitle>临时口径（盘中）</AlertTitle>
+              <AlertDescription>
+                采集于 {formatClock(data.as_of ?? null)} · 与次日日更正式数据可能有差异；
+                排名与对外结论只用正式数据。IS / 机会成本 / 延迟成本盘中不可得，详见数据缺口。
+              </AlertDescription>
             </Alert>
           )}
 

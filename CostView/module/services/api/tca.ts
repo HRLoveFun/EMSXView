@@ -247,6 +247,12 @@ export interface TcaDataFreshness {
   status: 'ok' | 'warn' | 'fail';
   thresholds: { warn: number; fail: number };
   checked_at: string;
+  /** 当日盘中库可用性（决定是否展示「当日临时」入口） */
+  intraday?: {
+    available: boolean;
+    trade_date: string;
+    as_of: string | null;
+  };
 }
 
 export async function fetchDataFreshness(): Promise<TcaDataFreshness> {

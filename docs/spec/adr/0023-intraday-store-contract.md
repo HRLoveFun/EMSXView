@@ -52,6 +52,13 @@
 - 回滚策略: 契约升版（`INTRADAY_STORE_VERSION`）而非删表；管道侧特性开关默认关闭（父计划 G2：新能力默认关闭、按市场逐个开启）
 - 保留期调整条件: 磁盘持续紧张（intraday 目录 > 阈值）或消费方需要更长回看窗口时，修订常量并升版，两仓同步
 
+## 修订记录 (Revision Log)
+
+- **v2（2026-12-07）**：新增第 7 张表 `intraday_order_snapshots`（订单级快照，来源为 EMSXView 运营库
+  `orders_projection` + `routes_projection`，J1 只读采集），支撑 CostView 当日临时简报。契约升版
+  `intraday-store-v2`；写入仍由管道独占，按 `(sequence, trade_date)` UPSERT 覆盖成交进度（不增行、不删行）。
+  读侧仍 `formal-first`：正式库有该日数据就用正式，`/api/tca/brief?source=intraday` 才显式读盘中。
+
 ## 验证记录 (Verification Log)
 
 - [x] 契约镜像测试通过（12 用例，2026-10-22，065 PR）

@@ -696,6 +696,28 @@ class DataFreshnessResponse(BaseModel):
     message: str = ""
 
 
+def _intraday_freshness() -> dict:
+    """当日盘中库可用性（供前端决定是否展示「当日临时」入口）。
+
+    只查库文件与 manifest，不读订单表——新鲜度探测要保持极轻。
+    """
+    from data_access.storage.intraday_store_reader import IntradayStoreReader
+
+    trade_date = date.today().strftime("%Y%m%d")
+    try:
+        reader = IntradayStoreReader(trade_date)
+        if not reader.available():
+            return {"available": False, "trade_date": trade_date, "as_of": None}
+        manifest = reader.load_manifest()
+        as_of = None
+        for entry in (manifest.datasets if manifest else []):
+            if entry.dataset == "intraday_order_snapshots" and entry.status in ("ok", "partial"):
+                as_of = entry.as_of or None
+        return {"available": as_of is not None, "trade_date": trade_date, "as_of": as_of}
+    except Exception:  # noqa: BLE001 - 盘中探测失败不得影响正式新鲜度
+        return {"available": False, "trade_date": trade_date, "as_of": None}
+
+
 @router.get("/api/tca/data-freshness", response_model=DataFreshnessResponse)
 async def data_freshness():
     """tca_route_summary 数据新鲜度分级（ok/warn/fail）。
@@ -738,6 +760,7 @@ async def data_freshness():
             "status": status,
             "thresholds": {"warn": warn_at, "fail": fail_at},
             "checked_at": datetime.now().isoformat(),
+            "intraday": _intraday_freshness(),
         },
         message=f"数据新鲜度: {status}" + (f" (latest={latest})" if latest else " (无数据)"),
     )

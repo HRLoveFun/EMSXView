@@ -121,6 +121,11 @@ export interface ExecutionBriefDataAvailability {
 export interface ExecutionBriefPayload {
   spec_version: string;
   generated_at: string;
+  /** 盘中临时简报标记；缺省即正式口径 */
+  provisional?: boolean;
+  source?: 'formal' | 'intraday';
+  /** 盘中库 manifest 水位（临时口径的采集时间） */
+  as_of?: string | null;
   period: ExecutionBriefPeriod;
   filters: Record<string, string[]>;
   coverage: ExecutionBriefCoverage;

@@ -16,7 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 # 契约版本：表结构/规则变更时升版（两仓同步）
-INTRADAY_STORE_VERSION = "intraday-store-v1"
+# v2（2026-12-07）：新增 intraday_order_snapshots，支撑 CostView 当日临时简报
+INTRADAY_STORE_VERSION = "intraday-store-v2"
 
 # ── 库文件与清单（父计划 §4.0 冻结条款） ──────────────────────────────────────
 INTRADAY_DIR_NAME = "intraday"
@@ -30,7 +31,7 @@ INTRADAY_RETENTION_DAYS = 30
 READ_ROUTE_RULE = "formal-first"  # 正式库已有该日就用正式数据，否则用盘中库
 CONSERVATION_AUDIT_RULE = "diff-to-audit"  # 临时与正式差异进守恒审计（沿用已解释缺口机制）
 
-# 6 张表名（父计划 §4.0 冻结条款，逐字一致）
+# 7 张表名（v1 六张 + v2 订单级快照；管道侧 DDL 逐字一致）
 INTRADAY_TABLES: tuple[str, ...] = (
     "intraday_fills",
     "blotter_snapshots",
@@ -38,6 +39,7 @@ INTRADAY_TABLES: tuple[str, ...] = (
     "route_params_snapshot",
     "bars_10s_t0",
     "snapshot_t0",
+    "intraday_order_snapshots",
 )
 
 # 每张表的列名清单（管道侧 DDL 与之对齐；SchemaDriftGuard 校验基准）
@@ -80,6 +82,16 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "first_bar_time", "last_bar_time",
         "open", "high", "low", "close", "vwap", "volume", "value",
         "gap", "adv_ratio",
+    ),
+    # J1（v2）：运营库订单投影的订单级快照——CostView 当日临时简报的数据源。
+    # 只存原始字段（订单量/成交量/到达价/成交均价/汇率/ADV），bps 与完成率由读侧按
+    # 既有口径计算，避免两仓各写一套派生逻辑。
+    "intraday_order_snapshots": (
+        "sequence", "trade_date", "trader", "symbol", "exchange", "side", "currency",
+        "status", "quantity", "filled_shares", "remaining_shares",
+        "avg_price", "arrival_price", "notional_usd", "fx_rate",
+        "broker", "strategy_type", "adv_5d",
+        "route_count", "updated_at", "collected_at",
     ),
 }
 

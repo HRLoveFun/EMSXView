@@ -90,6 +90,10 @@ class IntradayStoreReader:
     def read_snapshot_t0(self) -> list[dict[str, Any]]:
         return self._rows("snapshot_t0", "equ_ticker")
 
+    def read_order_snapshots(self) -> list[dict[str, Any]]:
+        """订单级快照（v2，CostView 当日临时简报）；文件/表缺失返回空。"""
+        return self._rows("intraday_order_snapshots", "sequence")
+
     def read_bars_window(
         self, equ_ticker: str, start: str, end: str
     ) -> list[dict[str, Any]]:

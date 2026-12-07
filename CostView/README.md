@@ -110,7 +110,7 @@ python main.py
 | `GET /api/tca/trader/orders/{order_id}/peer` | 同类 peer 分位（8 维指纹 + 两级口径 + 延迟 p90；样本不足不给分位） | `api/routers/trader.py` |
 | `GET /api/tca/trader/export` | CSV 导出（订单汇总 / 成交明细；服务端流式输出，UTF-8-SIG + 3 行 `#` 注释 + 公式注入防护；orders 50k / fills 500k 上限在首块前判定 → 422） | `api/routers/trader.py` |
 | `GET /api/tca/trader/filter-options` | 交易员筛选下拉（traders/strategy_types + 维度表；含市场 `exchanges`，维度表缺失时回退 `Exchange` DISTINCT） | `api/routers/trader.py` |
-| `GET /api/tca/brief` | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 重点订单 / 异常 / 数据缺口；期间 `day/week/month/quarter/year` 或显式 `start_date/end_date`） | `api/routers/brief.py` |
+| `GET /api/tca/brief` | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 重点订单 / 异常 / 数据缺口；期间 `day/week/month/quarter/year` 或显式 `start_date/end_date`；`source=formal|auto|intraday`，`intraday` 为当日临时口径并标 provisional） | `api/routers/brief.py` |
 
 > 报告口径缺陷清单见 [`docs/report-tca-known-limitations.md`](../docs/report-tca-known-limitations.md)（§一 硬缺口 / §三 口径脚注）。
 >
@@ -144,6 +144,7 @@ python main.py
 - 筛选变更立即生效；页码统一由 `lib/trader-filters.ts` 的 `traderFiltersToQuery` 换算，非翻页变更回到第 1 页。
 - **Brief 是暂存式筛选**：维度选择不立即查询，点击「生成简报」才生效；已选标签统一由 `FilterSummaryBar` 在筛选区底部展示（`SearchableSelect` 传 `showSelectedChips={false}`），不在每个下拉框下方堆叠 chip 挤动布局。草稿与已生效口径不一致时按钮旁提示「筛选已修改，生成后生效」。
 - **Brief 自动刷新是「探测式」**：每 1 分钟（可切 5 分钟或关闭）只调 `/api/tca/data-freshness`（后端即 `SELECT MAX(order_as_of_date)`），数据日变化时才重取简报；`day` / `week` 自动重取，`month` / `quarter` / `year` / 自定义只提示「数据已更新（大区间请手动刷新）」，避免数十秒级同步聚合被后台定时触发。间隔存 `localStorage`（`emsx_costview_brief_refresh_v1`），页面隐藏时不探测、恢复可见时立即补一次。该行为只刷新页面，不改变数据时效——盘中 `latest_date` 仍为上一交易日。
+- **Brief 盘中临时口径**：当日盘中库可用时（`/api/tca/data-freshness` 的 `intraday.available`）显示「正式 / 当日临时」切换；临时口径读 `intraday_order_snapshots`（运营库订单投影的只读镜像），标 `provisional`、不支持维度筛选，IS / 机会成本 / 延迟成本与未成交订单的委托金额不可得，均在 `data_availability` 披露。次日日更后同一订单以正式数据为准，排名与对外结论只用正式口径。
 
 ## 指标口径（2026-11-27 起）
 

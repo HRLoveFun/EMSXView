@@ -742,3 +742,224 @@ def build_brief(
             "不等于期间内没有委托。请先运行数据管道 S5.5。"
         )
     return payload
+
+
+# ── 盘中临时简报（provisional）──────────────────────────────────────────────
+
+INTRADAY_NOTE = (
+    "临时口径：来自盘中运营库快照，与次日日更正式数据可能有差异；"
+    "排名与对外结论只用正式数据。"
+)
+
+# 盘中不可得的指标（依赖收盘价 / 决策价 / 当日 bar）：显式披露，不静默填 0
+_INTRADAY_UNAVAILABLE = (
+    ("wagner_is", "Wagner IS", "需决策价与收盘价，盘中不可得"),
+    ("opportunity_cost", "机会成本", "需收盘后价格路径，盘中不可得"),
+    ("delay_cost", "延迟成本", "需决策价与下单时点，盘中不可得"),
+)
+
+
+def build_intraday_brief(
+    *,
+    trade_date: Optional[str] = None,
+    top_n: int = 10,
+    thresholds: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """盘中临时简报：读当日 ``intraday_order_snapshots``（运营库订单投影快照）。
+
+    只填当日可算字段（成交量/额、完成率、arrival 成本、维度分布）；IS / 机会成本 /
+    延迟成本依赖收盘价与决策价，盘中不可得，保持 None 并在 data_availability 披露。
+    """
+    from data_access.storage.intraday_store_reader import IntradayStoreReader
+
+    target = trade_date or datetime.now().strftime("%Y%m%d")
+    reader = IntradayStoreReader(target)
+    if not reader.available():
+        raise DataNotReadyError(f"盘中库不存在：{target}（{reader.db_path}）")
+    snapshots = reader.read_order_snapshots()
+    if not snapshots:
+        raise DataNotReadyError(
+            f"盘中库 {target} 无订单快照；请确认 EMSXVIEW_INTRADAY_ENABLED 与 "
+            "EMSXVIEW_OPS_DB 已配置且 J1 已运行"
+        )
+
+    fx_map = _usd_fx_map()
+    rows = [_intraday_row(item, fx_map) for item in snapshots]
+    as_of = _manifest_as_of(reader.load_manifest(), "intraday_order_snapshots")
+    coverage = _coverage(rows)
+    overview = _block(rows)
+    payload: dict[str, Any] = {
+        "spec_version": BRIEF_SPEC_VERSION,
+        "generated_at": datetime.now().isoformat(),
+        "provisional": True,
+        "source": "intraday",
+        "as_of": as_of,
+        "period": {
+            "start_date": target, "end_date": target, "preset": "day",
+            "label": "当日（临时）", "as_of_date": target,
+        },
+        "filters": {key: [] for key, _ in _DIMENSIONS},
+        "coverage": coverage,
+        "overview": {
+            **overview,
+            "zero_fill_orders": sum(1 for r in rows if _bucket_key(r) == "zero"),
+            "order_notional_usd": coverage["order_notional_usd"],
+            "fill_notional_usd": coverage["fill_notional_usd"],
+        },
+        "sides": _side_split(rows),
+        "completion_buckets": _completion_buckets(rows),
+        "strategy_mix": _dimension_rows(rows, "strategy_type", 20),
+        "algo_mix": _dimension_rows(rows, "algo", 20),
+        "broker_mix": _dimension_rows(rows, "broker", 20),
+        "top_traders": _dimension_rows(rows, "trader_name", 20),
+        "top_orders": _top_orders(rows, max(1, top_n)),
+        "anomaly": _anomaly(rows, thresholds),
+        "data_availability": [
+            *[dict(item) for item in DATA_AVAILABILITY],
+            *(
+                {"key": key, "label": label, "status": "unavailable", "reason": reason}
+                for key, label, reason in _INTRADAY_UNAVAILABLE
+            ),
+            {
+                "key": "arrival_cost",
+                "label": "到达价成本",
+                "status": "partial",
+                "reason": "运营库仅部分订单提供 arrivalPrice，缺失订单不计入加权",
+            },
+            {
+                "key": "order_status",
+                "label": "订单状态",
+                "status": "partial",
+                "reason": "盘中仅有下单与成交进度，撤单/拒单需正式库",
+            },
+        ],
+        "notes": [*BRIEF_NOTES, INTRADAY_NOTE],
+    }
+    return payload
+
+
+def _intraday_row(
+    snapshot: dict[str, Any], fx_map: Optional[dict[str, float]] = None,
+) -> dict[str, Any]:
+    """把订单快照映射成 ``_query_orders`` 的行形状，再复用同一套聚合。"""
+    quantity = _float(snapshot.get("quantity")) or 0.0
+    fill = _float(snapshot.get("filled_shares")) or 0.0
+    avg = _float(snapshot.get("avg_price"))
+    arrival = _float(snapshot.get("arrival_price"))
+    currency = str(snapshot.get("currency") or "").upper()
+    fx = _float(snapshot.get("fx_rate"))
+    if fx is None and fx_map:
+        # 运营库 fxRate 常为空：用正式库 fx_rates 的最新日期回填本币 → USD 乘数
+        fx = fx_map.get(currency)
+    if fx is None and currency == "USD":
+        fx = 1.0
+
+    ref_price = arrival if arrival is not None else avg
+    fill_notional_local = fill * avg if avg is not None and fill > 0 else None
+    fill_notional_usd = (
+        fill_notional_local * fx
+        if fill_notional_local is not None and fx is not None
+        else None
+    )
+    order_notional_usd = (
+        quantity * ref_price * fx
+        if ref_price is not None and fx is not None and quantity > 0
+        else None
+    )
+    unfilled = max(quantity - fill, 0.0)
+    unfilled_notional_usd = (
+        unfilled * ref_price * fx
+        if ref_price is not None and fx is not None and unfilled > 0
+        else None
+    )
+
+    row: dict[str, Any] = {
+        "OrderId": snapshot.get("sequence"),
+        "order_as_of_date": snapshot.get("trade_date"),
+        "equ_ticker": snapshot.get("symbol"),
+        "exchange": snapshot.get("exchange"),
+        "side": snapshot.get("side"),
+        "strategy_type": snapshot.get("strategy_type"),
+        "algo": "",
+        "broker": snapshot.get("broker"),
+        "trader_name": snapshot.get("trader"),
+        "currency": currency,
+        "route_count": _int(snapshot.get("route_count")) or 0,
+        "n_side": 1 if snapshot.get("side") else 0,
+        "fill_count": None,
+        "route_shares": quantity,
+        "fill": fill,
+        "fill_notional_local": fill_notional_local,
+        "fill_notional_usd": fill_notional_usd,
+        "order_notional_usd": order_notional_usd,
+        "unfilled_notional_usd": unfilled_notional_usd,
+        "unfilled_shares": unfilled,
+        "arrival_cost_bps": _arrival_cost_bps(snapshot.get("side"), avg, arrival),
+        "wagner_is_bps": None,
+        "pnl_vwap": None,
+        "opportunity_cost_usd": None,
+        "delay_cost_usd": None,
+        "trading_cost_usd": None,
+        "amount_shares": None,
+        "max_par_rate": None,
+        "order_duration_sec": None,
+        "zero_fill_routes": 0,
+        "overfill_routes": 0,
+        "unpriced_routes": 0,
+    }
+    _derive_row(row)
+    return row
+
+
+def _arrival_cost_bps(
+    side: Any, avg: Optional[float], arrival: Optional[float],
+) -> Optional[float]:
+    """arrival cost（bps，负 = 不利）：买入用 (arrival-avg)，卖出用 (avg-arrival)。"""
+    if avg is None or arrival is None or arrival == 0:
+        return None
+    sign = 1.0 if str(side or "").upper() == "BUY" else -1.0
+    return sign * (arrival - avg) / arrival * 10000.0
+
+
+def _usd_fx_map() -> dict[str, float]:
+    """本币 → USD 乘数（取 ``fx_rates`` 最新日期）；读取失败只保留 USD=1.0。
+
+    ``fx_rates.ccy_ticker`` 形如 ``USDMYR CURNCY``，其 ``fx_rate`` 已是
+    「1 本币 = x USD」乘数（实测 MYR≈0.239 / JPY≈0.0062 / GBP≈1.299），直接使用。
+    """
+    base = {"USD": 1.0}
+    try:
+        conn = DEFAULT_MANAGER.get_connection("fill_bdib", AccessTier.READ)
+        try:
+            latest = conn.execute(
+                f"SELECT MAX(order_as_of_date) FROM {Config.FX_RATES_TABLE}"
+            ).fetchone()
+            if not latest or not latest[0]:
+                return base
+            rows = conn.execute(
+                f"SELECT ccy_ticker, fx_rate FROM {Config.FX_RATES_TABLE} "
+                "WHERE order_as_of_date = ?",
+                (latest[0],),
+            ).fetchall()
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - 汇率缺失时按「未换算」披露，不阻断简报
+        return base
+    for ticker, rate in rows:
+        text = str(ticker or "").upper()
+        if not (text.startswith("USD") and text.endswith("CURNCY")):
+            continue
+        try:
+            base[text[3:6]] = float(rate)
+        except (TypeError, ValueError):
+            continue
+    return base
+
+
+def _manifest_as_of(manifest: Any, dataset_name: str) -> Optional[str]:
+    if manifest is None:
+        return None
+    for entry in manifest.datasets:
+        if entry.dataset == dataset_name:
+            return entry.as_of or None
+    return None
