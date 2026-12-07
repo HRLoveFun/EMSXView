@@ -624,3 +624,69 @@ class TestBuildScorecard:
         assert report.filters["cohort"] == "broker"
         assert report.filters["start_date"] == "20260418"
         assert report.min_sample_size == 3
+
+
+# --- 多值维度筛选（与 Report / Trader / Brief 统一语义）-------------------------
+
+class TestMultiValueDimensionFilters:
+    """algo / broker / symbol 支持多值（IN），与 Report 侧 dimension_condition 同口径。
+
+    共用筛选面板要求同一字段跨子模块逻辑统一：TCA 侧此前是单值 `=`,
+    多选下会静默只取一个值（甚至整体不匹配），必须改为多值。
+    """
+
+    def test_algo_multi_value_matches_both(self, tmp_dbs):
+        svc = _make_service(tmp_dbs)
+        filters = TcaFilters(
+            start_date="20260418", end_date="20260418", algo=["VWAP", "TWAP"],
+        )
+        rows, total = get_tca_route_summaries(svc._mgr, filters)
+        assert total == 2
+
+    def test_broker_multi_value_matches_both(self, tmp_dbs):
+        svc = _make_service(tmp_dbs)
+        filters = TcaFilters(
+            start_date="20260418", end_date="20260418", broker=["BrokerA", "BrokerB"],
+        )
+        rows, total = get_tca_route_summaries(svc._mgr, filters)
+        assert total == 2
+
+    def test_symbol_multi_value_matches_both(self, tmp_dbs):
+        svc = _make_service(tmp_dbs)
+        filters = TcaFilters(
+            start_date="20260418", end_date="20260418",
+            symbol=["AAPL US Equity", "MSFT US Equity"],
+        )
+        rows, total = get_tca_route_summaries(svc._mgr, filters)
+        assert total == 2
+
+    def test_multi_value_subset_narrows(self, tmp_dbs):
+        """多值只命中其中一个时按 IN 收窄，不得退化为全量。"""
+        svc = _make_service(tmp_dbs)
+        filters = TcaFilters(
+            start_date="20260418", end_date="20260418", algo=["VWAP", "NOPE"],
+        )
+        rows, total = get_tca_route_summaries(svc._mgr, filters)
+        assert total == 1
+        assert rows[0]["algo"] == "VWAP"
+
+    def test_single_string_still_supported(self, tmp_dbs):
+        """单值字符串保持兼容（CLI / 脚本 / 旧前端仍传 str）。"""
+        svc = _make_service(tmp_dbs)
+        filters = TcaFilters(start_date="20260418", end_date="20260418", algo="VWAP")
+        rows, total = get_tca_route_summaries(svc._mgr, filters)
+        assert total == 1
+
+    def test_comma_string_is_multi_value(self, tmp_dbs):
+        """逗号分隔字符串与 Report 侧同口径：按多值 IN 处理。"""
+        svc = _make_service(tmp_dbs)
+        filters = TcaFilters(start_date="20260418", end_date="20260418", algo="VWAP,TWAP")
+        rows, total = get_tca_route_summaries(svc._mgr, filters)
+        assert total == 2
+
+    def test_empty_list_does_not_filter(self, tmp_dbs):
+        """空列表 = 不过滤（与「未设置」等价），不得变成 `IN ()` 语法错误或零匹配。"""
+        svc = _make_service(tmp_dbs)
+        filters = TcaFilters(start_date="20260418", end_date="20260418", algo=[])
+        rows, total = get_tca_route_summaries(svc._mgr, filters)
+        assert total == 2

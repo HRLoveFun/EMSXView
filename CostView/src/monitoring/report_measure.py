@@ -48,13 +48,18 @@ def bdib_whitelist() -> tuple[str, ...]:
     }))
 
 
-def split_values(raw: Optional[str]) -> tuple[str, ...]:
-    """逗号分隔多值解析：None/空 → ``()``；保序去重（供 IN 匹配统一使用）。"""
+def split_values(raw: Optional[str | list[str] | tuple[str, ...]]) -> tuple[str, ...]:
+    """多值解析：None/空 → ``()``；保序去重（供 IN 匹配统一使用）。
+
+    同时接受逗号分隔字符串与序列：共用筛选面板对同一字段统一用数组承载，
+    Report / Trader / Brief 侧历史上传逗号串，两种形态必须落到同一口径。
+    """
     if not raw:
         return ()
+    items = raw.split(",") if isinstance(raw, str) else raw
     seen: dict[str, None] = {}
-    for item in raw.split(","):
-        value = item.strip()
+    for item in items:
+        value = str(item).strip()
         if value:
             seen.setdefault(value, None)
     return tuple(seen)
@@ -119,11 +124,13 @@ def scope_condition(
     return f"UPPER({column}) IN ({placeholders})", list(scope.exchanges)
 
 
-def dimension_condition(column: str, raw: Optional[str]) -> tuple[str, list[Any]]:
+def dimension_condition(
+    column: str, raw: Optional[str | list[str] | tuple[str, ...]],
+) -> tuple[str, list[Any]]:
     """维度过滤片段与参数：多值 → ``IN``；单值等价 ``=``；空 → 不过滤。
 
-    聚合器与异常查询共用本函数，避免「一处支持多选、另一处只支持单值」导致
-    前端多选过滤器下异常清单静默为空。
+    聚合器、异常查询与 TCA 查询共用本函数，避免「一处支持多选、另一处只支持单值」
+    导致前端多选过滤器下异常清单静默为空。raw 同时接受逗号串与序列。
     """
     values = split_values(raw)
     if not values:

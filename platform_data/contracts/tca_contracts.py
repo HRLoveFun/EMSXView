@@ -46,11 +46,12 @@ class TcaFilters:
     most recent available trading day.
     """
     order_ids: Optional[list[str]] = None
-    algo: Optional[str] = None
+    # algo / broker / symbol 接受单值、逗号串或序列（多值 → IN），与 Report 侧同口径
+    algo: Optional[str | list[str]] = None
     start_date: Optional[str] = None   # YYYYMMDD
     end_date: Optional[str] = None     # YYYYMMDD
-    broker: Optional[str] = None
-    symbol: Optional[str] = None       # equ_ticker  e.g. "AAPL US Equity"
+    broker: Optional[str | list[str]] = None
+    symbol: Optional[str | list[str]] = None  # equ_ticker  e.g. "AAPL US Equity"
     aggregation: str = "per_order"     # "per_order" | "aggregated"
     limit: int = 50
     offset: int = 0
@@ -280,9 +281,10 @@ class ScorecardFilters:
     cohort: str = "intent_family"
     start_date: Optional[str] = None
     end_date: Optional[str] = None
-    broker: Optional[str] = None
-    algo: Optional[str] = None
-    symbol: Optional[str] = None
+    # 与 TcaFilters 同口径：单值 / 逗号串 / 序列均可（多值 → IN）
+    broker: Optional[str | list[str]] = None
+    algo: Optional[str | list[str]] = None
+    symbol: Optional[str | list[str]] = None
     order_ids: Optional[list[str]] = None
     min_sample_size: int = 10
     max_orders: int = 2000

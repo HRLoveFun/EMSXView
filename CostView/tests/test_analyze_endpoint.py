@@ -129,3 +129,48 @@ def test_non_empty_report_message(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.data is not None
     assert response.data["total_orders"] == 3
     assert response.message == "TCA report: 3 routes matched"
+
+
+def test_dimension_filters_accept_arrays(monkeypatch: pytest.MonkeyPatch) -> None:
+    """algo / broker / symbol 接受数组（共用面板统一多值），并原样传给查询层。"""
+    captured: dict = {}
+
+    def _capture(filters, **kwargs):
+        captured["filters"] = filters
+        return _empty_report()
+
+    monkeypatch.setattr(r._analytics, "build_tca_report", _capture)
+    monkeypatch.setattr(r._analytics, "get_latest_tca_date", lambda: "20260918")
+    monkeypatch.setattr(r._analytics, "has_data_for_date", lambda _d: True)
+
+    request = _request(
+        algo=["VWAP", "TWAP"],
+        broker=["BrokerA", "BrokerB"],
+        symbol=["AAPL US Equity", "MSFT US Equity"],
+    )
+    asyncio.run(r.analyze_tca(request, None))
+
+    filters = captured["filters"]
+    assert filters.algo == ["VWAP", "TWAP"]
+    assert filters.broker == ["BrokerA", "BrokerB"]
+    assert filters.symbol == ["AAPL US Equity", "MSFT US Equity"]
+
+
+def test_dimension_filters_still_accept_single_string(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """单值字符串保持兼容（旧前端 / CLI / 脚本仍传 str）。"""
+    captured: dict = {}
+
+    def _capture(filters, **kwargs):
+        captured["filters"] = filters
+        return _empty_report()
+
+    monkeypatch.setattr(r._analytics, "build_tca_report", _capture)
+    monkeypatch.setattr(r._analytics, "get_latest_tca_date", lambda: "20260918")
+    monkeypatch.setattr(r._analytics, "has_data_for_date", lambda _d: True)
+
+    asyncio.run(r.analyze_tca(_request(algo="VWAP", broker="BrokerA"), None))
+
+    assert captured["filters"].algo == "VWAP"
+    assert captured["filters"].broker == "BrokerA"

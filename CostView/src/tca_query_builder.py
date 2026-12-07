@@ -19,6 +19,7 @@ from data_access.storage.connection import AccessTier, ConnectionManager
 from platform_data.contracts import TcaFilters
 
 from .monitoring import _common
+from .monitoring.report_measure import dimension_condition
 
 logger = logging.getLogger(__name__)
 
@@ -113,15 +114,18 @@ def get_tca_route_summaries(
         placeholders = ",".join(["?"] * len(filters.order_ids))
         conditions.append(f"OrderId IN ({placeholders})")
         params.extend(filters.order_ids)
-    if filters.algo:
-        conditions.append("algo = ?")
-        params.append(filters.algo)
-    if filters.broker:
-        conditions.append("Broker = ?")
-        params.append(filters.broker)
-    if filters.symbol:
-        conditions.append("equ_ticker = ?")
-        params.append(filters.symbol)
+    # algo / broker / symbol 与 Report 侧共用 dimension_condition（多值 → IN、
+    # 单值等价 =、空 → 不过滤）：共用筛选面板要求同一字段跨子模块语义统一，
+    # 此前此处只支持单值，多选下会静默只取一个值。
+    for column, raw in (
+        ("algo", filters.algo),
+        ("Broker", filters.broker),
+        ("equ_ticker", filters.symbol),
+    ):
+        condition, values = dimension_condition(column, raw)
+        if condition:
+            conditions.append(condition)
+            params.extend(values)
 
     where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 

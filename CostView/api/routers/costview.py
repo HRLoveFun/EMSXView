@@ -51,15 +51,19 @@ _analytics = TcaQueryService()
 # ── Pydantic request/response models ─────────────────────────────────────────
 
 class TcaFilterPayload(BaseModel):
-    """Flexible filter input — all fields optional."""
+    """Flexible filter input — all fields optional.
+
+    algo / broker / symbol 同时接受单值字符串与数组（多值 → IN），与
+    Report / Trader / Brief 侧同口径：共用筛选面板对同一字段逻辑统一。
+    """
     order_ids: Optional[list[str]] = Field(
         default=None,
         description="Specific order IDs to include",
         max_length=500,
     )
-    algo: Optional[str] = Field(
-        default=None, max_length=50,
-        description="Algorithm name e.g. VWAP, TWAP, POV"
+    algo: Optional[str | list[str]] = Field(
+        default=None,
+        description="Algorithm name(s) e.g. VWAP, TWAP, POV",
     )
     start_date: Optional[str] = Field(
         default=None, pattern=r"^\d{8}$",
@@ -69,10 +73,10 @@ class TcaFilterPayload(BaseModel):
         default=None, pattern=r"^\d{8}$",
         description="End date YYYYMMDD"
     )
-    broker: Optional[str] = Field(default=None, max_length=100)
-    symbol: Optional[str] = Field(
-        default=None, max_length=100,
-        description="Bloomberg equity ticker e.g. AAPL US Equity"
+    broker: Optional[str | list[str]] = Field(default=None)
+    symbol: Optional[str | list[str]] = Field(
+        default=None,
+        description="Bloomberg equity ticker(s) e.g. AAPL US Equity"
     )
 
     @field_validator("order_ids")
