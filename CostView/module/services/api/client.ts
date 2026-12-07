@@ -1,4 +1,4 @@
-import type { LastPreset, ThresholdRule } from '../../types';
+import type { ThresholdRule } from '../../types';
 import { downloadBlob } from '../../lib/export';
 
 export interface ExportHtmlThresholdPayload {
@@ -55,7 +55,8 @@ export async function readError(response: Response): Promise<string> {
 }
 
 export interface MonitoringQuery {
-  last?: LastPreset;
+  /** 期间预设：各端点自行校验白名单（Brief 额外支持 today/prev） */
+  last?: string;
   startDate?: string;
   endDate?: string;
 }

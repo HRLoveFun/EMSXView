@@ -134,7 +134,7 @@ def test_brief_last_day_uses_latest_tca_date(tmp_path):
 
     assert data["period"]["start_date"] == "20261022"
     assert data["period"]["end_date"] == "20261022"
-    assert data["period"]["label"] == "每日"
+    assert data["period"]["label"] == "最近数据日"
     assert data["coverage"]["orders"] == 1
 
 
@@ -270,15 +270,106 @@ def test_router_data_not_ready_is_503(tmp_path, monkeypatch):
     assert response.json()["detail"]["code"] == "data_not_ready"
 
 
+def test_router_auto_range_degrades_to_formal(tmp_path, monkeypatch):
+    """区间期间不支持盘中：auto 自动降级为正式，并在 resolution 说明原因。"""
+    client = _client(monkeypatch, make_manager(tmp_path, _rows()))
+    response = client.get(
+        "/api/tca/brief",
+        params={"start_date": "20261020", "end_date": "20261022", "source": "auto"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["resolution"]["source"] == "formal"
+    assert data["resolution"]["reason"] == "range_requires_formal"
+    assert data["period"]["preset"] == "custom"
+
+
+def test_router_intraday_range_is_422(tmp_path, monkeypatch):
+    client = _client(monkeypatch, make_manager(tmp_path, _rows()))
+    response = client.get(
+        "/api/tca/brief",
+        params={"start_date": "20261020", "end_date": "20261022", "source": "intraday"},
+    )
+    assert response.status_code == 422
+
+
+def test_router_future_trade_date_is_422(tmp_path, monkeypatch):
+    client = _client(monkeypatch, make_manager(tmp_path, _rows()))
+    response = client.get(
+        "/api/tca/brief",
+        params={"trade_date": "20991231", "source": "auto"},
+    )
+    assert response.status_code == 422
+
+
+def test_router_no_data_reports_available_range(tmp_path, monkeypatch):
+    """空期间返回 no_data + 可用区间，不用其它日期替代。"""
+    client = _client(monkeypatch, make_manager(tmp_path, _rows()))
+    response = client.get(
+        "/api/tca/brief",
+        params={"start_date": "20261019", "end_date": "20261019"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["data_status"] == "no_data"
+    assert data["available_range"] == {"start": "20261020", "end": "20261022"}
+
+
+def test_router_auto_prefers_formal_when_date_exists(tmp_path, monkeypatch):
+    """正式库已有目标日时 auto 优先正式（不再被临时口径覆盖）。"""
+    client = _client(monkeypatch, make_manager(tmp_path, _rows()))
+    response = client.get(
+        "/api/tca/brief",
+        params={"trade_date": "20261022", "source": "auto", "exchange": "US"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["source"] == "formal"
+    assert data["resolution"]["reason"] == "formal_has_target_date"
+
+
+def test_router_auto_today_missing_intraday_is_503(tmp_path, monkeypatch):
+    """选「当天」且盘中未就绪：显式 503，不回退其它日期。"""
+    from datetime import datetime, timezone
+
+    from CostView.src import brief_time
+
+    monkeypatch.setattr(Config, "INTRADAY_DIR", tmp_path / "intraday")
+    Config.INTRADAY_DIR.mkdir(exist_ok=True)
+    monkeypatch.setattr(
+        brief_time, "_now", lambda: datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc),
+    )
+    client = _client(monkeypatch, make_manager(tmp_path, _rows()))
+    response = client.get(
+        "/api/tca/brief",
+        params={"last": "today", "source": "auto", "exchange": "US"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "data_not_ready"
+
+
 # ── 盘中临时简报（provisional，v2）──────────────────────────────────────────
+
+def _isolate_intraday(tmp_path, monkeypatch) -> None:
+    """把盘中库目录与清单路径一起指向临时目录（清单是全局文件，必须同步隔离）。"""
+    monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(Config, "INTRADAY_DIR", tmp_path / "intraday")
+    Config.INTRADAY_DIR.mkdir(exist_ok=True)
+    monkeypatch.setattr(
+        Config, "INTRADAY_MANIFEST_FILE",
+        Config.INTRADAY_DIR / "intraday_manifest.json",
+    )
+
 
 def _write_intraday_snapshot(tmp_path, monkeypatch, rows: list[dict]) -> str:
     """按契约列在临时数据根写一个当日盘中库，返回交易日。"""
     from platform_data.contracts import TABLE_COLUMNS
 
-    monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(Config, "INTRADAY_DIR", tmp_path / "intraday")
-    Config.INTRADAY_DIR.mkdir(exist_ok=True)
+    _isolate_intraday(tmp_path, monkeypatch)
 
     trade_date = "20261207"
     columns = TABLE_COLUMNS["intraday_order_snapshots"]
@@ -364,16 +455,100 @@ def test_intraday_brief_empty_market_returns_same_day_zero(tmp_path, monkeypatch
     assert any("没有订单或成交" in note for note in data["notes"])
 
 
-def test_markets_all_closed_uses_market_local_clock():
-    """auto 口径：按市场本地收盘时刻判断，未指定/未注册一律 False。"""
-    from datetime import datetime, timezone
+# ── 交易日解析（市场本地日期 / 单日 / 区间）────────────────────────────────
 
-    # 东京 15:30（收盘 15:00）已收盘；纽约 10:00（收盘 16:00）未收盘
-    assert execution_brief.markets_all_closed(
-        "JP", now=datetime(2026, 12, 7, 6, 30, tzinfo=timezone.utc),
-    ) is True
-    assert execution_brief.markets_all_closed(
-        "US", now=datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc),
-    ) is False
-    assert execution_brief.markets_all_closed("") is False
-    assert execution_brief.markets_all_closed("ZZ") is False
+
+def test_brief_time_session_today_follows_market_timezone():
+    """服务器在 CN 05:00 时，US 与 JP 的本地日期不同，必须按市场时区判定。"""
+    from datetime import datetime, timedelta, timezone
+
+    from CostView.src import brief_time
+
+    now = datetime(2026, 12, 8, 5, 0, tzinfo=timezone(timedelta(hours=8)))
+    clock = brief_time.market_clock(["US", "JP"], now)
+
+    assert clock.per_market["US"] == date(2026, 12, 7)
+    assert clock.per_market["JP"] == date(2026, 12, 8)
+    assert clock.mixed is True
+
+
+def test_brief_time_today_prev_and_future():
+    from datetime import datetime, timedelta, timezone
+
+    from CostView.src import brief_time
+
+    now = datetime(2026, 12, 8, 5, 0, tzinfo=timezone(timedelta(hours=8)))
+    today = brief_time.prepare_target(last="today", markets=["US"], now=now)
+    assert today.trade_date == "20261207"
+    assert today.single_day is True
+
+    prev = brief_time.prepare_target(last="prev", markets=["US"], now=now)
+    assert prev.trade_date == "20261204"  # 12-07 周一 → 上一交易日为周五
+
+    with pytest.raises(ValueError):
+        brief_time.prepare_target(last="today", markets=["US", "JP"], now=now)
+    with pytest.raises(ValueError):
+        brief_time.prepare_target(trade_date="20261209", markets=["US"], now=now)
+
+
+def test_intraday_missing_table_is_not_ready(tmp_path, monkeypatch):
+    """文件存在但订单快照表缺失 → 503，而不是「当日无订单」。"""
+    _isolate_intraday(tmp_path, monkeypatch)
+    sqlite3.connect(str(intraday_db_path("20261207"))).close()
+
+    with pytest.raises(execution_brief.DataNotReadyError):
+        execution_brief.build_intraday_brief(trade_date="20261207")
+
+
+def test_intraday_empty_table_without_manifest_is_not_ready(tmp_path, monkeypatch):
+    """空表且无可信清单 → 数据未就绪；不能伪装成 0 单。"""
+    from platform_data.contracts import TABLE_COLUMNS
+
+    _isolate_intraday(tmp_path, monkeypatch)
+    conn = sqlite3.connect(str(intraday_db_path("20261207")))
+    conn.execute(
+        "CREATE TABLE intraday_order_snapshots "
+        f"({', '.join(TABLE_COLUMNS['intraday_order_snapshots'])})"
+    )
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(execution_brief.DataNotReadyError):
+        execution_brief.build_intraday_brief(trade_date="20261207")
+
+
+def test_intraday_empty_table_with_manifest_ok_returns_no_trades(tmp_path, monkeypatch):
+    """空表 + 清单明确 ok/row_count=0 → 确实没有订单，返回 no_trades。"""
+    import json
+
+    from platform_data.contracts import TABLE_COLUMNS
+
+    _isolate_intraday(tmp_path, monkeypatch)
+    conn = sqlite3.connect(str(intraday_db_path("20261207")))
+    conn.execute(
+        "CREATE TABLE intraday_order_snapshots "
+        f"({', '.join(TABLE_COLUMNS['intraday_order_snapshots'])})"
+    )
+    conn.commit()
+    conn.close()
+    Config.INTRADAY_MANIFEST_FILE.write_text(
+        json.dumps({
+            "manifest_version": "intraday-manifest-v1",
+            "generated_at": "2026-12-07T10:00:00+00:00",
+            "trade_date": "20261207",
+            "datasets": [{
+                "dataset": "intraday_order_snapshots",
+                "as_of": "2026-12-07T10:00:00+00:00",
+                "watermark": "",
+                "row_count": 0,
+                "status": "ok",
+                "last_error": None,
+            }],
+        }),
+        encoding="utf-8",
+    )
+
+    data = execution_brief.build_intraday_brief(trade_date="20261207")
+
+    assert data["data_status"] == "no_trades"
+    assert data["coverage"]["orders"] == 0

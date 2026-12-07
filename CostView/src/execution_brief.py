@@ -1,6 +1,6 @@
 """执行简报聚合服务（230）。
 
-面向「每日/每周/每月/每季/每年/自定义区间」的执行管理摘要：以 **订单** 为
+面向「当天/上一交易日/最近数据日/每周/每月/每季/每年/自定义区间」的执行管理摘要：以 **订单** 为
 主粒度，回答「这段时间执行了什么、完成得怎么样、成本在哪里、哪些单需要处理」。
 与 ``trader_service``（订单复盘列表）和 ``report_aggregator``（期间 TCA 报告）
 的分工：
@@ -28,6 +28,7 @@ from typing import Any, Optional
 from data_access.config import Config
 from data_access.storage.connection import AccessTier, ConnectionManager
 
+from . import brief_time
 from . import trader_models as tmod
 from . import trader_query as tq
 from .monitoring import _common
@@ -45,7 +46,10 @@ BRIEF_SPEC_VERSION = "2026.11.27"
 
 #: 期间展示文案
 PERIOD_LABELS: dict[str, str] = {
-    "day": "每日",
+    "today": "当天",
+    "prev": "上一交易日",
+    "day": "最近数据日",
+    "trade_date": "指定交易日",
     "week": "每周",
     "month": "每月",
     "quarter": "每季",
@@ -177,6 +181,107 @@ class DataNotReadyError(Exception):
 # ── 期间与筛选解析 ─────────────────────────────────────────────────────────
 
 
+def _normalize_markets(markets: Any) -> tuple[str, ...]:
+    """市场代码归一（大写下划线），空值丢弃。"""
+    return tuple(
+        dict.fromkeys(
+            str(code).strip().upper()
+            for code in (markets or ())
+            if str(code).strip()
+        )
+    )
+
+
+def _markets_where(markets: Any) -> tuple[str, list[Any]]:
+    codes = _normalize_markets(markets)
+    if not codes:
+        return "", []
+    marks = ", ".join("?" for _ in codes)
+    return f" WHERE UPPER(Exchange) IN ({marks})", list(codes)
+
+
+def _markets_and(markets: Any) -> tuple[str, list[Any]]:
+    """附加市场条件（用于已有 WHERE 的查询）。"""
+    codes = _normalize_markets(markets)
+    if not codes:
+        return "", []
+    marks = ", ".join("?" for _ in codes)
+    return f" AND UPPER(Exchange) IN ({marks})", list(codes)
+
+
+def _latest_formal_date(conn, markets: Any = ()) -> Optional[str]:
+    """最近有正式数据的交易日；给定市场时只在该市场内取最大值。"""
+    where, params = _markets_where(markets)
+    try:
+        row = conn.execute(
+            f"SELECT MAX(order_as_of_date) FROM {Config.TCA_ROUTE_SUMMARY_TABLE}{where}",
+            params,
+        ).fetchone()
+    except Exception:  # noqa: BLE001 - 表缺失等交由调用方按「无数据」处理
+        return None
+    return str(row[0]) if row and row[0] else None
+
+
+def _available_range(conn, markets: Any = ()) -> Optional[dict[str, str]]:
+    """正式库可用日期区间（用于空结果时提示「最近可用日」）。"""
+    where, params = _markets_where(markets)
+    try:
+        row = conn.execute(
+            f"SELECT MIN(order_as_of_date), MAX(order_as_of_date) "
+            f"FROM {Config.TCA_ROUTE_SUMMARY_TABLE}{where}",
+            params,
+        ).fetchone()
+    except Exception:  # noqa: BLE001
+        return None
+    if not row or not row[0] or not row[1]:
+        return None
+    return {"start": str(row[0]), "end": str(row[1])}
+
+
+def latest_formal_date(markets: Any = ()) -> Optional[str]:
+    """公开包装：按市场取最近正式数据日（用于路由的 auto 判定）。"""
+    try:
+        conn = DEFAULT_MANAGER.get_connection("fill_bdib", AccessTier.READ)
+        try:
+            return _latest_formal_date(conn, markets)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - 数据源不可用时由调用方走 503
+        return None
+
+
+def formal_date_available(trade_date: Optional[str], markets: Any = ()) -> bool:
+    """正式库是否已有目标交易日（按市场过滤，忽略维度筛选）。"""
+    if not trade_date:
+        return False
+    market_clause, params = _markets_and(markets)
+    try:
+        conn = DEFAULT_MANAGER.get_connection("fill_bdib", AccessTier.READ)
+        try:
+            row = conn.execute(
+                f"SELECT 1 FROM {Config.TCA_ROUTE_SUMMARY_TABLE} "
+                f"WHERE order_as_of_date = ?{market_clause} LIMIT 1",
+                [trade_date, *params],
+            ).fetchone()
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - 表缺失/连接失败一律视为没有该日数据
+        return False
+    return row is not None
+
+
+def available_formal_range(markets: Any = ()) -> Optional[dict[str, str]]:
+    """公开包装：正式库可用日期区间（空结果时用于提示）。"""
+    try:
+        conn = DEFAULT_MANAGER.get_connection("fill_bdib", AccessTier.READ)
+        try:
+            return _available_range(conn, markets)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _resolve_period(
     conn,
     start_date: Optional[str],
@@ -184,9 +289,15 @@ def _resolve_period(
     last: Optional[str],
     *,
     today: Optional[date] = None,
+    markets: Any = (),
 ) -> time_range.TimeRange:
-    """解析期间（与报告/CLI 共用 ``time_range``；last=day 需库内已有数据）。"""
-    latest = tq.query_latest_order_date(conn)
+    """解析期间（与报告/CLI 共用 ``time_range``；last=day 需库内已有数据）。
+
+    给定市场时 ``last=day`` 取该市场内的最近数据日，避免拿其它市场的
+    更新日期当期间（会得到「这个日期该市场没有订单」的假 0 单）。
+    """
+    latest = _latest_formal_date(conn, markets) if _normalize_markets(markets) \
+        else tq.query_latest_order_date(conn)
     try:
         return time_range.resolve_time_range(
             start_date, end_date, last, today=today, latest_data_date=latest,
@@ -657,7 +768,12 @@ def _coverage(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _period_payload(period: time_range.TimeRange) -> dict[str, Any]:
+def _period_payload(
+    period: time_range.TimeRange,
+    *,
+    data_as_of: Optional[str] = None,
+    reference_date: Optional[str] = None,
+) -> dict[str, Any]:
     preset = period.preset or "custom"
     return {
         "start_date": period.start_date,
@@ -665,6 +781,10 @@ def _period_payload(period: time_range.TimeRange) -> dict[str, Any]:
         "preset": preset,
         "label": PERIOD_LABELS.get(preset, preset),
         "as_of_date": period.as_of_date,
+        # 参考日（相对期间的计算基准）与期间内实际最新成交日分开，
+        # 避免把「今天」当成「数据截至日」展示。
+        "reference_date": reference_date or period.as_of_date,
+        "data_as_of": data_as_of,
     }
 
 
@@ -692,13 +812,22 @@ def build_brief(
     today: Optional[date] = None,
     thresholds: Optional[dict[str, Any]] = None,
     mgr: Optional[ConnectionManager] = None,
+    markets: Any = (),
+    resolved_period: Optional[time_range.TimeRange] = None,
 ) -> dict[str, Any]:
-    """组装执行简报 payload（单次只读连接内完成）。"""
+    """组装执行简报 payload（单次只读连接内完成）。
+
+    ``resolved_period`` 由 Brief 路由按市场本地日期解析后传入；直接调用时
+    缺省按 ``time_range`` 的通用规则解析（此时不支持 today/prev 预设）。
+    """
     manager = mgr or DEFAULT_MANAGER
     conn = manager.get_connection("fill_bdib", AccessTier.READ)
     table_ready = False
+    available: Optional[dict[str, str]] = None
     try:
-        period = _resolve_period(conn, start_date, end_date, last, today=today)
+        period = resolved_period or _resolve_period(
+            conn, start_date, end_date, last, today=today, markets=markets,
+        )
         filters = _filters(
             period,
             trader=trader, ticker=ticker, exchange=exchange, side=side,
@@ -706,6 +835,8 @@ def build_brief(
         )
         table_ready = _common.tca_summary_exists(conn)
         rows = _query_orders(conn, filters) if table_ready else []
+        if table_ready and not rows:
+            available = _available_range(conn, markets)
     finally:
         conn.close()
 
@@ -713,10 +844,16 @@ def build_brief(
     overview = _block(rows)
     sides = _side_split(rows)
     zero_fill_orders = sum(1 for r in rows if _bucket_key(r) == "zero")
+    data_as_of = max(
+        (str(row.get("order_as_of_date")) for row in rows if row.get("order_as_of_date")),
+        default=None,
+    )
     payload: dict[str, Any] = {
         "spec_version": BRIEF_SPEC_VERSION,
-        "generated_at": datetime.now().isoformat(),
-        "period": _period_payload(period),
+        "generated_at": datetime.now().astimezone().isoformat(),
+        "source": "formal",
+        "data_status": "not_ready" if not table_ready else ("no_data" if not rows else "ok"),
+        "period": _period_payload(period, data_as_of=data_as_of),
         "filters": _filters_payload(filters),
         "coverage": coverage,
         "overview": {
@@ -735,11 +872,21 @@ def build_brief(
         "anomaly": _anomaly(rows, thresholds),
         "data_availability": [dict(item) for item in DATA_AVAILABILITY],
         "notes": list(BRIEF_NOTES),
+        "available_range": available,
     }
     if not table_ready:
         payload["data_source_warning"] = (
             "tca_route_summary 表/视图不存在：本次简报为空，"
             "不等于期间内没有委托。请先运行数据管道 S5.5。"
+        )
+    elif not rows:
+        suggestion = (
+            f"可用区间 {available['start']}~{available['end']}。"
+            if available else "库里尚无任何可用交易日。"
+        )
+        payload["notes"].append(
+            "所选期间内无 TCA 数据（可能为非交易日、数据尚未生成或筛选过窄）；"
+            + suggestion
         )
     return payload
 
@@ -775,25 +922,58 @@ def build_intraday_brief(
     broker: Optional[str] = None,
     top_n: int = 10,
     thresholds: Optional[dict[str, Any]] = None,
+    now: Optional[datetime] = None,
 ) -> dict[str, Any]:
     """盘中临时简报：读当日 ``intraday_order_snapshots``（运营库订单投影快照）。
 
     只填当日可算字段（成交量/额、完成率、arrival 成本、维度分布）；IS / 机会成本 /
     延迟成本依赖收盘价与决策价，盘中不可得，保持 None 并在 data_availability 披露。
+
+    文件存在不等于数据可用：按「文件 → 表 → 行 → 清单」四级状态判定，
+    缺表/不可读/清单日期不一致一律 ``DataNotReadyError``，只有清单可用且
+    确实没有订单时才返回 ``data_status=no_trades`` 的空简报。
     """
     from data_access.storage.intraday_store_reader import IntradayStoreReader
 
-    target = trade_date or datetime.now().strftime("%Y%m%d")
-    reader = IntradayStoreReader(target)
-    if not reader.available():
-        raise DataNotReadyError(f"盘中库不存在：{target}（{reader.db_path}）")
-    snapshots = reader.read_order_snapshots()
-    if not snapshots:
+    markets = sorted(_multi_csv(exchange))
+    clock = brief_time.market_clock(markets, now)
+    if not trade_date and clock.mixed:
         raise DataNotReadyError(
-            f"盘中库 {target} 无订单快照；请确认 EMSXVIEW_INTRADAY_ENABLED 与 "
-            "EMSXVIEW_OPS_DB 已配置且 J1 已运行"
+            "所选市场当前不在同一交易日（" + clock.describe() + "）；"
+            "单日口径请只选一个市场，或显式指定交易日"
+        )
+    target = trade_date or clock.today.strftime("%Y%m%d")
+    reader = IntradayStoreReader(target)
+    state = reader.dataset_status()
+    if state == "missing_file":
+        raise DataNotReadyError(f"盘中库不存在：{target}（{reader.db_path}）")
+    if state in ("unreadable", "missing_table"):
+        raise DataNotReadyError(
+            f"盘中库 {target} 无订单快照表或无法读取；"
+            "请确认 J1 已写入 intraday_order_snapshots"
         )
 
+    manifest = reader.load_manifest()
+    # 清单是全局文件、按最近一次运行覆盖：只有 trade_date 与目标日一致时才可信；
+    # 历史盘中库（仍有行）允许在没有可信清单时读取，但不冒充「新鲜」。
+    manifest_matches = manifest is not None and (
+        not manifest.trade_date or manifest.trade_date == target
+    )
+    entry = (
+        _manifest_entry(manifest, "intraday_order_snapshots")
+        if manifest_matches else None
+    )
+    if entry is not None and entry.status not in ("ok", "partial"):
+        raise DataNotReadyError(
+            f"盘中数据集状态 {entry.status}：{entry.last_error or '未就绪'}"
+        )
+    if state == "empty" and entry is None:
+        raise DataNotReadyError(
+            f"盘中库 {target} 订单快照为空且无可信清单；请确认 "
+            "EMSXVIEW_INTRADAY_ENABLED、EMSXVIEW_OPS_DB 与 J1 运行状态"
+        )
+
+    snapshots = reader.read_order_snapshots()
     wanted = {
         "exchange": _multi_csv(exchange),
         "trader": _multi_csv(trader),
@@ -802,24 +982,33 @@ def build_intraday_brief(
         "strategy_type": _multi_csv(strategy_type),
         "broker": _multi_csv(broker),
     }
-    # 筛选后为空 = 当日该市场确实没有订单，不是数据源缺失：
+    # 快照非空、筛选后为空 = 当日该市场确实没有订单，不是数据源缺失：
     # 返回空临时简报，避免回退到前一交易日的正式数据造成误读。
     snapshots = [item for item in snapshots if _snapshot_matches(item, wanted)]
 
     fx_map = _usd_fx_map()
     rows = [_intraday_row(item, fx_map) for item in snapshots]
-    as_of = _manifest_as_of(reader.load_manifest(), "intraday_order_snapshots")
+    as_of = (entry.as_of or None) if entry is not None else None
+    # 清单与目标日不一致时不把「最近一次运行」的滞后贴到历史日期上。
+    stale_minutes = _stale_minutes(reader, now) if manifest_matches else None
+    market_today = clock.today.strftime("%Y%m%d")
     coverage = _coverage(rows)
     overview = _block(rows)
     payload: dict[str, Any] = {
         "spec_version": BRIEF_SPEC_VERSION,
-        "generated_at": datetime.now().isoformat(),
+        "generated_at": datetime.now().astimezone().isoformat(),
         "provisional": True,
         "source": "intraday",
+        "data_status": "ok" if rows else "no_trades",
+        "stale_minutes": stale_minutes,
         "as_of": as_of,
         "period": {
-            "start_date": target, "end_date": target, "preset": "day",
-            "label": "当日（临时）", "as_of_date": target,
+            "start_date": target, "end_date": target,
+            "preset": "today" if target == market_today else "trade_date",
+            "label": "当日（临时）" if target == market_today else "指定日（临时）",
+            "as_of_date": target,
+            "reference_date": market_today,
+            "data_as_of": target,
         },
         "filters": {
             "trader": sorted(wanted["trader"]),
@@ -868,7 +1057,12 @@ def build_intraday_brief(
             *BRIEF_NOTES,
             INTRADAY_NOTE,
             *([INTRADAY_EMPTY_NOTE] if not rows else []),
+            *(
+                [f"盘中快照滞后 {stale_minutes} 分钟，可能未反映最新成交。"]
+                if stale_minutes is not None and stale_minutes > 15 else []
+            ),
         ],
+        "available_range": None,
     }
     return payload
 
@@ -991,12 +1185,24 @@ def _usd_fx_map() -> dict[str, float]:
     return base
 
 
-def _manifest_as_of(manifest: Any, dataset_name: str) -> Optional[str]:
+def _manifest_entry(manifest: Any, dataset_name: str) -> Any:
+    """清单中指定数据集的状态条目；清单缺失或未登记返回 None。"""
     if manifest is None:
         return None
     for entry in manifest.datasets:
         if entry.dataset == dataset_name:
-            return entry.as_of or None
+            return entry
+    return None
+
+
+def _stale_minutes(reader: Any, now: Optional[datetime]) -> Optional[float]:
+    """盘中快照滞后分钟数；无清单 / 无 as_of / 解析失败返回 None。"""
+    try:
+        for item in reader.freshness(now):
+            if item.dataset == "intraday_order_snapshots":
+                return round(item.lag_minutes, 1) if item.lag_minutes >= 0 else None
+    except Exception:  # noqa: BLE001 - 新鲜度探测失败不影响简报主体
+        return None
     return None
 
 
@@ -1020,31 +1226,5 @@ def _snapshot_matches(snapshot: dict[str, Any], wanted: dict[str, set[str]]) -> 
     for key, snapshot_field in fields:
         allowed = wanted.get(key) or set()
         if allowed and str(snapshot.get(snapshot_field) or "").upper() not in allowed:
-            return False
-    return True
-
-
-def markets_all_closed(exchange: Optional[str], now: Optional[datetime] = None) -> bool:
-    """指定市场是否全部已收盘（auto 口径的切换条件）。
-
-    未指定市场、未注册市场、或任一市场尚未到收盘时刻 → False（保守走正式数据）。
-    按市场本地日期取当日收盘时刻，半日市覆盖由会话注册表处理。
-    """
-    wanted = sorted(_multi_csv(exchange))
-    if not wanted:
-        return False
-    from zoneinfo import ZoneInfo
-
-    from platform_data.adapters.session import ExchangeSessionAdapter
-
-    adapter = ExchangeSessionAdapter()
-    reference = now or datetime.now().astimezone()
-    for code in wanted:
-        session = adapter.get_session(code)
-        if session is None:
-            return False
-        local_now = reference.astimezone(ZoneInfo(session.timezone))
-        close = adapter.closing_time_for(code, local_now.date().isoformat())
-        if not close or local_now.strftime("%H:%M") < close:
             return False
     return True

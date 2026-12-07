@@ -57,6 +57,31 @@ class IntradayStoreReader:
     def available(self) -> bool:
         return self.db_path.exists()
 
+    def dataset_status(self, table: str = "intraday_order_snapshots") -> str:
+        """文件 → 表 → 行三级状态，供调用方区分「未就绪」与「确实 0 行」。
+
+        返回 ``missing_file`` / ``unreadable`` / ``missing_table`` / ``empty`` / ``ok``。
+        文件存在不等于数据可用：只判断 ``exists()`` 会把建库未写表误报成「无订单」。
+        """
+        if not self.db_path.exists():
+            return "missing_file"
+        conn = self._connect()
+        if conn is None:
+            return "unreadable"
+        try:
+            found = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                (table,),
+            ).fetchone()
+            if found is None:
+                return "missing_table"
+            count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            return "ok" if count else "empty"
+        except sqlite3.Error:
+            return "unreadable"
+        finally:
+            conn.close()
+
     def _connect(self) -> sqlite3.Connection | None:
         if not self.db_path.exists():
             return None

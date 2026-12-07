@@ -14,7 +14,7 @@ import {
 } from '../../services/api';
 import { createDefaultCostViewConfig, thresholdsToPayload } from '../../lib/thresholds';
 import { loadBriefAutoRefreshMs, saveBriefAutoRefreshMs } from '../../lib/storage';
-import type { BriefPeriodPreset, CostViewConfig } from '../../types';
+import type { BriefPeriodPreset, BriefResolution, CostViewConfig } from '../../types';
 import {
   DIMENSION_CHIPS,
   EMPTY_FILTERS,
@@ -32,13 +32,32 @@ import { AnomalyPanel, CompletionBucketsTable, DataAvailabilityPanel, DimensionM
 import { BriefKpiCards } from './BriefKpiCards';
 
 const PERIOD_OPTIONS: Array<{ value: BriefPeriodPreset; label: string; title: string }> = [
-  { value: 'day', label: '每日', title: '最近一个有数据的交易日' },
+  { value: 'today', label: '当天', title: '所选市场的当天（市场本地日期；盘中为临时口径）' },
+  { value: 'prev', label: '上一交易日', title: '所选市场的上一交易日（正式优先；正式未生成时可用当日临时）' },
+  { value: 'day', label: '最近数据日', title: '正式库最近一个有数据的交易日' },
   { value: 'week', label: '每周', title: '上周一至上周日（与 TCA 报告同一预设）' },
   { value: 'month', label: '每月', title: '上一个自然月' },
   { value: 'quarter', label: '每季', title: '上一个自然季度' },
   { value: 'year', label: '每年', title: '去年全年' },
   { value: 'custom', label: '自定义', title: '指定起始与截止日期' },
 ];
+
+/** 允许盘中临时口径的期间；其余期间只走正式数据。 */
+const SINGLE_DAY_PRESETS: readonly BriefPeriodPreset[] = ['today', 'prev', 'day', 'custom'];
+
+/** 轻区间：数据日变化时自动重查；月/季/年/自定义区间只提示。 */
+const LIGHT_PRESETS = new Set<BriefPeriodPreset>(['today', 'prev', 'day', 'week']);
+
+/** 请求期间 → 目标日期的差异原因（后端 resolution.reason）。 */
+const RESOLUTION_REASONS: Record<string, string> = {
+  formal_requested: '按正式口径查询',
+  intraday_requested: '按当日临时口径查询',
+  formal_has_target_date: '正式库已有该交易日，优先正式',
+  formal_missing_intraday: '正式库尚无该交易日，使用当日临时',
+  range_requires_formal: '区间期间仅支持正式口径，已自动降级',
+  non_trading_day: '目标日为非交易日，改为查询正式库',
+  intraday_missing_past_date: '该日无盘中库，回退正式库',
+};
 
 const SIDE_OPTIONS = [
   { value: 'BUY', label: '买入' },
@@ -94,6 +113,34 @@ function formatClock(value: number | string | null): string {
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString();
 }
 
+/** ``YYYYMMDD`` / ``YYYY-MM-DD`` → 日期输入框需要的 ``YYYY-MM-DD``。 */
+function toDateInput(value?: string | null): string {
+  if (!value) return '';
+  return /^\d{8}$/.test(value)
+    ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`
+    : value;
+}
+
+/** 浏览器本地日期的 ``YYYY-MM-DD``（仅用于日期输入上界，不作交易日解析）。 */
+function todayInputValue(): string {
+  const now = new Date();
+  const offset = now.getTimezoneOffset() * 60_000;
+  return new Date(now.getTime() - offset).toISOString().slice(0, 10);
+}
+
+/** 把 resolution.requested 还原为可读的「请求期间」。 */
+function describeRequested(resolution: BriefResolution): string {
+  const { last, trade_date, start_date, end_date } = resolution.requested;
+  if (last) {
+    return PERIOD_OPTIONS.find((option) => option.value === last)?.label ?? last;
+  }
+  if (trade_date) return `指定交易日 ${formatFreshnessDate(trade_date)}`;
+  if (start_date && end_date) {
+    return `${formatFreshnessDate(start_date)} ~ ${formatFreshnessDate(end_date)}`;
+  }
+  return '未指定';
+}
+
 /** 执行简报主视图（230）：期间选择 + 订单级摘要 + 重点订单 + 数据缺口。 */
 export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {}) {
   const rules = useMemo(
@@ -107,6 +154,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
   const [topN, setTopN] = useState(10);
   const [applied, setApplied] = useState<ExecutionBriefQuery>({
     preset: 'day', topN: 10, thresholds: thresholdsToPayload(rules),
+    ...filtersToQuery(EMPTY_FILTERS),
   });
   const [metric, setMetric] = useState<OrderMetric>('by_arrival');
   const [formError, setFormError] = useState<string | null>(null);
@@ -140,7 +188,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
         return;
       }
       // 月/季/年为数十秒级同步聚合，自动重查会与用户操作抢后端信号量
-      if (applied.preset !== 'day' && applied.preset !== 'week') {
+      if (!LIGHT_PRESETS.has(applied.preset)) {
         setProbeStatus('skipped');
         return;
       }
@@ -149,6 +197,11 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     },
   );
   const intradayAvailable = freshness.data?.intraday?.available === true;
+  const singleDayPreset = SINGLE_DAY_PRESETS.includes(preset);
+  // 自定义期间只有起止相同（单日）时才支持临时口径；区间走正式。
+  const singleDayDraft = preset === 'custom'
+    ? Boolean(startDate && endDate && startDate === endDate)
+    : singleDayPreset;
   const activeQuery: ExecutionBriefQuery = { ...applied, source: sourceMode };
   const queryKey = applied.preset === 'custom'
     && (!applied.startDate || !applied.endDate)
@@ -161,11 +214,15 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     briefReloadRef.current = brief.reload;
   });
 
-  // 当前展示临时口径时数据日恒为上一交易日，直接重取才跟得上成交进度
+  // 临时口径或「当天/上一交易日」的自动口径需要不断重取简报；
+  // 其余期间只探测正式库数据日，数据日变化时才重查（大区间只提示）。
+  const shouldReloadBrief = brief.data?.provisional
+    || sourceMode === 'intraday'
+    || (sourceMode === 'auto' && (applied.preset === 'today' || applied.preset === 'prev'));
   const { lastTickAt } = useAutoRefresh({
     intervalMs: refreshMs,
     enabled: refreshMs > 0,
-    onTick: brief.data?.provisional ? brief.reload : freshness.reload,
+    onTick: shouldReloadBrief ? brief.reload : freshness.reload,
   });
 
   const changeRefresh = (value: string | string[]) => {
@@ -176,8 +233,21 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
   };
 
   const changeSource = (value: string) => {
-    setSourceMode(value === 'intraday' ? 'intraday' : value === 'formal' ? 'formal' : 'auto');
+    const next = value === 'intraday' ? 'intraday' : value === 'formal' ? 'formal' : 'auto';
+    // 临时口径仅支持单日；不可用时保持原选择，避免进入无法回退的状态。
+    if (next === 'intraday' && (!intradayAvailable || !singleDayDraft)) return;
+    setSourceMode(next);
     setFormError(null);
+  };
+
+  const changeStartDate = (value: string) => {
+    setStartDate(value);
+    if (sourceMode === 'intraday' && endDate && value !== endDate) setSourceMode('auto');
+  };
+
+  const changeEndDate = (value: string) => {
+    setEndDate(value);
+    if (sourceMode === 'intraday' && startDate && value !== startDate) setSourceMode('auto');
   };
 
   const patch = (update: Partial<BriefFilterForm>) =>
@@ -207,20 +277,35 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     || !sameValues(filters.algos, applied.algo)
     || !sameValues(filters.brokers, applied.broker);
 
+  const buildQuery = (): ExecutionBriefQuery => ({
+    preset,
+    startDate: preset === 'custom' ? startDate : undefined,
+    endDate: preset === 'custom' ? endDate : undefined,
+    topN,
+    thresholds: thresholdsToPayload(rules),
+    // 表单用复数键（traders/tickers…），请求契约用单数键（trader/ticker…），
+    // 必须经 filtersToQuery 显式映射；直接展开 filters 会把筛选静默丢掉。
+    ...filtersToQuery(filters),
+  });
+
   const changePreset = (value: BriefPeriodPreset) => {
     setPreset(value);
     setFormError(null);
-    if (value !== 'custom') {
-      // 相对期间无需额外输入：直接生效，保持「选每日/每周即刷新」的直觉。
-      // 同时并入当前维度草稿与条数，避免「已选」摘要条与结果口径不一致。
-      setApplied((current) => ({
-        ...current,
-        preset: value,
-        startDate: undefined,
-        endDate: undefined,
-        topN,
-        ...filtersToQuery(filters),
-      }));
+    // 区间期间不支持临时口径：把口径切回「自动」，避免请求 422。
+    if (value !== 'custom' && sourceMode === 'intraday'
+      && !SINGLE_DAY_PRESETS.includes(value)) {
+      setSourceMode('auto');
+    }
+    // 自定义区间首次打开时用「最近数据日 → 今天」预填，避免两个空日期无从下手。
+    if (value === 'custom' && !startDate && !endDate) {
+      const seed = toDateInput(
+        applied.startDate
+        ?? brief.data?.period.end_date
+        ?? freshness.data?.latest_date
+        ?? '',
+      ) || todayInputValue();
+      setStartDate(seed);
+      setEndDate(seed);
     }
   };
 
@@ -236,21 +321,19 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
       }
     }
     setFormError(null);
-    setApplied({
-      preset,
-      startDate: preset === 'custom' ? startDate : undefined,
-      endDate: preset === 'custom' ? endDate : undefined,
-      topN,
-      thresholds: thresholdsToPayload(rules),
-      // 表单用复数键（traders/tickers…），请求契约用单数键（trader/ticker…），
-      // 必须经 filtersToQuery 显式映射；直接展开 filters 会把筛选静默丢掉。
-      ...filtersToQuery(filters),
-    });
+    const next = buildQuery();
+    // 参数未变时按钮语义是「刷新」而不是「应用」：reload 才会真正发请求。
+    if (JSON.stringify(next) === JSON.stringify(applied)) {
+      brief.reload();
+      return;
+    }
+    setApplied(next);
   };
 
   const data = brief.data;
   // 筛选下拉是可选增强：其加载不阻塞主查询（否则选项接口慢会卡住「生成简报」）
   const loading = brief.isLoading;
+  const todayStr = todayInputValue();
 
   return (
     <div className="space-y-4">
@@ -263,7 +346,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
                 执行简报
               </div>
               <div className="mt-1 text-xs text-muted-foreground">
-                订单级执行摘要：概览、完成、成本、重点订单与数据缺口。期间可选每日 / 每周 / 每月 / 每季 / 每年或自定义区间。
+                订单级执行摘要：概览、完成、成本、重点订单与数据缺口。期间可选当天 / 上一交易日 / 最近数据日 / 每周 / 每月 / 每季 / 每年或自定义区间。
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span className="font-medium text-foreground">数据新鲜度</span>
@@ -281,24 +364,29 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
                     <span>· 检查于 {formatClock(freshness.data.checked_at)}</span>
                   </>
                 )}
-                {intradayAvailable && (
-                  <>
-                    <span className="mx-1 text-border">|</span>
-                    <span className="font-medium text-foreground">口径</span>
-                    <SegmentedField
-                      ariaLabel="简报数据口径"
-                      options={[
-                        { value: 'auto', label: '自动' },
-                        { value: 'formal', label: '正式' },
-                        { value: 'intraday', label: '当日临时' },
-                      ]}
-                      value={sourceMode}
-                      onChange={(value) => changeSource(
-                        Array.isArray(value) ? value[0] : value,
-                      )}
-                    />
-                  </>
-                )}
+                <span className="mx-1 text-border">|</span>
+                <span className="font-medium text-foreground">口径</span>
+                <SegmentedField
+                  ariaLabel="简报数据口径"
+                  options={[
+                    { value: 'auto', label: '自动' },
+                    { value: 'formal', label: '正式' },
+                    {
+                      value: 'intraday',
+                      label: '当日临时',
+                      disabled: !intradayAvailable || !singleDayDraft,
+                    },
+                  ]}
+                  value={sourceMode}
+                  onChange={(value) => changeSource(
+                    Array.isArray(value) ? value[0] : value,
+                  )}
+                />
+                {!singleDayDraft ? (
+                  <span>（区间期间仅正式）</span>
+                ) : !intradayAvailable ? (
+                  <span>（盘中库不可用）</span>
+                ) : null}
                 <span className="mx-1 text-border">|</span>
                 <span className="font-medium text-foreground">自动检查</span>
                 <SegmentedField
@@ -320,7 +408,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
                 生成简报
               </Button>
               {filtersDirty && (
-                <span className="text-[11px] text-amber-600">筛选已修改，生成后生效</span>
+                <span className="text-[11px] text-amber-600">条件已修改，生成后生效</span>
               )}
             </div>
           </div>
@@ -337,11 +425,22 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
               <>
                 <div className="space-y-1">
                   <span className="text-xs text-muted-foreground">起始日期</span>
-                  <DateField label="起始日期" value={startDate} onChange={setStartDate} />
+                  <DateField
+                    label="起始日期"
+                    value={startDate}
+                    onChange={changeStartDate}
+                    max={endDate || todayStr}
+                  />
                 </div>
                 <div className="space-y-1">
                   <span className="text-xs text-muted-foreground">截止日期</span>
-                  <DateField label="截止日期" value={endDate} onChange={setEndDate} />
+                  <DateField
+                    label="截止日期"
+                    value={endDate}
+                    onChange={changeEndDate}
+                    min={startDate}
+                    max={todayStr}
+                  />
                 </div>
               </>
             )}
@@ -450,18 +549,26 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
         </div>
       )}
 
+      {loading && data && (
+        <div className="text-xs text-amber-600">
+          正在按新条件生成，当前展示的是上一次结果…
+        </div>
+      )}
+
       {data && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
             <div className="text-sm font-medium text-foreground">
-              {data.period.label} · {data.period.start_date} ~ {data.period.end_date}
+              {data.period.label} · {formatFreshnessDate(data.period.start_date)} ~ {formatFreshnessDate(data.period.end_date)}
               {data.provisional && (
                 <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
                   临时
                 </span>
               )}
-              {data.period.as_of_date && (
-                <span className="ml-2 text-xs font-normal">数据截至 {data.period.as_of_date}</span>
+              {data.period.data_as_of && (
+                <span className="ml-2 text-xs font-normal">
+                  期间最新成交日 {formatFreshnessDate(data.period.data_as_of)}
+                </span>
               )}
             </div>
             <div>
@@ -474,10 +581,45 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
             </div>
           </div>
 
+          {data.resolution && (
+            <div className="rounded-lg border border-border bg-muted/20 px-4 py-2 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">期间解析</span>
+              <span className="ml-2">请求：{describeRequested(data.resolution)}</span>
+              <span className="mx-1">→</span>
+              <span>
+                实际：{data.resolution.resolved.label}
+                {data.resolution.resolved.trade_date && (
+                  <> {formatFreshnessDate(data.resolution.resolved.trade_date)}</>
+                )}
+              </span>
+              <span className="ml-2">
+                来源：{data.resolution.source === 'intraday' ? '当日临时' : '正式'}
+              </span>
+              <span className="ml-2">
+                · {RESOLUTION_REASONS[data.resolution.reason] ?? data.resolution.reason}
+              </span>
+              <span className="ml-2">
+                · 市场今天 {formatFreshnessDate(data.resolution.market_today)}
+              </span>
+            </div>
+          )}
+
           {data.data_source_warning && (
             <Alert>
               <AlertTitle>数据源提示</AlertTitle>
               <AlertDescription>{data.data_source_warning}</AlertDescription>
+            </Alert>
+          )}
+
+          {data.data_status === 'no_data' && (
+            <Alert>
+              <AlertTitle>所选期间无数据</AlertTitle>
+              <AlertDescription>
+                {data.available_range
+                  ? `正式库可用区间 ${formatFreshnessDate(data.available_range.start)} ~ ${formatFreshnessDate(data.available_range.end)}；`
+                  : '正式库当前没有可用交易日；'}
+                本次查询未用其它日期替代，请调整期间或等待数据生成。
+              </AlertDescription>
             </Alert>
           )}
 
@@ -491,12 +633,21 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
             </Alert>
           )}
 
-          {data.provisional && data.coverage.orders === 0 && (
+          {data.stale_minutes != null && data.stale_minutes > 15 && (
+            <Alert>
+              <AlertTitle>盘中快照滞后</AlertTitle>
+              <AlertDescription>
+                快照滞后 {Math.round(data.stale_minutes)} 分钟，可能未反映最新成交。
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {data.data_status === 'no_trades' && (
             <Alert>
               <AlertTitle>当日无订单</AlertTitle>
               <AlertDescription>
-                当前筛选范围在今天没有订单或成交（临时口径），不会回退到前一交易日的正式数据。
-                如需查看上一交易日，请把口径切到「正式」。
+                当前筛选范围在该交易日没有订单或成交（临时口径），不会回退到前一交易日的正式数据。
+                如需查看上一交易日，请把期间切到「上一交易日」并把口径切到「正式」。
               </AlertDescription>
             </Alert>
           )}

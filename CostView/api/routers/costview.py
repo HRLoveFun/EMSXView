@@ -697,25 +697,54 @@ class DataFreshnessResponse(BaseModel):
 
 
 def _intraday_freshness() -> dict:
-    """当日盘中库可用性（供前端决定是否展示「当日临时」入口）。
+    """盘中库可用性（供前端决定是否展示「当日临时」入口）。
 
-    只查库文件与 manifest，不读订单表——新鲜度探测要保持极轻。
+    交易日优先取清单 ``manifest.trade_date``（管道最近一次运行日），
+    避免服务器时区跨日时按 ``date.today()`` 找不到当天库文件；
+    只看「文件 + 表 + 清单状态」，不读订单行，保持探测轻量。
     """
     from data_access.storage.intraday_store_reader import IntradayStoreReader
 
-    trade_date = date.today().strftime("%Y%m%d")
+    server_today = date.today().strftime("%Y%m%d")
+    trade_date = server_today
     try:
+        manifest = IntradayStoreReader(server_today).load_manifest()
+        if manifest is not None and manifest.trade_date:
+            trade_date = manifest.trade_date
         reader = IntradayStoreReader(trade_date)
-        if not reader.available():
-            return {"available": False, "trade_date": trade_date, "as_of": None}
-        manifest = reader.load_manifest()
-        as_of = None
-        for entry in (manifest.datasets if manifest else []):
-            if entry.dataset == "intraday_order_snapshots" and entry.status in ("ok", "partial"):
-                as_of = entry.as_of or None
-        return {"available": as_of is not None, "trade_date": trade_date, "as_of": as_of}
+        status = reader.dataset_status()
+        if status not in ("ok", "empty"):
+            return {
+                "available": False, "trade_date": trade_date,
+                "as_of": None, "stale_minutes": None,
+            }
+        entry = next(
+            (
+                item for item in (manifest.datasets if manifest else [])
+                if item.dataset == "intraday_order_snapshots"
+            ),
+            None,
+        )
+        if entry is not None and entry.status not in ("ok", "partial"):
+            return {
+                "available": False, "trade_date": trade_date,
+                "as_of": None, "stale_minutes": None,
+            }
+        stale = None
+        for item in reader.freshness():
+            if item.dataset == "intraday_order_snapshots" and item.lag_minutes >= 0:
+                stale = round(item.lag_minutes, 1)
+        return {
+            "available": True,
+            "trade_date": trade_date,
+            "as_of": (entry.as_of or None) if entry is not None else None,
+            "stale_minutes": stale,
+        }
     except Exception:  # noqa: BLE001 - 盘中探测失败不得影响正式新鲜度
-        return {"available": False, "trade_date": trade_date, "as_of": None}
+        return {
+            "available": False, "trade_date": trade_date,
+            "as_of": None, "stale_minutes": None,
+        }
 
 
 @router.get("/api/tca/data-freshness", response_model=DataFreshnessResponse)
