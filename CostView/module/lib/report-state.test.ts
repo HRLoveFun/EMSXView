@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildWarningOnlyPage } from './report-state';
 import { createDefaultCostViewConfig } from './thresholds';
-import type { CostViewFilterFormState, TcaReport, TcaRouteSummary } from '../types';
+import type { TcaReport, TcaRouteSummary } from '../types';
 
 function createRoute(orderId: string, routeId: string, pnlVwap: number, fill = 950): TcaRouteSummary {
   return {
@@ -62,16 +62,7 @@ function createReport(routes: TcaRouteSummary[]): TcaReport {
 describe('report-state warning-only paging', () => {
   it('filters from the full backend result set before paging', () => {
     const config = createDefaultCostViewConfig();
-    const form: CostViewFilterFormState = {
-      orderIds: '',
-      algo: '',
-      startDate: '',
-      endDate: '',
-      broker: '',
-      symbol: '',
-      warningOnly: true,
-      limit: 2,
-    };
+    const form = { warningOnly: true, limit: 2 };
     const report = createReport([
       createRoute('ORDER-1', 'ROUTE-1', 4),
       createRoute('ORDER-2', 'ROUTE-1', 14),

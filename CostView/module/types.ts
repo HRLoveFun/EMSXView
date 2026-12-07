@@ -1,4 +1,5 @@
 export * from './types/common';
+export * from './types/filters';
 export * from './types/tca';
 export * from './types/scorecard';
 export * from './types/evaluation';

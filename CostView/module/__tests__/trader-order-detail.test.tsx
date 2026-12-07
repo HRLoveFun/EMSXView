@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TraderReviewView } from '../components/trader/TraderReviewView';
+import { DEFAULT_UNIFIED_FILTERS } from '../lib/unified-filters';
 import type { TraderListPayload, TraderOrderDetail } from '../types';
 
 vi.mock('../services/api', () => ({
@@ -133,7 +134,7 @@ beforeEach(() => {
 /** 打开详情卡（点击列表行） */
 async function openDetail() {
   const user = userEvent.setup();
-  render(<TraderReviewView />);
+  render(<TraderReviewView filters={DEFAULT_UNIFIED_FILTERS} />);
   await waitFor(() => expect(screen.getByText('5292736')).toBeInTheDocument());
   await user.click(screen.getByText('5292736'));
   await waitFor(() => expect(screen.getByText('订单详情')).toBeInTheDocument());

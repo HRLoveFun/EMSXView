@@ -133,6 +133,8 @@ export function SearchableSelect({
   }
 
   function toggle(rawValue: string) {
+    // 冻结时短路：不能只依赖触发按钮的 disabled（键盘 / 程序化路径仍可能进来）
+    if (disabled) return;
     const nextValue = rawValue.trim();
     if (!nextValue) return;
     if (!multiple) {
@@ -150,10 +152,15 @@ export function SearchableSelect({
   }
 
   function removeItem(nextValue: string) {
+    if (disabled) return;
     onChange(value.filter((item) => item !== nextValue));
   }
 
   function handleOpenChange(next: boolean) {
+    if (disabled) {
+      setOpen(false);
+      return;
+    }
     setOpen(next);
     setQuery('');
     setCursorValue(null);
@@ -216,6 +223,7 @@ export function SearchableSelect({
   }
 
   function selectAllVisible() {
+    if (disabled) return;
     const merged = new Set([...value, ...filtered]);
     onChange([...merged]);
   }
@@ -361,7 +369,8 @@ export function SearchableSelect({
               <button
                 type="button"
                 aria-label={`移除 ${item}`}
-                className="text-muted-foreground hover:text-foreground"
+                disabled={disabled}
+                className="text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={() => removeItem(item)}
               >
                 <X className="h-2.5 w-2.5" />

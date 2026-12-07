@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TraderKpiStrip } from '../components/trader/TraderKpiStrip';
 import { TraderReviewView } from '../components/trader/TraderReviewView';
-import type { TraderListPayload } from '../types';
+import { DEFAULT_UNIFIED_FILTERS } from '../lib/unified-filters';
+import type { CostViewUnifiedFilters, TraderListPayload } from '../types';
 
 // ── mock API 层（视图只依赖 services/api，不触网）──
 vi.mock('../services/api', () => ({
   fetchTraderOrders: vi.fn(),
-  fetchTraderFilterOptions: vi.fn(),
   // PR-4：视图新增详情取数依赖，模块 mock 必须一并提供（否则点击行会 TypeError）
   fetchTraderOrderDetail: vi.fn(),
   // PR-8：同类分位懒加载依赖；必须返回 Promise（undefined 会让 useAsyncData 读 .then 崩）
@@ -19,12 +19,10 @@ vi.mock('../services/api', () => ({
 
 import {
   exportTraderCsv,
-  fetchTraderFilterOptions,
   fetchTraderOrders,
 } from '../services/api';
 
 const mockOrders = vi.mocked(fetchTraderOrders);
-const mockOptions = vi.mocked(fetchTraderFilterOptions);
 const mockExport = vi.mocked(exportTraderCsv);
 
 // ── 测试数据 ──
@@ -82,22 +80,22 @@ function buildPayload(overrides: Partial<TraderListPayload> = {}): TraderListPay
   };
 }
 
+/** 渲染视图：筛选由模块级共用面板提供，测试直接注入统一筛选态 */
+function renderView(overrides: Partial<CostViewUnifiedFilters> = {}) {
+  return render(
+    <TraderReviewView filters={{ ...DEFAULT_UNIFIED_FILTERS, ...overrides }} />,
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
-  mockOptions.mockResolvedValue({
-    traders: ['HRCHEN', 'WLUO125'],
-    strategy_types: ['VWAP', 'CLOSE'],
-    symbols: ['ABCD US Equity'],
-    brokers: ['BROKER_A'],
-    algos: ['vwap'],
-  });
   mockOrders.mockResolvedValue(buildPayload());
 });
 
 describe('TraderReviewView', () => {
   it('渲染 KPI 条、可信度横幅与订单行（mixed / 质量徽章 / N/A）', async () => {
-    render(<TraderReviewView />);
+    renderView();
 
     await waitFor(() => expect(screen.getByText('5292736')).toBeInTheDocument());
     // KPI 卡：null 一律「—」，不显示 0
@@ -114,7 +112,7 @@ describe('TraderReviewView', () => {
 
   it('翻页：下一页以 offset=50 请求', async () => {
     const user = userEvent.setup();
-    render(<TraderReviewView />);
+    renderView();
     await waitFor(() => expect(screen.getByText('5292736')).toBeInTheDocument());
 
     await user.click(screen.getByRole('button', { name: '下一页' }));
@@ -124,70 +122,46 @@ describe('TraderReviewView', () => {
     });
   });
 
-  it('筛选变更回到第 1 页并携带筛选参数（质量 = 超成交）', async () => {
+  it('统一筛选态的维度与专属字段随查询下发', async () => {
+    renderView({
+      traders: ['HRCHEN'],
+      tickers: ['ABCD US Equity', 'BBCD US Equity'],
+      exchanges: ['US'],
+      algos: ['vwap'],
+      brokers: ['BROKER_A'],
+      quality: 'overfill',
+      completionBucket: 'lt50',
+    });
+
+    await waitFor(() => expect(mockOrders).toHaveBeenCalled());
+    const lastCall = mockOrders.mock.calls[mockOrders.mock.calls.length - 1][0];
+    expect(lastCall.trader).toEqual(['HRCHEN']);
+    expect(lastCall.ticker).toEqual(['ABCD US Equity', 'BBCD US Equity']);
+    expect(lastCall.exchange).toEqual(['US']);
+    expect(lastCall.algo).toEqual(['vwap']);
+    expect(lastCall.broker).toEqual(['BROKER_A']);
+    expect(lastCall.quality).toBe('overfill');
+    expect(lastCall.completionBucket).toBe('lt50');
+  });
+
+  it('筛选变更后回到第 1 页（offset=0）', async () => {
     const user = userEvent.setup();
-    render(<TraderReviewView />);
+    const { rerender } = renderView();
     await waitFor(() => expect(screen.getByText('5292736')).toBeInTheDocument());
 
     await user.click(screen.getByRole('button', { name: '下一页' }));
     await waitFor(() => {
       expect(mockOrders.mock.calls[mockOrders.mock.calls.length - 1][0].offset).toBe(50);
     });
-    // 质量筛选收在「更多筛选」里，展开后一次点击完成切换
-    await user.click(screen.getByRole('button', { name: /更多筛选/ }));
-    await user.click(screen.getByRole('button', { name: '超成交' }));
-    await waitFor(() => {
-      const lastCall = mockOrders.mock.calls[mockOrders.mock.calls.length - 1][0];
-      expect(lastCall.offset).toBe(0);
-      expect(lastCall.quality).toBe('overfill');
-    });
-  });
 
-  it('「标的」支持逗号分隔一次输入多个 ticker', async () => {
-    const user = userEvent.setup();
-    render(<TraderReviewView />);
-    await waitFor(() => expect(screen.getByText('5292736')).toBeInTheDocument());
-
-    await user.click(screen.getByRole('button', { name: '标的' }));
-    await user.type(
-      screen.getByRole('combobox', { name: '搜索标的' }),
-      'ABCD US Equity, BBCD US Equity',
+    // 共用面板改筛选 → 视图按新筛选重新取数
+    rerender(
+      <TraderReviewView filters={{ ...DEFAULT_UNIFIED_FILTERS, quality: 'overfill' }} />,
     );
-    await user.click(screen.getByRole('button', { name: /添加自定义/ }));
-
     await waitFor(() => {
       const lastCall = mockOrders.mock.calls[mockOrders.mock.calls.length - 1][0];
-      expect(lastCall.ticker).toEqual(['ABCD US Equity', 'BBCD US Equity']);
-    });
-  });
-
-  it('保存筛选视图并可一键套用', async () => {
-    const user = userEvent.setup();
-    render(<TraderReviewView />);
-    await waitFor(() => expect(screen.getByText('5292736')).toBeInTheDocument());
-
-    await user.click(screen.getByRole('button', { name: /更多筛选/ }));
-    await user.click(screen.getByRole('button', { name: '超成交' }));
-    expect(screen.getByText('质量：超成交')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: /保存当前筛选/ }));
-    await user.type(screen.getByPlaceholderText('视图名称，如 每日复盘'), '每日复盘');
-    await user.click(screen.getByRole('button', { name: '保存视图' }));
-    expect(screen.getByRole('button', { name: '每日复盘' })).toBeInTheDocument();
-
-    // 手动改回全部，再套用视图应恢复保存时的口径
-    const qualityGroup = screen.getByRole('group', { name: '质量筛选' });
-    await user.click(within(qualityGroup).getByRole('button', { name: '全部' }));
-    await waitFor(() => {
-      const lastCall = mockOrders.mock.calls[mockOrders.mock.calls.length - 1][0];
-      expect(lastCall.quality).toBe('all');
-    });
-
-    await user.click(screen.getByRole('button', { name: '每日复盘' }));
-    await waitFor(() => {
-      const lastCall = mockOrders.mock.calls[mockOrders.mock.calls.length - 1][0];
-      expect(lastCall.quality).toBe('overfill');
       expect(lastCall.offset).toBe(0);
+      expect(lastCall.quality).toBe('overfill');
     });
   });
 
@@ -195,22 +169,24 @@ describe('TraderReviewView', () => {
     mockOrders.mockResolvedValue(buildPayload({
       total_orders: 0, offset: 0, orders: [],
     }));
-    render(<TraderReviewView />);
+    renderView();
 
     await waitFor(() => expect(screen.getByText(/当前筛选无订单/)).toBeInTheDocument());
   });
 
   it('导出订单 / 成交 CSV 使用当前筛选（不含分页在 api 层剥离）', async () => {
     const user = userEvent.setup();
-    render(<TraderReviewView />);
+    renderView({ quality: 'overfill' });
     await waitFor(() => expect(screen.getByText('5292736')).toBeInTheDocument());
 
     await user.click(screen.getByRole('button', { name: 'Export orders CSV' }));
     await waitFor(() => expect(mockExport).toHaveBeenCalledTimes(1));
     expect(mockExport.mock.calls[0][0]).toBe('orders');
     expect(mockExport.mock.calls[0][1]).toMatchObject({
-      quality: 'all', sort: 'date', sortDir: 'desc',
+      quality: 'overfill', sort: 'date', sortDir: 'desc',
     });
+    // 导出不带分页
+    expect(mockExport.mock.calls[0][1].offset).toBe(0);
 
     await user.click(screen.getByRole('button', { name: 'Export fills CSV' }));
     await waitFor(() => expect(mockExport).toHaveBeenCalledTimes(2));
@@ -222,7 +198,7 @@ describe('TraderReviewView', () => {
       new Error('[export_too_large] 导出订单数 60,000 超过上限 50,000'),
     );
     const user = userEvent.setup();
-    render(<TraderReviewView />);
+    renderView();
     await waitFor(() => expect(screen.getByText('5292736')).toBeInTheDocument());
 
     await user.click(screen.getByRole('button', { name: 'Export orders CSV' }));
@@ -235,7 +211,7 @@ describe('TraderReviewView', () => {
   it('请求失败显示错误与重试按钮，重试再次发起请求', async () => {
     const user = userEvent.setup();
     mockOrders.mockRejectedValueOnce(new Error('[data_not_ready] 数据尚未生成'));
-    render(<TraderReviewView />);
+    renderView();
 
     await waitFor(() => expect(screen.getByText('订单查询失败')).toBeInTheDocument());
     expect(screen.getByText(/\[data_not_ready\] 数据尚未生成/)).toBeInTheDocument();

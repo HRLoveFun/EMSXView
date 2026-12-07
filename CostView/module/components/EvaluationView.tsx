@@ -3,10 +3,8 @@ import { useAsyncData } from '@shared/hooks/use-async-data';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
 import { fetchEvaluationReport } from '../services/api';
-import { SegmentedField } from './SegmentedField';
-import { analysisFiltersToPayload } from '../lib/filters';
+import { toTcaPayload } from '../lib/unified-filters';
 import { DimensionPanel, ReportOverview } from './evaluation/overview-panels';
 import {
   BrokerScoresPanel,
@@ -16,10 +14,9 @@ import {
   TrendPanel,
 } from './evaluation/analysis-panels';
 import type {
-  CostViewFilterFormState,
+  CostViewUnifiedFilters,
   EvaluationReport,
   EvaluationReportRequest,
-  Granularity,
 } from '../types';
 
 /** 算法执行质量综合评估（027）。
@@ -32,36 +29,30 @@ import type {
  *  合并，层覆盖率与置信度随行披露。
  */
 
-/** 趋势与稳定性的聚合粒度（与后端 report_measure.GRANULARITIES 同契约） */
-const GRANULARITY_OPTIONS: Array<{ value: Granularity; label: string }> = [
-  { value: 'day', label: '按日' },
-  { value: 'week', label: '按周（ISO 周）' },
-  { value: 'month', label: '按月' },
-];
-
 interface EvaluationViewProps {
-  analysisFilters: CostViewFilterFormState;
+  /** 模块级统一筛选态（时间范围与粒度由共用面板提供） */
+  filters: CostViewUnifiedFilters;
 }
 
-export function EvaluationView({ analysisFilters }: EvaluationViewProps) {
-  const [granularity, setGranularity] = useState<Granularity>('week');
+export function EvaluationView({ filters }: EvaluationViewProps) {
   const [report, setReport] = useState<EvaluationReport | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
 
   const buildRequest = useCallback(
     (): EvaluationReportRequest => ({
-      filters: analysisFiltersToPayload(analysisFilters),
-      granularity,
+      filters: toTcaPayload(filters),
+      granularity: filters.granularity,
     }),
-    [analysisFilters, granularity],
+    [filters],
   );
 
   const applyReport = useCallback((data: EvaluationReport) => setReport(data), []);
 
-  // 进入视图即按当前时间范围自动评估（无需先做任何选择）
+  // 进入视图即按当前筛选自动评估；key 随统一筛选态变化，改筛选即重新评估
+  const requestKey = JSON.stringify(buildRequest());
   const { isLoading: isInitialLoading, error: initialError } = useAsyncData(
-    'evaluation-initial',
+    `evaluation-${requestKey}`,
     () => fetchEvaluationReport(buildRequest()),
     applyReport,
   );
@@ -94,15 +85,6 @@ export function EvaluationView({ analysisFilters }: EvaluationViewProps) {
           </p>
         </div>
         <div className="flex items-end gap-2">
-          <div className="space-y-1">
-            <Label className="text-xs">趋势粒度</Label>
-            <SegmentedField
-              ariaLabel="趋势粒度"
-              options={GRANULARITY_OPTIONS}
-              value={granularity}
-              onChange={(value) => setGranularity(value as Granularity)}
-            />
-          </div>
           <Button variant="outline" onClick={() => void runEvaluation()} disabled={busy}>
             <RefreshCw className={`mr-2 h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
             重新评估

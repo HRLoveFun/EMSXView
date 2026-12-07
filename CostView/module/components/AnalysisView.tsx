@@ -6,9 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { averageMetric, countAlertOrders, evaluateThreshold, getSeverityText, getSeverityTone, weightedPnlVwap } from '../lib/thresholds';
 import { PNL_VWAP_LABELS, PNL_VWAP_SIGN_NOTE, PNL_VWAP_TOOLTIPS } from '../lib/metric-labels';
 import { formatShares } from '../lib/report-format';
-import type { AlertSeverity, CostViewConfig, CostViewFilterFormState, TcaRouteSummary, TcaReport } from '../types';
+import type { AlertSeverity, CostViewConfig, CostViewUnifiedFilters, TcaRouteSummary, TcaReport } from '../types';
 import type { TcaOrderReport } from '../services/api';
-import { TcaFilterWorkbench } from './TcaFilterWorkbench';
 import { TcaOrderTable } from './TcaOrderTable';
 import { OrderAggregateTable } from './OrderAggregateTable';
 
@@ -25,18 +24,16 @@ const LazyVolumeDynamicsChart = lazy(async () => {
 interface AnalysisViewProps {
   config: CostViewConfig;
   error: string | null;
-  filterForm: CostViewFilterFormState;
+  /** 模块级统一筛选态（筛选 UI 由共用面板提供，本视图不再内建） */
+  filters: CostViewUnifiedFilters;
   isLoading: boolean;
   report: TcaReport | null;
   orderReport: TcaOrderReport | null;
   viewMode: 'routes' | 'orders';
   selectedRoute: TcaRouteSummary | null;
-  onFilterChange: (next: CostViewFilterFormState) => void;
   onOpenExport: () => void;
   onPageChange: (offset: number) => void;
   onRefresh: () => void;
-  onResetFilters: () => void;
-  onRunSearch: () => void;
   onSelectRoute: (route: TcaRouteSummary | null) => void;
   onViewModeChange: (mode: 'routes' | 'orders') => void;
 }
@@ -107,7 +104,7 @@ function createSummaryCards(report: TcaReport | null, config: CostViewConfig) {
   ] satisfies SummaryCard[];
 }
 
-export function AnalysisView({ config, error, filterForm, isLoading, report, orderReport, viewMode, selectedRoute, onFilterChange, onOpenExport, onPageChange, onRefresh, onResetFilters, onRunSearch, onSelectRoute, onViewModeChange }: AnalysisViewProps) {
+export function AnalysisView({ config, error, filters, isLoading, report, orderReport, viewMode, selectedRoute, onOpenExport, onPageChange, onRefresh, onSelectRoute, onViewModeChange }: AnalysisViewProps) {
   const summaryCards = createSummaryCards(report, config);
 
   return (
@@ -150,14 +147,12 @@ export function AnalysisView({ config, error, filterForm, isLoading, report, ord
         </Alert>
       ) : null}
 
-      {filterForm.warningOnly ? (
+      {filters.warningOnly ? (
         <Alert>
           <AlertTitle>Warning-only view enabled</AlertTitle>
           <AlertDescription>Only warning and critical rows from the full backend result set are shown. Pagination and all-filtered export now use the same filtered source.</AlertDescription>
         </Alert>
       ) : null}
-
-      <TcaFilterWorkbench form={filterForm} isLoading={isLoading} onChange={onFilterChange} onReset={onResetFilters} onSearch={onRunSearch} />
 
       <div className="flex items-center justify-between gap-3">
         <div className="inline-flex rounded-lg border border-border bg-muted/30 p-0.5">

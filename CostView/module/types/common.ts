@@ -49,17 +49,6 @@ export interface CostViewConfig {
   ruleSchemaVersion?: number;
 }
 
-export interface CostViewFilterFormState {
-  orderIds: string;
-  algo: string;
-  startDate: string;
-  endDate: string;
-  broker: string;
-  symbol: string;
-  warningOnly: boolean;
-  limit: number;
-}
-
 export interface CostViewViewState {
   activeTab: CostViewModuleTab;
 }
@@ -72,11 +61,12 @@ export interface CostViewExportState {
 
 export interface TcaFilterPayload {
   order_ids?: string[];
-  algo?: string;
+  /** 多值（后端已统一为 IN 语义，与 Report / Trader / Brief 同口径） */
+  algo?: string | string[];
   start_date?: string;
   end_date?: string;
-  broker?: string;
-  symbol?: string;
+  broker?: string | string[];
+  symbol?: string | string[];
 }
 
 export interface TcaAnalyzeRequest {

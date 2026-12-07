@@ -8,25 +8,19 @@ import { FileText, Loader2, RefreshCw } from 'lucide-react';
 import {
   fetchDataFreshness,
   fetchExecutionBrief,
-  fetchTraderFilterOptions,
   type ExecutionBriefQuery,
   type TcaDataFreshness,
 } from '../../services/api';
 import { createDefaultCostViewConfig, thresholdsToPayload } from '../../lib/thresholds';
 import { loadBriefAutoRefreshMs, saveBriefAutoRefreshMs } from '../../lib/storage';
-import type { BriefPeriodPreset, BriefResolution, CostViewConfig } from '../../types';
-import {
-  DIMENSION_CHIPS,
-  EMPTY_FILTERS,
-  filtersToQuery,
-  sameValues,
-  summarizeValues,
-  type BriefFilterForm,
-  type OrderMetric,
-} from './form-helpers';
-import { DateField } from '../DateField';
-import { FilterSummaryBar, type FilterSummaryChip } from '../FilterSummaryBar';
-import { SearchableSelect } from '../SearchableSelect';
+import { toBriefQuery } from '../../lib/unified-filters';
+import type {
+  BriefPeriodPreset,
+  BriefResolution,
+  CostViewConfig,
+  CostViewUnifiedFilters,
+} from '../../types';
+import type { OrderMetric } from './form-helpers';
 import { SegmentedField } from '../SegmentedField';
 import { AnomalyPanel, CompletionBucketsTable, DataAvailabilityPanel, DimensionMixTable, SideSplitTable, TopOrdersTable } from './BriefTables';
 import { BriefKpiCards } from './BriefKpiCards';
@@ -58,17 +52,6 @@ const RESOLUTION_REASONS: Record<string, string> = {
   non_trading_day: '目标日为非交易日，改为查询正式库',
   intraday_missing_past_date: '该日无盘中库，回退正式库',
 };
-
-const SIDE_OPTIONS = [
-  { value: 'BUY', label: '买入' },
-  { value: 'SELL', label: '卖出' },
-];
-
-const TOP_N_OPTIONS = [
-  { value: '5', label: 'Top 5' },
-  { value: '10', label: 'Top 10' },
-  { value: '20', label: 'Top 20' },
-];
 
 const FRESHNESS_LABELS: Record<TcaDataFreshness['status'], string> = {
   ok: '正常',
@@ -113,21 +96,6 @@ function formatClock(value: number | string | null): string {
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString();
 }
 
-/** ``YYYYMMDD`` / ``YYYY-MM-DD`` → 日期输入框需要的 ``YYYY-MM-DD``。 */
-function toDateInput(value?: string | null): string {
-  if (!value) return '';
-  return /^\d{8}$/.test(value)
-    ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`
-    : value;
-}
-
-/** 浏览器本地日期的 ``YYYY-MM-DD``（仅用于日期输入上界，不作交易日解析）。 */
-function todayInputValue(): string {
-  const now = new Date();
-  const offset = now.getTimezoneOffset() * 60_000;
-  return new Date(now.getTime() - offset).toISOString().slice(0, 10);
-}
-
 /** 把 resolution.requested 还原为可读的「请求期间」。 */
 function describeRequested(resolution: BriefResolution): string {
   const { last, trade_date, start_date, end_date } = resolution.requested;
@@ -141,25 +109,19 @@ function describeRequested(resolution: BriefResolution): string {
   return '未指定';
 }
 
-/** 执行简报主视图（230）：期间选择 + 订单级摘要 + 重点订单 + 数据缺口。 */
-export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {}) {
+/** 执行简报主视图（230）：订单级摘要 + 重点订单 + 数据缺口（筛选由共用面板提供）。 */
+export function ExecutionBriefView({
+  config,
+  filters,
+}: {
+  config?: CostViewConfig;
+  filters: CostViewUnifiedFilters;
+}) {
   const rules = useMemo(
     () => config?.rules ?? createDefaultCostViewConfig().rules,
     [config?.rules],
   );
-  const [preset, setPreset] = useState<BriefPeriodPreset>('day');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [filters, setFilters] = useState<BriefFilterForm>(EMPTY_FILTERS);
-  const [topN, setTopN] = useState(10);
-  const [applied, setApplied] = useState<ExecutionBriefQuery>({
-    preset: 'day', topN: 10, thresholds: thresholdsToPayload(rules),
-    ...filtersToQuery(EMPTY_FILTERS),
-  });
   const [metric, setMetric] = useState<OrderMetric>('by_arrival');
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const options = useAsyncData('brief-filter-options', () => fetchTraderFilterOptions());
 
   const [sourceMode, setSourceMode] = useState<'auto' | 'formal' | 'intraday'>('auto');
   const [refreshMs, setRefreshMs] = useState(() => loadBriefAutoRefreshMs());
@@ -188,7 +150,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
         return;
       }
       // 月/季/年为数十秒级同步聚合，自动重查会与用户操作抢后端信号量
-      if (!LIGHT_PRESETS.has(applied.preset)) {
+      if (!LIGHT_PRESETS.has(filters.preset as BriefPeriodPreset)) {
         setProbeStatus('skipped');
         return;
       }
@@ -197,16 +159,27 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     },
   );
   const intradayAvailable = freshness.data?.intraday?.available === true;
-  const singleDayPreset = SINGLE_DAY_PRESETS.includes(preset);
+  const singleDayPreset = SINGLE_DAY_PRESETS.includes(filters.preset as BriefPeriodPreset);
   // 自定义期间只有起止相同（单日）时才支持临时口径；区间走正式。
-  const singleDayDraft = preset === 'custom'
-    ? Boolean(startDate && endDate && startDate === endDate)
+  const singleDayDraft = filters.preset === 'custom'
+    ? Boolean(filters.startDate && filters.endDate && filters.startDate === filters.endDate)
     : singleDayPreset;
-  const activeQuery: ExecutionBriefQuery = { ...applied, source: sourceMode };
-  const queryKey = applied.preset === 'custom'
-    && (!applied.startDate || !applied.endDate)
-    ? null
-    : JSON.stringify(activeQuery);
+  // 期间切到区间时临时口径不再合法：派生回退「自动」，避免请求 422
+  // （派生而非 effect 内 setState，避免级联渲染）
+  const effectiveSourceMode = sourceMode === 'intraday' && !singleDayDraft ? 'auto' : sourceMode;
+  const activeQuery: ExecutionBriefQuery = {
+    ...toBriefQuery(filters),
+    thresholds: thresholdsToPayload(rules),
+    source: effectiveSourceMode,
+  };
+  // 自定义区间缺日期或起止倒置时不发请求（避免后端 422 / 无意义查询），由提示引导补全
+  const isCustom = filters.preset === 'custom';
+  const hasInvalidRange = isCustom && (
+    !filters.startDate
+    || !filters.endDate
+    || filters.startDate > filters.endDate
+  );
+  const queryKey = hasInvalidRange ? null : JSON.stringify(activeQuery);
   const brief = useAsyncData(queryKey, () => fetchExecutionBrief(activeQuery));
 
   // effect 内只同步引用、不触发渲染（brief 声明在 freshness 之后，用 ref 打破顺序）
@@ -217,8 +190,8 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
   // 临时口径或「当天/上一交易日」的自动口径需要不断重取简报；
   // 其余期间只探测正式库数据日，数据日变化时才重查（大区间只提示）。
   const shouldReloadBrief = brief.data?.provisional
-    || sourceMode === 'intraday'
-    || (sourceMode === 'auto' && (applied.preset === 'today' || applied.preset === 'prev'));
+    || effectiveSourceMode === 'intraday'
+    || (effectiveSourceMode === 'auto' && (filters.preset === 'today' || filters.preset === 'prev'));
   const { lastTickAt } = useAutoRefresh({
     intervalMs: refreshMs,
     enabled: refreshMs > 0,
@@ -237,103 +210,19 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
     // 临时口径仅支持单日；不可用时保持原选择，避免进入无法回退的状态。
     if (next === 'intraday' && (!intradayAvailable || !singleDayDraft)) return;
     setSourceMode(next);
-    setFormError(null);
   };
 
-  const changeStartDate = (value: string) => {
-    setStartDate(value);
-    if (sourceMode === 'intraday' && endDate && value !== endDate) setSourceMode('auto');
-  };
-
-  const changeEndDate = (value: string) => {
-    setEndDate(value);
-    if (sourceMode === 'intraday' && startDate && value !== startDate) setSourceMode('auto');
-  };
-
-  const patch = (update: Partial<BriefFilterForm>) =>
-    setFilters((current) => ({ ...current, ...update }));
-
-  // 「已选」摘要条：标签集中展示在筛选区底部，不再逐个堆在下拉框下方挤动布局。
-  const filterChips: FilterSummaryChip[] = DIMENSION_CHIPS.flatMap(({ key, label, format }) => {
-    const values = filters[key];
-    if (!values.length) return [];
-    return [{
-      key,
-      label: `${label}：${summarizeValues(values.map((value) => format?.(value) ?? value))}`,
-      onRemove: () => patch({ [key]: [] } as Partial<BriefFilterForm>),
-    }];
-  });
-
-  // 草稿与已生效口径不一致时提示：筛选需点击「生成简报」才作用于结果。
-  const filtersDirty = preset !== applied.preset
-    || (preset === 'custom'
-      && (startDate !== (applied.startDate ?? '') || endDate !== (applied.endDate ?? '')))
-    || topN !== applied.topN
-    || !sameValues(filters.traders, applied.trader)
-    || !sameValues(filters.tickers, applied.ticker)
-    || !sameValues(filters.exchanges, applied.exchange)
-    || !sameValues(filters.sides, applied.side)
-    || !sameValues(filters.strategyTypes, applied.strategyType)
-    || !sameValues(filters.algos, applied.algo)
-    || !sameValues(filters.brokers, applied.broker);
-
-  const buildQuery = (): ExecutionBriefQuery => ({
-    preset,
-    startDate: preset === 'custom' ? startDate : undefined,
-    endDate: preset === 'custom' ? endDate : undefined,
-    topN,
-    thresholds: thresholdsToPayload(rules),
-    // 表单用复数键（traders/tickers…），请求契约用单数键（trader/ticker…），
-    // 必须经 filtersToQuery 显式映射；直接展开 filters 会把筛选静默丢掉。
-    ...filtersToQuery(filters),
-  });
-
-  const changePreset = (value: BriefPeriodPreset) => {
-    setPreset(value);
-    setFormError(null);
-    // 区间期间不支持临时口径：把口径切回「自动」，避免请求 422。
-    if (value !== 'custom' && sourceMode === 'intraday'
-      && !SINGLE_DAY_PRESETS.includes(value)) {
-      setSourceMode('auto');
-    }
-    // 自定义区间首次打开时用「最近数据日 → 今天」预填，避免两个空日期无从下手。
-    if (value === 'custom' && !startDate && !endDate) {
-      const seed = toDateInput(
-        applied.startDate
-        ?? brief.data?.period.end_date
-        ?? freshness.data?.latest_date
-        ?? '',
-      ) || todayInputValue();
-      setStartDate(seed);
-      setEndDate(seed);
-    }
-  };
-
-  const generate = () => {
-    if (preset === 'custom') {
-      if (!startDate || !endDate) {
-        setFormError('自定义区间需同时选择起始日期与截止日期。');
-        return;
-      }
-      if (startDate > endDate) {
-        setFormError('起始日期不能晚于截止日期。');
-        return;
-      }
-    }
-    setFormError(null);
-    const next = buildQuery();
-    // 参数未变时按钮语义是「刷新」而不是「应用」：reload 才会真正发请求。
-    if (JSON.stringify(next) === JSON.stringify(applied)) {
-      brief.reload();
-      return;
-    }
-    setApplied(next);
-  };
+  // 自定义区间缺日期 / 起止倒置时给出可操作提示（派生值，无 setState）
+  const formError = filters.preset === 'custom'
+    ? (!filters.startDate || !filters.endDate
+      ? '自定义区间需同时选择起始日期与截止日期。'
+      : filters.startDate > filters.endDate
+        ? '起始日期不能晚于截止日期。'
+        : null)
+    : null;
 
   const data = brief.data;
-  // 筛选下拉是可选增强：其加载不阻塞主查询（否则选项接口慢会卡住「生成简报」）
   const loading = brief.isLoading;
-  const todayStr = todayInputValue();
 
   return (
     <div className="space-y-4">
@@ -377,7 +266,7 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
                       disabled: !intradayAvailable || !singleDayDraft,
                     },
                   ]}
-                  value={sourceMode}
+                  value={effectiveSourceMode}
                   onChange={(value) => changeSource(
                     Array.isArray(value) ? value[0] : value,
                   )}
@@ -403,125 +292,12 @@ export function ExecutionBriefView({ config }: { config?: CostViewConfig } = {})
               </div>
             </div>
             <div className="flex flex-col items-end gap-1">
-              <Button onClick={generate} disabled={!data && loading}>
+              <Button onClick={brief.reload} disabled={!data && loading}>
                 <RefreshCw className={`mr-2 h-4 w-4 ${brief.isLoading ? 'animate-spin' : ''}`} />
                 生成简报
               </Button>
-              {filtersDirty && (
-                <span className="text-[11px] text-amber-600">条件已修改，生成后生效</span>
-              )}
             </div>
           </div>
-
-          <div className="flex flex-wrap items-end gap-3">
-            <SegmentedField
-              label="期间"
-              ariaLabel="执行简报期间"
-              options={PERIOD_OPTIONS}
-              value={preset}
-              onChange={(value) => changePreset(value as BriefPeriodPreset)}
-            />
-            {preset === 'custom' && (
-              <>
-                <div className="space-y-1">
-                  <span className="text-xs text-muted-foreground">起始日期</span>
-                  <DateField
-                    label="起始日期"
-                    value={startDate}
-                    onChange={changeStartDate}
-                    max={endDate || todayStr}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <span className="text-xs text-muted-foreground">截止日期</span>
-                  <DateField
-                    label="截止日期"
-                    value={endDate}
-                    onChange={changeEndDate}
-                    min={startDate}
-                    max={todayStr}
-                  />
-                </div>
-              </>
-            )}
-            <SegmentedField
-              label="方向"
-              ariaLabel="方向筛选"
-              options={SIDE_OPTIONS}
-              value={filters.sides}
-              multiple
-              onChange={(value) => patch({ sides: Array.isArray(value) ? value : [value] })}
-            />
-            <SegmentedField
-              label="条数"
-              ariaLabel="Top 订单条数"
-              options={TOP_N_OPTIONS}
-              value={String(topN)}
-              onChange={(value) => setTopN(Number(value))}
-            />
-          </div>
-
-          <div className="flex flex-wrap items-end gap-3 border-t border-muted pt-3">
-            <SearchableSelect
-              label="交易员"
-              showSelectedChips={false}
-              options={options.data?.traders ?? []}
-              value={filters.traders}
-              onChange={(values) => patch({ traders: values })}
-              triggerClassName="w-44"
-            />
-            <SearchableSelect
-              label="标的"
-              showSelectedChips={false}
-              options={options.data?.symbols ?? []}
-              value={filters.tickers}
-              onChange={(values) => patch({ tickers: values })}
-              allowCustom
-              triggerClassName="w-56"
-            />
-            <SearchableSelect
-              label="市场"
-              showSelectedChips={false}
-              options={options.data?.exchanges ?? []}
-              value={filters.exchanges}
-              onChange={(values) => patch({ exchanges: values })}
-              triggerClassName="w-40"
-            />
-            <SearchableSelect
-              label="策略类型"
-              showSelectedChips={false}
-              options={options.data?.strategy_types ?? []}
-              value={filters.strategyTypes}
-              onChange={(values) => patch({ strategyTypes: values })}
-              triggerClassName="w-44"
-            />
-            <SearchableSelect
-              label="Algo"
-              showSelectedChips={false}
-              options={options.data?.algos ?? []}
-              value={filters.algos}
-              onChange={(values) => patch({ algos: values })}
-              triggerClassName="w-44"
-            />
-            <SearchableSelect
-              label="Broker"
-              showSelectedChips={false}
-              options={options.data?.brokers ?? []}
-              value={filters.brokers}
-              onChange={(values) => patch({ brokers: values })}
-              triggerClassName="w-44"
-            />
-          </div>
-
-          <FilterSummaryBar
-            chips={filterChips}
-            onClearAll={filterChips.length ? () => setFilters(EMPTY_FILTERS) : undefined}
-            emptyLabel={
-              filtersDirty
-                ? '未设置维度筛选（点击「生成简报」后恢复全部数据）'
-                : '未设置维度筛选（默认全部数据）'
-            }
-          />
         </CardContent>
       </Card>
 

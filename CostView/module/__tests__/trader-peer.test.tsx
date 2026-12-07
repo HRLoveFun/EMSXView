@@ -5,6 +5,7 @@ import { LatencyBreakdown } from '../components/trader/LatencyBreakdown';
 import { PeerBenchmarkScatter } from '../components/trader/PeerBenchmarkScatter';
 import { PeerFingerprint } from '../components/trader/PeerFingerprint';
 import { TraderReviewView } from '../components/trader/TraderReviewView';
+import { DEFAULT_UNIFIED_FILTERS } from '../lib/unified-filters';
 import type { TraderLatency, TraderPeerStats } from '../types';
 
 vi.mock('../services/api', () => ({
@@ -179,7 +180,7 @@ describe('TraderReviewView × peer 懒加载', () => {
 
   it('选中订单后按 order_id + 日期懒加载 peer，并渲染指纹', async () => {
     const user = userEvent.setup();
-    render(<TraderReviewView />);
+    render(<TraderReviewView filters={DEFAULT_UNIFIED_FILTERS} />);
     await waitFor(() => expect(screen.getByText('5292736')).toBeInTheDocument());
 
     await user.click(screen.getByText('5292736'));

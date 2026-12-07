@@ -1,38 +1,20 @@
 import type {
   CostViewConfig,
   CostViewExportState,
-  CostViewFilterFormState,
   CostViewMetricKey,
   CostViewModuleTab,
+  CostViewUnifiedFilters,
   CostViewViewState,
-  MonitoringViewState,
-  ScorecardFormState,
   ThresholdRule,
 } from '../types';
 import { ALL_TCA_METRICS } from './monitoring-metrics';
+import { DEFAULT_UNIFIED_FILTERS } from './unified-filters';
 import { createDefaultCostViewConfig } from './thresholds';
 
 const COSTVIEW_CONFIG_KEY = 'emsx_costview_config_v1';
-const COSTVIEW_FILTERS_KEY = 'emsx_costview_filters_v1';
 const COSTVIEW_VIEW_KEY = 'emsx_costview_view_v1';
 const COSTVIEW_EXPORT_KEY = 'emsx_costview_export_v1';
-const COSTVIEW_SCORECARD_KEY = 'emsx_costview_scorecard_v1';
-// v2：默认监控范围由 month 改为 day。旧 key 里持久化的 month 会绕过新默认值，
-// 而 month 规模的 BDIB 健康扫描必然撞上后端 25s 超时护栏（见 bdib_health），
-// 因此换 key 让历史配置一次性失效，避免老浏览器继续落在超时路径上。
-const COSTVIEW_MONITORING_KEY = 'emsx_costview_monitoring_v2';
 const COSTVIEW_BRIEF_REFRESH_KEY = 'emsx_costview_brief_refresh_v1';
-
-export const DEFAULT_FILTER_FORM_STATE: CostViewFilterFormState = {
-  orderIds: '',
-  algo: '',
-  startDate: '',
-  endDate: '',
-  broker: '',
-  symbol: '',
-  warningOnly: false,
-  limit: 50,
-};
 
 const DEFAULT_VIEW_STATE: CostViewViewState = {
   // 2026-11-30：Overview 页退役，Brief 成为默认落地页。
@@ -169,20 +151,51 @@ export function hasSavedCostViewConfig(): boolean {
   return localStorage.getItem(COSTVIEW_CONFIG_KEY) != null;
 }
 
-export function loadCostViewFilters(): CostViewFilterFormState {
-  if (typeof window === 'undefined') return DEFAULT_FILTER_FORM_STATE;
+const COSTVIEW_UNIFIED_FILTERS_KEY = 'emsx_costview_unified_filters_v1';
+
+/** 统一筛选态允许的期间预设（过滤历史脏值）。 */
+const VALID_PERIOD_PRESETS: readonly string[] = [
+  'today', 'prev', 'day', 'week', 'month', 'quarter', 'year', 'custom',
+];
+
+function toStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+/** 读取模块级统一筛选态；字段缺失/脏值一律回落默认，保证面板永不渲染非法态。 */
+export function loadUnifiedFilters(): CostViewUnifiedFilters {
+  if (typeof window === 'undefined') return DEFAULT_UNIFIED_FILTERS;
+  const parsed = safeParse<Partial<CostViewUnifiedFilters>>(
+    localStorage.getItem(COSTVIEW_UNIFIED_FILTERS_KEY),
+    {},
+  );
+  const preset = VALID_PERIOD_PRESETS.includes(parsed.preset ?? '')
+    ? (parsed.preset as CostViewUnifiedFilters['preset'])
+    : DEFAULT_UNIFIED_FILTERS.preset;
+  const metrics = toStringArray(parsed.metrics)
+    .filter((metric) => (ALL_TCA_METRICS as readonly string[]).includes(metric));
   return {
-    ...DEFAULT_FILTER_FORM_STATE,
-    ...safeParse<Partial<CostViewFilterFormState>>(
-      localStorage.getItem(COSTVIEW_FILTERS_KEY),
-      DEFAULT_FILTER_FORM_STATE,
-    ),
+    ...DEFAULT_UNIFIED_FILTERS,
+    ...parsed,
+    preset,
+    startDate: typeof parsed.startDate === 'string' ? parsed.startDate : '',
+    endDate: typeof parsed.endDate === 'string' ? parsed.endDate : '',
+    orderIds: typeof parsed.orderIds === 'string' ? parsed.orderIds : '',
+    exchanges: toStringArray(parsed.exchanges),
+    traders: toStringArray(parsed.traders),
+    tickers: toStringArray(parsed.tickers),
+    sides: toStringArray(parsed.sides),
+    strategyTypes: toStringArray(parsed.strategyTypes),
+    algos: toStringArray(parsed.algos),
+    brokers: toStringArray(parsed.brokers),
+    // 指标勾选为空视为「未初始化」，回落全选（与监控页既有默认一致）
+    metrics: metrics.length ? metrics : [...ALL_TCA_METRICS],
   };
 }
 
-export function saveCostViewFilters(filters: CostViewFilterFormState): void {
+export function saveUnifiedFilters(filters: CostViewUnifiedFilters): void {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(COSTVIEW_FILTERS_KEY, JSON.stringify(filters));
+  localStorage.setItem(COSTVIEW_UNIFIED_FILTERS_KEY, JSON.stringify(filters));
 }
 
 export function loadCostViewViewState(): CostViewViewState {
@@ -219,67 +232,6 @@ export function loadCostViewExportState(): CostViewExportState {
 export function saveCostViewExportState(state: CostViewExportState): void {
   if (typeof window === 'undefined') return;
   localStorage.setItem(COSTVIEW_EXPORT_KEY, JSON.stringify(state));
-}
-
-export const DEFAULT_SCORECARD_FORM_STATE: ScorecardFormState = {
-  cohort: 'broker_strategy',
-  minSampleSize: 10,
-  maxOrders: 2000,
-};
-
-export function loadCostViewScorecardForm(): ScorecardFormState {
-  if (typeof window === 'undefined') return DEFAULT_SCORECARD_FORM_STATE;
-  return {
-    ...DEFAULT_SCORECARD_FORM_STATE,
-    ...safeParse<Partial<ScorecardFormState>>(
-      localStorage.getItem(COSTVIEW_SCORECARD_KEY),
-      DEFAULT_SCORECARD_FORM_STATE,
-    ),
-  };
-}
-
-export function saveCostViewScorecardForm(state: ScorecardFormState): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(COSTVIEW_SCORECARD_KEY, JSON.stringify(state));
-}
-
-// ── 监控页状态（时间范围预设 + 指标勾选）────────────────────────────────────
-
-const DEFAULT_MONITORING_STATE: MonitoringViewState = {
-  // 默认「最近交易日」：month 范围的 BDIB 健康扫描在后端有 25s 护栏，
-  // 首次进入会稳定超时；day 范围约 1.5s，用户仍可手动切到更长区间。
-  lastPreset: 'day',
-  selectedMetrics: [...ALL_TCA_METRICS],
-  granularity: 'day',
-};
-
-/** 026: 聚合粒度白名单（过滤历史 localStorage 脏值，与后端 GRANULARITIES 同契约） */
-const VALID_GRANULARITIES: readonly string[] = ['day', 'week', 'month'];
-
-export function loadCostViewMonitoringState(): MonitoringViewState {
-  if (typeof window === 'undefined') return DEFAULT_MONITORING_STATE;
-  const parsed = safeParse<Partial<MonitoringViewState>>(
-    localStorage.getItem(COSTVIEW_MONITORING_KEY),
-    DEFAULT_MONITORING_STATE,
-  );
-  // 指标勾选需过滤掉白名单外的历史脏数据
-  const validMetrics = (parsed.selectedMetrics ?? DEFAULT_MONITORING_STATE.selectedMetrics)
-    .filter((m) => (ALL_TCA_METRICS as readonly string[]).includes(m));
-  // 026: 粒度需过滤白名单外历史脏值（与指标勾选同一兜底策略）
-  const parsedGranularity = parsed.granularity;
-  const granularity = VALID_GRANULARITIES.includes(parsedGranularity ?? '')
-    ? (parsedGranularity as MonitoringViewState['granularity'])
-    : DEFAULT_MONITORING_STATE.granularity;
-  return {
-    lastPreset: parsed.lastPreset ?? DEFAULT_MONITORING_STATE.lastPreset,
-    selectedMetrics: validMetrics.length ? validMetrics : [...ALL_TCA_METRICS],
-    granularity,
-  };
-}
-
-export function saveCostViewMonitoringState(state: MonitoringViewState): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(COSTVIEW_MONITORING_KEY, JSON.stringify(state));
 }
 
 // ── 执行简报自动刷新（页面层探测式刷新）──────────────────────────────────────

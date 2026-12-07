@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_UNIFIED_FILTERS,
+  toBriefQuery,
+  toMonitoringQuery,
+  toReportQuery,
+  toScorecardPayload,
+  toTcaPayload,
+  toTraderQuery,
+} from '../lib/unified-filters';
+import {
+  isFieldApplicable,
+  isImmediateTab,
+  isMultiValueField,
+  presetOptionsFor,
+} from '../lib/filter-capabilities';
+import type { CostViewModuleTab } from '../types';
+
+const ALL_TABS: CostViewModuleTab[] = [
+  'brief', 'analysis', 'trader', 'scorecard', 'evaluation', 'report', 'monitoring', 'configure',
+];
+
+describe('筛选能力矩阵', () => {
+  it('Configure 不消费任何筛选字段', () => {
+    const filters = { ...DEFAULT_UNIFIED_FILTERS, preset: 'custom' as const };
+    for (const key of Object.keys(filters) as Array<keyof typeof filters>) {
+      expect(isFieldApplicable('configure', key, filters)).toBe(false);
+    }
+  });
+
+  it('algo / broker / symbol 在所有消费它们的子模块上逻辑一致（多值）', () => {
+    // 用户要求：同一字段跨子模块逻辑与可选值统一 → 不再有单值/多值分叉
+    for (const tab of ALL_TABS) {
+      for (const key of ['algos', 'brokers', 'tickers'] as const) {
+        if (!isFieldApplicable(tab, key, DEFAULT_UNIFIED_FILTERS)) continue;
+        expect(isMultiValueField(tab, key)).toBe(true);
+      }
+    }
+  });
+
+  it('日期仅在自定义区间下可编辑（Brief / Report）', () => {
+    const preset = { ...DEFAULT_UNIFIED_FILTERS, preset: 'day' as const };
+    const custom = { ...DEFAULT_UNIFIED_FILTERS, preset: 'custom' as const };
+    expect(isFieldApplicable('brief', 'startDate', preset)).toBe(false);
+    expect(isFieldApplicable('brief', 'startDate', custom)).toBe(true);
+    expect(isFieldApplicable('report', 'endDate', preset)).toBe(false);
+    expect(isFieldApplicable('report', 'endDate', custom)).toBe(true);
+  });
+
+  it('Monitoring 只消费预设 + 粒度 + 指标，不吃维度与日期', () => {
+    const custom = { ...DEFAULT_UNIFIED_FILTERS, preset: 'custom' as const };
+    expect(isFieldApplicable('monitoring', 'preset', custom)).toBe(true);
+    expect(isFieldApplicable('monitoring', 'granularity', custom)).toBe(true);
+    expect(isFieldApplicable('monitoring', 'metrics', custom)).toBe(true);
+    expect(isFieldApplicable('monitoring', 'startDate', custom)).toBe(false);
+    expect(isFieldApplicable('monitoring', 'algos', custom)).toBe(false);
+    expect(isFieldApplicable('monitoring', 'brokers', custom)).toBe(false);
+  });
+
+  it('子模块专属字段只对所属子模块适用', () => {
+    expect(isFieldApplicable('trader', 'quality', DEFAULT_UNIFIED_FILTERS)).toBe(true);
+    expect(isFieldApplicable('analysis', 'quality', DEFAULT_UNIFIED_FILTERS)).toBe(false);
+    expect(isFieldApplicable('scorecard', 'cohort', DEFAULT_UNIFIED_FILTERS)).toBe(true);
+    expect(isFieldApplicable('report', 'cohort', DEFAULT_UNIFIED_FILTERS)).toBe(false);
+    expect(isFieldApplicable('analysis', 'warningOnly', DEFAULT_UNIFIED_FILTERS)).toBe(true);
+    expect(isFieldApplicable('brief', 'warningOnly', DEFAULT_UNIFIED_FILTERS)).toBe(false);
+  });
+
+  it('期间预设白名单按子模块收窄', () => {
+    expect(presetOptionsFor('brief')).toContain('today');
+    expect(presetOptionsFor('report')).not.toContain('today');
+    expect(presetOptionsFor('monitoring')).not.toContain('custom');
+    expect(presetOptionsFor('analysis')).toEqual([]);
+  });
+
+  it('Trader / Monitoring 变更即生效，其余需点应用', () => {
+    expect(isImmediateTab('trader')).toBe(true);
+    expect(isImmediateTab('monitoring')).toBe(true);
+    expect(isImmediateTab('brief')).toBe(false);
+    expect(isImmediateTab('analysis')).toBe(false);
+  });
+});
+
+describe('统一筛选态 → 各子模块查询', () => {
+  it('TCA 侧（Analysis / Scorecard / Evaluation）多值整组下发', () => {
+    const filters = {
+      ...DEFAULT_UNIFIED_FILTERS,
+      algos: ['VWAP', 'TWAP'],
+      brokers: ['BrokerA', 'BrokerB'],
+      tickers: ['AAPL US Equity'],
+      orderIds: '12345, 67890',
+      startDate: '2026-04-01',
+      endDate: '2026-04-30',
+    };
+    expect(toTcaPayload(filters)).toEqual({
+      order_ids: ['12345', '67890'],
+      algo: ['VWAP', 'TWAP'],
+      start_date: '20260401',
+      end_date: '20260430',
+      broker: ['BrokerA', 'BrokerB'],
+      symbol: ['AAPL US Equity'],
+    });
+  });
+
+  it('空值不下发（不产生空数组 / 空串）', () => {
+    expect(toTcaPayload(DEFAULT_UNIFIED_FILTERS)).toEqual({});
+  });
+
+  it('Trader 查询携带多值维度与专属字段', () => {
+    const filters = {
+      ...DEFAULT_UNIFIED_FILTERS,
+      traders: ['HRCHEN'],
+      exchanges: ['US'],
+      quality: 'overfill' as const,
+      completionBucket: 'lt50' as const,
+    };
+    const query = toTraderQuery(filters, 2);
+    expect(query.trader).toEqual(['HRCHEN']);
+    expect(query.exchange).toEqual(['US']);
+    expect(query.quality).toBe('overfill');
+    expect(query.completionBucket).toBe('lt50');
+    expect(query.offset).toBe(100);
+  });
+
+  it('Brief 自定义区间才下发日期，预设走 last', () => {
+    const preset = { ...DEFAULT_UNIFIED_FILTERS, preset: 'week' as const };
+    expect(toBriefQuery(preset)).toMatchObject({ preset: 'week' });
+    expect(toBriefQuery(preset).startDate).toBeUndefined();
+
+    const custom = {
+      ...DEFAULT_UNIFIED_FILTERS,
+      preset: 'custom' as const,
+      startDate: '2026-04-01',
+      endDate: '2026-04-30',
+    };
+    expect(toBriefQuery(custom)).toMatchObject({
+      preset: 'custom', startDate: '2026-04-01', endDate: '2026-04-30',
+    });
+  });
+
+  it('Report 预设为 custom 时用显式区间，否则用 last', () => {
+    const preset = { ...DEFAULT_UNIFIED_FILTERS, preset: 'month' as const };
+    expect(toReportQuery(preset)).toMatchObject({ last: 'month' });
+    expect(toReportQuery(preset).startDate).toBeUndefined();
+
+    const custom = {
+      ...DEFAULT_UNIFIED_FILTERS,
+      preset: 'custom' as const,
+      startDate: '2026-04-01',
+      endDate: '2026-04-30',
+    };
+    expect(toReportQuery(custom)).toMatchObject({ startDate: '20260401', endDate: '20260430' });
+  });
+
+  it('Monitoring 只取预设（today / prev / custom 不被接受）', () => {
+    expect(toMonitoringQuery({ ...DEFAULT_UNIFIED_FILTERS, preset: 'day' })).toEqual({ last: 'day' });
+    // Brief 独有的 today/prev 落到 Monitoring 会 422，必须回退到合法预设
+    expect(toMonitoringQuery({ ...DEFAULT_UNIFIED_FILTERS, preset: 'today' })).toEqual({ last: 'day' });
+  });
+
+  it('Scorecard 携带专属参数与统一维度', () => {
+    const filters = {
+      ...DEFAULT_UNIFIED_FILTERS,
+      algos: ['VWAP'],
+      cohort: 'broker' as const,
+      minSampleSize: 20,
+      maxOrders: 5000,
+    };
+    expect(toScorecardPayload(filters)).toMatchObject({
+      cohort: 'broker', min_sample_size: 20, max_orders: 5000,
+    });
+    expect(toScorecardPayload(filters).filters.algo).toEqual(['VWAP']);
+  });
+});

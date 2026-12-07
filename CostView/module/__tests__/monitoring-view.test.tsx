@@ -1,17 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CoverageHeatmap } from '../components/CoverageHeatmap';
 import { MonitoringView } from '../components/MonitoringView';
 import { ReportView } from '../components/ReportView';
-import type { BdibHealthReport, MetricCoverageReport, TcaReportSummary } from '../types';
+import { DEFAULT_UNIFIED_FILTERS } from '../lib/unified-filters';
+import { createDefaultCostViewConfig } from '../lib/thresholds';
+import type {
+  BdibHealthReport,
+  CostViewUnifiedFilters,
+  MetricCoverageReport,
+  TcaReportSummary,
+} from '../types';
 
 // ── mock API 层 ──
 vi.mock('../services/api', () => ({
   fetchBdibHealth: vi.fn(),
   fetchMetricCoverage: vi.fn(),
   fetchTcaReportSummary: vi.fn(),
-  fetchReportFilterOptions: vi.fn(),
   fetchExportHtml: vi.fn(),
   fetchRegimeDistribution: vi.fn(),
 }));
@@ -21,16 +27,24 @@ import {
   fetchExportHtml,
   fetchMetricCoverage,
   fetchRegimeDistribution,
-  fetchReportFilterOptions,
   fetchTcaReportSummary,
 } from '../services/api';
 
 const mockFetchBdibHealth = vi.mocked(fetchBdibHealth);
 const mockFetchMetricCoverage = vi.mocked(fetchMetricCoverage);
-const mockFetchReportFilterOptions = vi.mocked(fetchReportFilterOptions);
 const mockFetchReportSummary = vi.mocked(fetchTcaReportSummary);
 const mockFetchExportHtml = vi.mocked(fetchExportHtml);
 const mockFetchRegimeDistribution = vi.mocked(fetchRegimeDistribution);
+
+/** 渲染 Report：筛选由模块级共用面板提供，测试直接注入统一筛选态 */
+function renderReport(overrides: Partial<CostViewUnifiedFilters> = {}) {
+  return render(
+    <ReportView
+      config={createDefaultCostViewConfig()}
+      filters={{ ...DEFAULT_UNIFIED_FILTERS, ...overrides }}
+    />,
+  );
+}
 
 // ── 测试数据 ──
 
@@ -187,7 +201,7 @@ describe('MonitoringView', () => {
 
   it('加载后渲染概览卡片与健康表', async () => {
     const user = userEvent.setup();
-    render(<MonitoringView />);
+    render(<MonitoringView filters={DEFAULT_UNIFIED_FILTERS} />);
     await waitFor(() => expect(screen.getByText('监控交易日')).toBeInTheDocument());
     expect(screen.getByText('缺口日（可回补）')).toBeInTheDocument();
     // 两个 API 均被调用（默认监控范围为「最近交易日」，避免 month 扫描撞 25s 超时护栏）
@@ -200,17 +214,17 @@ describe('MonitoringView', () => {
     await waitFor(() => expect(screen.getByText('MSFT US Equity')).toBeInTheDocument());
   });
 
-  it('026: 切换聚合粒度后按新粒度重新取数', async () => {
-    const user = userEvent.setup();
-    render(<MonitoringView />);
+  it('026: 统一筛选态的粒度变化后按新粒度重新取数', async () => {
+    const { rerender } = render(<MonitoringView filters={DEFAULT_UNIFIED_FILTERS} />);
     await waitFor(() => expect(screen.getByText('监控交易日')).toBeInTheDocument());
     // 默认按日（与引入粒度前的覆盖率口径一致）
     expect(mockFetchMetricCoverage).toHaveBeenLastCalledWith(
       { last: 'day' }, expect.anything(), false, 'day',
     );
 
-    // 聚合粒度是分段控件：一次点击直接切换
-    await user.click(screen.getByRole('button', { name: '按周' }));
+    rerender(
+      <MonitoringView filters={{ ...DEFAULT_UNIFIED_FILTERS, granularity: 'week' }} />,
+    );
 
     await waitFor(() => {
       expect(mockFetchMetricCoverage).toHaveBeenLastCalledWith(
@@ -219,27 +233,32 @@ describe('MonitoringView', () => {
     });
   });
 
-  it('指标开关清空后热力图显示空态', async () => {
-    const user = userEvent.setup();
-    render(<MonitoringView />);
-    await waitFor(() => expect(screen.getByText('指标覆盖率热力图')).toBeInTheDocument());
-
-    await user.click(screen.getByText('清空'));
+  it('指标勾选为空时热力图显示空态', async () => {
+    render(<MonitoringView filters={{ ...DEFAULT_UNIFIED_FILTERS, metrics: [] }} />);
     await waitFor(() => expect(screen.getByText('无覆盖率数据')).toBeInTheDocument());
   });
 
-  it('取消勾选指标后热力图列减少', async () => {
-    const user = userEvent.setup();
-    render(<MonitoringView />);
+  it('指标勾选收窄后热力图列减少', async () => {
+    const { rerender } = render(
+      <MonitoringView filters={{ ...DEFAULT_UNIFIED_FILTERS, metrics: ['fill_count', 'par_rate', 'pnl_vwap'] }} />,
+    );
     await waitFor(() => expect(screen.getByText('指标覆盖率热力图')).toBeInTheDocument());
+    // 后端返回三列指标，全部展示
+    expect(screen.getAllByText('fill_count').length).toBe(1);
 
-    // fill_count 文本存在于开关 label + 热力图表头两处；取消勾选后仅剩开关 label
-    expect(screen.getAllByText('fill_count').length).toBe(2);
-    const checkbox = screen.getAllByRole('checkbox')[0];
-    await user.click(checkbox);
+    rerender(
+      <MonitoringView
+        filters={{ ...DEFAULT_UNIFIED_FILTERS, metrics: ['par_rate', 'pnl_vwap'] }}
+      />,
+    );
     await waitFor(() => {
-      expect(screen.getAllByText('fill_count').length).toBe(1);
+      expect(screen.queryByText('fill_count')).not.toBeInTheDocument();
     });
+  });
+
+  it('Brief 独有预设落到 Monitoring 时回退合法值（避免 422）', async () => {
+    render(<MonitoringView filters={{ ...DEFAULT_UNIFIED_FILTERS, preset: 'today' }} />);
+    await waitFor(() => expect(mockFetchBdibHealth).toHaveBeenCalledWith({ last: 'day' }));
   });
 });
 
@@ -249,10 +268,6 @@ describe('ReportView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFetchReportSummary.mockResolvedValue(reportSummary);
-    // 首屏筛选选项改走轻量端点（不再二次聚合 report-summary）
-    mockFetchReportFilterOptions.mockResolvedValue(
-      reportSummary.filter_options ?? { brokers: [], algos: [], symbols: [], exchanges: [] },
-    );
     // Overview 退役后，Regime 分布并入 Report
     mockFetchRegimeDistribution.mockResolvedValue({
       success: true,
@@ -266,7 +281,7 @@ describe('ReportView', () => {
   });
 
   it('加载后渲染 KPI 卡片', async () => {
-    render(<ReportView />);
+    renderReport();
     await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
     expect(screen.getByText('1,232')).toBeInTheDocument();
     expect(screen.getByText('133.14M')).toBeInTheDocument();
@@ -277,7 +292,7 @@ describe('ReportView', () => {
   });
 
   it('渲染总成交金额（美元）KPI 卡片', async () => {
-    render(<ReportView />);
+    renderReport();
     await waitFor(() => expect(screen.getByText('总成交金额（美元）')).toBeInTheDocument());
     // notional_usd = 1602000 → $1.60M（formatMoney 缩写）
     expect(screen.getByText('$1.60M')).toBeInTheDocument();
@@ -323,7 +338,7 @@ describe('ReportView', () => {
         total_weight: 100,
       },
     });
-    render(<ReportView />);
+    renderReport();
 
     await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
     // 报告头：统计范围 + 「全报告统一口径」承诺
@@ -344,21 +359,21 @@ describe('ReportView', () => {
       ...reportSummary,
       extra_kpis: { ...reportSummary.extra_kpis!, avg_fill: 1.05 },
     });
-    render(<ReportView />);
+    renderReport();
 
     await waitFor(() => expect(screen.getByText('组合完成率')).toBeInTheDocument());
     expect(screen.getByText('105.00%')).toBeInTheDocument();
   });
 
   it('渲染按市场成交金额（美元）排名与每日趋势图', async () => {
-    render(<ReportView />);
+    renderReport();
     await waitFor(() => expect(screen.getByText('按市场的成交金额（美元）排名')).toBeInTheDocument());
     expect(screen.getByText('按市场的成交金额（美元）每日趋势（Top 10）')).toBeInTheDocument();
   });
 
   it('API 失败显示错误提示', async () => {
     mockFetchReportSummary.mockRejectedValue(new Error('boom'));
-    render(<ReportView />);
+    renderReport();
     await waitFor(() => expect(screen.getByText('报告加载失败')).toBeInTheDocument());
     expect(screen.getByText('boom')).toBeInTheDocument();
   });
@@ -366,7 +381,7 @@ describe('ReportView', () => {
   it('点击导出 HTML 触发 fetchExportHtml 并带阈值参数', async () => {
     mockFetchExportHtml.mockResolvedValue('tca_report_20260803_20260803.html');
     const user = userEvent.setup();
-    render(<ReportView />);
+    renderReport();
     await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
 
     await user.click(screen.getByRole('button', { name: '导出 HTML 报告' }));
@@ -387,59 +402,29 @@ describe('ReportView', () => {
     mockFetchReportSummary.mockResolvedValue(reportSummary);
     mockFetchExportHtml.mockRejectedValue(new Error('export failed'));
     const user = userEvent.setup();
-    render(<ReportView />);
+    renderReport();
     await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
 
     await user.click(screen.getByRole('button', { name: '导出 HTML 报告' }));
     await waitFor(() => expect(screen.getByText('export failed')).toBeInTheDocument());
   });
 
-  it('展示多选筛选下拉（市场/Broker/Algo/Symbol）', async () => {
-    mockFetchReportSummary.mockResolvedValue(reportSummary);
-    render(<ReportView />);
-    await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: '市场' })).toBeInTheDocument();
-    expect(screen.getByText('Broker')).toBeInTheDocument();
-    expect(screen.getByText('Algo')).toBeInTheDocument();
-    expect(screen.getByText('Symbol')).toBeInTheDocument();
-  });
-
-  it('选择多个 Broker 后重新加载报告（多选 → 逗号分隔）', async () => {
-    mockFetchReportSummary.mockResolvedValue(reportSummary);
-    const user = userEvent.setup();
-    render(<ReportView />);
-    await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
-
-    // 打开 Broker 下拉并勾选两个选项
-    await user.click(screen.getByRole('button', { name: 'Broker' }));
-    await user.click(screen.getByText('BROKERA'));
-    await user.click(screen.getByText('BROKERB'));
-
-    await user.click(screen.getByRole('button', { name: '生成报告' }));
+  it('统一筛选态的多值维度整组下发（多选 → 逗号分隔）', async () => {
+    renderReport({ brokers: ['BROKERA', 'BROKERB'], algos: ['VWAP'], exchanges: ['US'] });
     await waitFor(() => {
       expect(mockFetchReportSummary).toHaveBeenCalledWith(
-        expect.objectContaining({ last: 'day', broker: ['BROKERA', 'BROKERB'] }),
+        expect.objectContaining({
+          last: 'day',
+          broker: ['BROKERA', 'BROKERB'],
+          algo: ['VWAP'],
+          exchange: ['US'],
+        }),
       );
     });
   });
 
-  it('日期框常驻显示预设解析日期，编辑后按自定义区间加载', async () => {
-    mockFetchReportSummary.mockResolvedValue(reportSummary);
-    const user = userEvent.setup();
-    const { container } = render(<ReportView />);
-    await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
-
-    // 日期框常驻：初始（最近交易日）预设加载后回填解析出的日期
-    const dateInputs = container.querySelectorAll('input[type="date"]');
-    expect(dateInputs.length).toBe(2);
-    expect((dateInputs[0] as HTMLInputElement).value).toBe('2026-08-03');
-    expect((dateInputs[1] as HTMLInputElement).value).toBe('2026-08-03');
-
-    // 编辑日期 → 自动切换为"指定日期/范围"，生成报告携带显式区间
-    fireEvent.change(dateInputs[0], { target: { value: '2026-08-01' } });
-    fireEvent.change(dateInputs[1], { target: { value: '2026-08-31' } });
-
-    await user.click(screen.getByRole('button', { name: '生成报告' }));
+  it('统一筛选态切到自定义区间后按显式起止日期加载', async () => {
+    renderReport({ preset: 'custom', startDate: '2026-08-01', endDate: '2026-08-31' });
     await waitFor(() => {
       expect(mockFetchReportSummary).toHaveBeenCalledWith(
         expect.objectContaining({ startDate: '20260801', endDate: '20260831' }),
@@ -447,28 +432,21 @@ describe('ReportView', () => {
     });
   });
 
-  it('切换时间范围预设后日期框回填解析后的区间', async () => {
-    const weekSummary: TcaReportSummary = {
-      ...reportSummary,
-      filters: { ...reportSummary.filters, start_date: '20260817', end_date: '20260823' },
-    };
-    mockFetchReportSummary.mockResolvedValue(weekSummary);
-    const user = userEvent.setup();
-    const { container } = render(<ReportView />);
-    await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
-
-    // 切换到"上周"并生成（时间范围预设为分段控件，一次点击）
-    await user.click(screen.getByRole('button', { name: '上周' }));
-    await user.click(screen.getByRole('button', { name: '生成报告' }));
+  it('统一筛选态的预设切换后按新预设取数', async () => {
+    renderReport({ preset: 'week' });
     await waitFor(() => {
-      expect(mockFetchReportSummary).toHaveBeenLastCalledWith(
+      expect(mockFetchReportSummary).toHaveBeenCalledWith(
         expect.objectContaining({ last: 'week' }),
       );
     });
+  });
 
-    // 日期框回填上周（周一~周日）区间
-    const dateInputs = container.querySelectorAll('input[type="date"]');
-    expect((dateInputs[0] as HTMLInputElement).value).toBe('2026-08-17');
-    expect((dateInputs[1] as HTMLInputElement).value).toBe('2026-08-23');
+  it('统一筛选态的粒度随查询下发', async () => {
+    renderReport({ granularity: 'month' });
+    await waitFor(() => {
+      expect(mockFetchReportSummary).toHaveBeenCalledWith(
+        expect.objectContaining({ granularity: 'month' }),
+      );
+    });
   });
 });

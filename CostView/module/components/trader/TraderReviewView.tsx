@@ -5,20 +5,18 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   exportTraderCsv,
-  fetchTraderFilterOptions,
   fetchTraderOrderDetail,
   fetchTraderOrders,
   fetchTraderPeerStats,
   type TraderExportKind,
 } from '../../services/api';
 import { traderRowKey } from '../../lib/trader-rows';
-import { INITIAL_TRADER_FILTERS, traderFiltersToQuery } from '../../lib/trader-filters';
+import { toTraderQuery } from '../../lib/unified-filters';
 import { createDefaultCostViewConfig, thresholdsToPayload } from '../../lib/thresholds';
-import type { CostViewConfig, CostViewModuleTab, TraderFilterState, TraderOrderRow } from '../../types';
+import type { CostViewConfig, CostViewModuleTab, CostViewUnifiedFilters, TraderOrderRow } from '../../types';
 import { AnomalySummary } from './AnomalySummary';
 import { CredibilityBanner } from './CredibilityBanner';
 import { OrderReviewCard } from './OrderReviewCard';
-import { TraderFilterBar } from './TraderFilterBar';
 import { TraderKpiStrip } from './TraderKpiStrip';
 import { TraderEmptyState, TraderOrderList } from './TraderOrderList';
 
@@ -28,33 +26,36 @@ type SelectedOrder = Pick<TraderOrderRow, 'order_id' | 'order_as_of_date'>;
 interface TraderReviewViewProps {
   /** Configure 阈值（异常摘要与报表同源）；缺省时用前端默认规则 */
   config?: CostViewConfig;
+  /** 模块级统一筛选态（筛选 UI 由共用面板提供，本视图不再内建） */
+  filters: CostViewUnifiedFilters;
   /** 宿主 tab 切换（「查看全部」跳 Report）；缺省时该按钮禁用 */
   onNavigateTab?: (tab: CostViewModuleTab) => void;
 }
 
-/** 交易员复盘台（210 PR-3/4/5）：筛选 + KPI + 可信度横幅 + 异常摘要 + 列表 + 详情卡 */
-export function TraderReviewView({ config, onNavigateTab }: TraderReviewViewProps) {
+/** 交易员复盘台（210 PR-3/4/5）：KPI + 可信度横幅 + 异常摘要 + 列表 + 详情卡 */
+export function TraderReviewView({ config, filters, onNavigateTab }: TraderReviewViewProps) {
   // 默认规则只创建一次，避免无 config 时每次渲染生成新对象导致查询 key 抖动
   const rules = useMemo(
     () => config?.rules ?? createDefaultCostViewConfig().rules,
     [config?.rules],
   );
-  const [filters, setFilters] = useState<TraderFilterState>(INITIAL_TRADER_FILTERS);
   const [selected, setSelected] = useState<SelectedOrder | null>(null);
   const [bucketMin, setBucketMin] = useState(5);
   const [exporting, setExporting] = useState<TraderExportKind | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
-  const options = useAsyncData(
-    'trader-filter-options',
-    () => fetchTraderFilterOptions(),
-  );
+  // 筛选变更必须回到第 1 页（否则停留在越界页）：记录页码所属的筛选快照，
+  // 快照变化即视为回到第 1 页 —— 派生而非 effect，避免级联渲染。
+  const filterKey = useMemo(() => JSON.stringify(toTraderQuery(filters, 0)), [filters]);
+  const [pageState, setPageState] = useState({ key: filterKey, page: 0 });
+  const currentPage = pageState.key === filterKey ? pageState.page : 0;
+  const setPage = (nextPage: number) => setPageState({ key: filterKey, page: nextPage });
   // 阈值随查询下发：Configure 修改后异常摘要与 Report 同步（不再固定用后端默认）
   const query = useMemo(
     () => ({
-      ...traderFiltersToQuery(filters),
+      ...toTraderQuery(filters, currentPage),
       thresholds: thresholdsToPayload(rules),
     }),
-    [filters, rules],
+    [filters, currentPage, rules],
   );
   const queryKey = useMemo(() => JSON.stringify(query), [query]);
   const orders = useAsyncData(
@@ -79,20 +80,12 @@ export function TraderReviewView({ config, onNavigateTab }: TraderReviewViewProp
     orderAsOfDate: selected?.order_as_of_date,
   }));
 
-  /** 非翻页的筛选变更回到第 1 页（避免停留在越界页） */
-  const patch = (update: Partial<TraderFilterState>) => {
-    setFilters((current) => ({
-      ...current,
-      ...update,
-      page: 'page' in update ? (update.page ?? 0) : 0,
-    }));
-  };
   /** 210 §3.4.4：导出使用当前筛选（不含分页）；422 上限错误原样展示并提示缩小范围 */
   const onExport = async (kind: TraderExportKind) => {
     setExporting(kind);
     setExportError(null);
     try {
-      await exportTraderCsv(kind, traderFiltersToQuery(filters));
+      await exportTraderCsv(kind, toTraderQuery(filters, 0));
     } catch (error) {
       setExportError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -103,14 +96,6 @@ export function TraderReviewView({ config, onNavigateTab }: TraderReviewViewProp
 
   return (
     <div className="space-y-4">
-      <TraderFilterBar
-        state={filters}
-        options={options.data ?? null}
-        isLoading={orders.isLoading}
-        onChange={patch}
-        onRefresh={() => orders.reload()}
-      />
-
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button
           variant="outline"
@@ -184,7 +169,7 @@ export function TraderReviewView({ config, onNavigateTab }: TraderReviewViewProp
               orders={payload.orders}
               totalOrders={payload.total_orders}
               offset={payload.offset}
-              onPageChange={(page) => patch({ page })}
+              onPageChange={(nextPage) => setPage(nextPage)}
               onSelect={(row) => setSelected((current) =>
                 current && traderRowKey(current) === traderRowKey(row)
                   ? null

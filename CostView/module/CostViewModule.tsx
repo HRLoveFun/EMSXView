@@ -1,31 +1,39 @@
-import { Suspense, lazy, startTransition, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, ClipboardList, FileBarChart, FileText, HeartPulse, Scale, Settings2, Trophy } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useAsyncData } from '@shared/hooks/use-async-data';
 import {
-  DEFAULT_FILTER_FORM_STATE,
   hasSavedCostViewConfig,
   loadCostViewConfig,
-  loadCostViewFilters,
   loadCostViewViewState,
+  loadUnifiedFilters,
   saveCostViewActiveTab,
   saveCostViewConfig,
-  saveCostViewFilters,
+  saveUnifiedFilters,
 } from './lib/storage';
 import { useCostViewExport } from './hooks/use-cost-view-export';
 import { useCostViewWorkspace } from './hooks/use-cost-view-workspace';
 import { mergeBackendThresholds } from './lib/thresholds';
-import { fetchAnomalyThresholds } from './services/api';
+import { fetchAnomalyThresholds, fetchTraderFilterOptions } from './services/api';
 import { applyCostViewClientFilters, buildWarningOnlyPage } from './lib/report-state';
 import { analyzeTca, analyzeTcaOrders, fetchAllFilteredOrders } from './services/api';
+import {
+  DEFAULT_UNIFIED_FILTERS,
+  EMPTY_FILTER_OPTIONS,
+  toTcaPayload,
+} from './lib/unified-filters';
+import { isFieldApplicable } from './lib/filter-capabilities';
 import type {
   CostViewConfig,
-  CostViewFilterFormState,
   CostViewModuleTab,
+  CostViewUnifiedFilters,
   ExportFormat,
   ExportScope,
-  TcaFilterPayload,
+  FilterFieldKey,
+  FilterOptionSet,
 } from './types';
 import { ExportDialog } from './components/ExportDialog';
+import { UnifiedFilterPanel } from './components/UnifiedFilterPanel';
 
 const LazyAnalysisView = lazy(async () => {
   const module = await import('./components/AnalysisView');
@@ -67,27 +75,11 @@ const LazyExecutionBriefView = lazy(async () => {
   return { default: module.ExecutionBriefView };
 });
 
-function normalizeOrderIds(value: string): string[] | undefined {
-  const parts = value.split(/[\n,]+/).map((segment) => segment.trim()).filter(Boolean);
-  return parts.length ? parts : undefined;
-}
-
-function formToPayload(form: CostViewFilterFormState): TcaFilterPayload {
-  const payload: TcaFilterPayload = {};
-  const orderIds = normalizeOrderIds(form.orderIds);
-  if (orderIds?.length) payload.order_ids = orderIds;
-  if (form.algo) payload.algo = form.algo;
-  if (form.startDate) payload.start_date = form.startDate.replace(/-/g, '');
-  if (form.endDate) payload.end_date = form.endDate.replace(/-/g, '');
-  if (form.broker) payload.broker = form.broker.trim();
-  if (form.symbol) payload.symbol = form.symbol.trim();
-  return payload;
-}
-
 export default function CostViewModule() {
   const [activeTab, setActiveTab] = useState<CostViewModuleTab>(() => loadCostViewViewState().activeTab);
   const [config, setConfig] = useState<CostViewConfig>(() => loadCostViewConfig());
-  const [filterForm, setFilterForm] = useState<CostViewFilterFormState>(() => loadCostViewFilters());
+  // 模块级统一筛选态：整个 CostView 共用一块面板，各子视图只消费它
+  const [filters, setFilters] = useState<CostViewUnifiedFilters>(() => loadUnifiedFilters());
   const {
     report, setReport,
     orderReport, setOrderReport,
@@ -104,13 +96,28 @@ export default function CostViewModule() {
   } = useCostViewExport();
   const hasLoadedInitialRef = useRef(false);
 
+  // 维度选项统一取自 /api/tca/trader/filter-options（唯一来源，避免各子模块口径分叉）
+  const optionsData = useAsyncData('costview-filter-options', () => fetchTraderFilterOptions());
+  const options: FilterOptionSet = useMemo(() => {
+    const data = optionsData.data;
+    if (!data) return EMPTY_FILTER_OPTIONS;
+    return {
+      exchanges: data.exchanges ?? [],
+      traders: data.traders ?? [],
+      tickers: data.symbols ?? [],
+      strategyTypes: data.strategy_types ?? [],
+      algos: data.algos ?? [],
+      brokers: data.brokers ?? [],
+    };
+  }, [optionsData.data]);
+
   useEffect(() => {
     saveCostViewActiveTab(activeTab);
   }, [activeTab]);
 
   useEffect(() => {
-    saveCostViewFilters(filterForm);
-  }, [filterForm]);
+    saveUnifiedFilters(filters);
+  }, [filters]);
 
   useEffect(() => {
     saveCostViewConfig(config);
@@ -133,7 +140,7 @@ export default function CostViewModule() {
   }, []);
 
   useEffect(() => {
-    if (!filterForm.warningOnly || !fullResultReport) {
+    if (!filters.warningOnly || !fullResultReport) {
       return;
     }
 
@@ -141,23 +148,23 @@ export default function CostViewModule() {
       setReport((currentReport) => buildWarningOnlyPage(
         fullResultReport,
         config,
-        filterForm,
+        filters,
         currentReport?.offset ?? 0,
       ));
     });
-  }, [config, filterForm, fullResultReport]);
+  }, [config, filters, fullResultReport]);
 
-  const fetchReport = useCallback(async (form: CostViewFilterFormState, offset = 0) => {
+  const fetchReport = useCallback(async (current: CostViewUnifiedFilters, offset = 0) => {
     setIsLoading(true);
     setError(null);
     try {
-      if (form.warningOnly) {
+      if (current.warningOnly) {
         const fullReport = await fetchAllFilteredOrders({
-          filters: formToPayload(form),
+          filters: toTcaPayload(current),
           aggregation: 'per_order',
-          limit: Math.max(form.limit, 200),
+          limit: Math.max(current.limit, 200),
         });
-        const nextReport = buildWarningOnlyPage(fullReport, config, form, offset);
+        const nextReport = buildWarningOnlyPage(fullReport, config, current, offset);
         startTransition(() => {
           setFullResultReport(fullReport);
           setReport(nextReport);
@@ -167,8 +174,8 @@ export default function CostViewModule() {
         });
       } else {
         const nextReport = await analyzeTca({
-          filters: formToPayload(form),
-          limit: form.limit,
+          filters: toTcaPayload(current),
+          limit: current.limit,
           offset,
           aggregation: 'per_order',
         });
@@ -192,14 +199,14 @@ export default function CostViewModule() {
     }
   }, [config, selectedRoute]);
 
-  const fetchOrderReport = useCallback(async (form: CostViewFilterFormState) => {
+  const fetchOrderReport = useCallback(async (current: CostViewUnifiedFilters) => {
     setIsLoading(true);
     setError(null);
     try {
       const nextReport = await analyzeTcaOrders({
-        filters: formToPayload(form),
+        filters: toTcaPayload(current),
         aggregation: 'aggregated',
-        limit: Math.max(form.limit, 200),
+        limit: Math.max(current.limit, 200),
         offset: 0,
       });
       startTransition(() => {
@@ -216,21 +223,38 @@ export default function CostViewModule() {
   useEffect(() => {
     if (hasLoadedInitialRef.current) return;
     hasLoadedInitialRef.current = true;
-    void fetchReport(filterForm, 0);
-  }, [fetchReport, filterForm]);
+    void fetchReport(filters, 0);
+  }, [fetchReport, filters]);
 
-  const handleRunSearch = useCallback(() => {
-    void fetchReport(filterForm, 0);
-  }, [fetchReport, filterForm]);
+  /**
+   * 统一筛选态写入守卫：不适用字段一律丢弃。
+   *
+   * 与面板的视觉冻结同源（`isFieldApplicable`），保证「看起来冻结」与
+   * 「实际写不进去」不会各写一套而漂移。
+   */
+  const handleFilterChange = useCallback((patch: Partial<CostViewUnifiedFilters>) => {
+    setFilters((current) => {
+      const next = { ...current };
+      for (const [key, value] of Object.entries(patch) as Array<[FilterFieldKey, unknown]>) {
+        if (!isFieldApplicable(activeTab, key, current)) continue;
+        Object.assign(next, { [key]: value });
+      }
+      return next;
+    });
+  }, [activeTab]);
+
+  const handleApply = useCallback(() => {
+    if (activeTab === 'analysis') void fetchReport(filters, 0);
+  }, [activeTab, fetchReport, filters]);
 
   const handleResetFilters = useCallback(() => {
-    setFilterForm(DEFAULT_FILTER_FORM_STATE);
-    void fetchReport(DEFAULT_FILTER_FORM_STATE, 0);
+    setFilters(DEFAULT_UNIFIED_FILTERS);
+    void fetchReport(DEFAULT_UNIFIED_FILTERS, 0);
   }, [fetchReport]);
 
   const handlePageChange = useCallback((offset: number) => {
-    if (filterForm.warningOnly && fullResultReport) {
-      const nextReport = buildWarningOnlyPage(fullResultReport, config, filterForm, offset);
+    if (filters.warningOnly && fullResultReport) {
+      const nextReport = buildWarningOnlyPage(fullResultReport, config, filters, offset);
       startTransition(() => {
         setReport(nextReport);
         if (selectedRoute && !nextReport.orders.some((route) => route.order_id === selectedRoute.order_id && route.route_id === selectedRoute.route_id && route.order_as_of_date === selectedRoute.order_as_of_date)) {
@@ -240,8 +264,8 @@ export default function CostViewModule() {
       return;
     }
 
-    void fetchReport(filterForm, offset);
-  }, [config, fetchReport, filterForm, fullResultReport, selectedRoute]);
+    void fetchReport(filters, offset);
+  }, [config, fetchReport, filters, fullResultReport, selectedRoute]);
 
   const handleExport = useCallback(async (format: ExportFormat, scope: ExportScope) => {
     if (!report) {
@@ -256,13 +280,13 @@ export default function CostViewModule() {
       let sourceReport = report;
       if (scope === 'all-filtered') {
         const backendReport = fullResultReport ?? await fetchAllFilteredOrders({
-          filters: formToPayload(filterForm),
+          filters: toTcaPayload(filters),
           aggregation: 'per_order',
-          limit: Math.max(filterForm.limit, 200),
+          limit: Math.max(filters.limit, 200),
         });
 
-        sourceReport = filterForm.warningOnly
-          ? applyCostViewClientFilters(backendReport, config, filterForm)
+        sourceReport = filters.warningOnly
+          ? applyCostViewClientFilters(backendReport, config, filters)
           : backendReport;
       }
 
@@ -286,7 +310,7 @@ export default function CostViewModule() {
     } finally {
       setIsExporting(false);
     }
-  }, [config, filterForm, fullResultReport, report, selectedRoute]);
+  }, [config, filters, fullResultReport, report, selectedRoute]);
 
   return (
     <div className="space-y-4">
@@ -302,9 +326,22 @@ export default function CostViewModule() {
           <TabsTrigger value="configure"><Settings2 className="h-4 w-4" />Configure</TabsTrigger>
         </TabsList>
 
+        {/* 整个模块共用的一块筛选面板：不适用的字段按当前子模块冻结 */}
+        <div className="mt-4">
+          <UnifiedFilterPanel
+            activeTab={activeTab}
+            filters={filters}
+            options={options}
+            isLoading={isLoading}
+            onChange={handleFilterChange}
+            onApply={handleApply}
+            onReset={handleResetFilters}
+          />
+        </div>
+
         <TabsContent value="brief" className="mt-4">
           <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading execution brief…</div>}>
-            <LazyExecutionBriefView config={config} />
+            <LazyExecutionBriefView config={config} filters={filters} />
           </Suspense>
         </TabsContent>
 
@@ -313,23 +350,20 @@ export default function CostViewModule() {
             <LazyAnalysisView
               config={config}
               error={error}
-              filterForm={filterForm}
+              filters={filters}
               isLoading={isLoading}
               report={report}
               orderReport={orderReport}
               viewMode={viewMode}
               selectedRoute={selectedRoute}
-              onFilterChange={setFilterForm}
               onOpenExport={() => setIsExportDialogOpen(true)}
               onPageChange={handlePageChange}
-              onRefresh={() => void fetchReport(filterForm, 0)}
-              onResetFilters={handleResetFilters}
-              onRunSearch={handleRunSearch}
+              onRefresh={() => void fetchReport(filters, 0)}
               onSelectRoute={(route) => setSelectedRoute(route)}
               onViewModeChange={(mode) => {
                 setViewMode(mode);
                 if (mode === 'orders') {
-                  void fetchOrderReport(filterForm);
+                  void fetchOrderReport(filters);
                 }
               }}
             />
@@ -338,31 +372,31 @@ export default function CostViewModule() {
 
         <TabsContent value="trader" className="mt-4">
           <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading trader review workspace…</div>}>
-            <LazyTraderReviewView config={config} onNavigateTab={setActiveTab} />
+            <LazyTraderReviewView config={config} filters={filters} onNavigateTab={setActiveTab} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="scorecard" className="mt-4">
           <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading scorecard workspace…</div>}>
-            <LazyScorecardView config={config} analysisFilters={filterForm} />
+            <LazyScorecardView config={config} filters={filters} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="evaluation" className="mt-4">
           <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading evaluation workspace…</div>}>
-            <LazyEvaluationView analysisFilters={filterForm} />
+            <LazyEvaluationView filters={filters} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="report" className="mt-4">
           <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading report workspace…</div>}>
-            <LazyReportView />
+            <LazyReportView config={config} filters={filters} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="monitoring" className="mt-4">
           <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading monitoring workspace…</div>}>
-            <LazyMonitoringView />
+            <LazyMonitoringView filters={filters} />
           </Suspense>
         </TabsContent>
 

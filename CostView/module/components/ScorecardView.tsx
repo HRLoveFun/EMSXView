@@ -1,47 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { BarChart3, Download, RefreshCw } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { fetchScorecard } from '../services/api';
-import {
-  DEFAULT_SCORECARD_FORM_STATE,
-  loadCostViewScorecardForm,
-  saveCostViewScorecardForm,
-} from '../lib/storage';
+import { toScorecardPayload } from '../lib/unified-filters';
 import type {
   CostViewConfig,
-  CostViewFilterFormState,
-  ScorecardCohort,
-  ScorecardFormState,
+  CostViewUnifiedFilters,
   ScorecardReport,
 } from '../types';
-import { analysisFiltersToPayload } from '../lib/filters';
 import { ScorecardTable, SummaryStat } from './scorecard/table';
 
 interface ScorecardViewProps {
   config: CostViewConfig;
-  analysisFilters: CostViewFilterFormState;
+  /** 模块级统一筛选态（cohort / 样本量等专属字段由共用面板提供） */
+  filters: CostViewUnifiedFilters;
 }
-
-const COHORT_OPTIONS: Array<{ value: ScorecardCohort; label: string; hint: string }> = [
-  { value: 'broker', label: 'Broker', hint: 'Compare brokers across current filter set' },
-  { value: 'strategy', label: 'Strategy (algo)', hint: 'Compare broker algorithms by name' },
-  { value: 'broker_strategy', label: 'Broker × Strategy', hint: 'Finest-grained broker+algo cell' },
-  { value: 'asset_class', label: 'Asset class', hint: 'Derived from Bloomberg ticker suffix' },
-  { value: 'time_of_day', label: 'Time of day', hint: 'Open / mid / close buckets from order start time' },
-  { value: 'liquidity_adv20', label: 'Liquidity bucket', hint: 'Low / Mid / High participation vs ADV20' },
-  { value: 'volatility', label: 'Volatility regime', hint: 'Calm / typical / stressed by daily volatility' },
-];
 
 function toCsv(report: ScorecardReport): string {
   const headers = [
@@ -94,34 +68,23 @@ function downloadCsv(filename: string, csv: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function ScorecardView({ config, analysisFilters }: ScorecardViewProps) {
-  const [formState, setFormState] = useState<ScorecardFormState>(() => loadCostViewScorecardForm());
+export function ScorecardView({ config, filters }: ScorecardViewProps) {
   const [report, setReport] = useState<ScorecardReport | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    saveCostViewScorecardForm(formState);
-  }, [formState]);
 
   const runScorecard = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const next = await fetchScorecard({
-        cohort: formState.cohort,
-        filters: analysisFiltersToPayload(analysisFilters),
-        min_sample_size: formState.minSampleSize,
-        max_orders: formState.maxOrders,
-      });
-      setReport(next);
+      setReport(await fetchScorecard(toScorecardPayload(filters)));
     } catch (cause) {
       setReport(null);
       setError(cause instanceof Error ? cause.message : 'Unknown scorecard error');
     } finally {
       setIsLoading(false);
     }
-  }, [analysisFilters, formState]);
+  }, [filters]);
 
   const handleExport = useCallback(() => {
     if (!report) return;
@@ -177,79 +140,6 @@ export function ScorecardView({ config, analysisFilters }: ScorecardViewProps) {
         </div>
       </div>
 
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">Cohort settings</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-3">
-          <div className="space-y-1">
-            <Label htmlFor="scorecard-cohort">Cohort dimension</Label>
-            <Select
-              value={formState.cohort}
-              onValueChange={(value) => setFormState((current) => ({ ...current, cohort: value as ScorecardCohort }))}
-            >
-              <SelectTrigger id="scorecard-cohort">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {COHORT_OPTIONS.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              {COHORT_OPTIONS.find((option) => option.value === formState.cohort)?.hint}
-            </p>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="scorecard-min-sample">Minimum sample size</Label>
-            <Input
-              id="scorecard-min-sample"
-              type="number"
-              min={1}
-              max={1000}
-              value={formState.minSampleSize}
-              onChange={(event) =>
-                setFormState((current) => ({
-                  ...current,
-                  minSampleSize: Math.max(1, Math.min(1000, Number(event.target.value) || 1)),
-                }))
-              }
-            />
-            <p className="text-xs text-muted-foreground">
-              Cohorts below this floor are flagged and sorted last to avoid unstable rankings.
-            </p>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="scorecard-max-orders">Max orders scanned</Label>
-            <Input
-              id="scorecard-max-orders"
-              type="number"
-              min={50}
-              max={10000}
-              step={50}
-              value={formState.maxOrders}
-              onChange={(event) =>
-                setFormState((current) => ({
-                  ...current,
-                  maxOrders: Math.max(50, Math.min(10000, Number(event.target.value) || 2000)),
-                }))
-              }
-            />
-            <p className="text-xs text-muted-foreground">
-              Hard cap to bound query cost. When hit, the UI shows a coverage warning.
-            </p>
-          </div>
-          <div className="md:col-span-3">
-            <Button size="sm" variant="ghost" onClick={() => setFormState(DEFAULT_SCORECARD_FORM_STATE)}>
-              Reset to defaults
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
       {error ? (
         <Alert variant="destructive">
           <AlertTitle>Scorecard request failed</AlertTitle>
@@ -268,7 +158,7 @@ export function ScorecardView({ config, analysisFilters }: ScorecardViewProps) {
         <Alert>
           <AlertTitle>Order scan capped</AlertTitle>
           <AlertDescription>
-            Reached the max orders scanned limit ({formState.maxOrders}). Narrow the date range or raise the cap for complete coverage.
+            Reached the max orders scanned limit ({filters.maxOrders}). Narrow the date range or raise the cap for complete coverage.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -281,7 +171,7 @@ export function ScorecardView({ config, analysisFilters }: ScorecardViewProps) {
             <SummaryStat label="Orders scanned" value={String(report.total_orders_considered)} />
             <SummaryStat label="Generated" value={new Date(report.generated_at).toLocaleString()} />
           </div>
-          <ScorecardTable config={config} report={report} cohort={formState.cohort} />
+          <ScorecardTable config={config} report={report} cohort={filters.cohort} />
         </>
       ) : (
         <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">

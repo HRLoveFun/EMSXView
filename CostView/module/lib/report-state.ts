@@ -1,10 +1,16 @@
 import { getHighestOrderSeverity } from './thresholds';
-import type { CostViewConfig, CostViewFilterFormState, TcaReport } from '../types';
+import type { CostViewConfig, TcaReport } from '../types';
+
+/** 客户端分页/异常过滤只关心这两个字段（统一筛选态的最小子集）。 */
+export interface ClientFilterSlice {
+  warningOnly: boolean;
+  limit: number;
+}
 
 export function applyCostViewClientFilters(
   report: TcaReport,
   config: CostViewConfig,
-  form: CostViewFilterFormState,
+  form: ClientFilterSlice,
 ): TcaReport {
   if (!form.warningOnly) return report;
 
@@ -53,7 +59,7 @@ function paginateCostViewReport(
 export function buildWarningOnlyPage(
   fullReport: TcaReport,
   config: CostViewConfig,
-  form: CostViewFilterFormState,
+  form: ClientFilterSlice,
   offset: number,
 ): TcaReport {
   const filteredReport = applyCostViewClientFilters(fullReport, config, form);

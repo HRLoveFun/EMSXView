@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { CredibilityBanner } from '../components/trader/CredibilityBanner';
 import { AnomalySummary } from '../components/trader/AnomalySummary';
 import { TraderReviewView } from '../components/trader/TraderReviewView';
+import { DEFAULT_UNIFIED_FILTERS } from '../lib/unified-filters';
 import type { TraderAnomalySummary, TraderProbeCheck } from '../types';
 
 vi.mock('../services/api', () => ({
@@ -156,7 +157,7 @@ describe('TraderReviewView × 异常摘要联动', () => {
     vi.mocked(fetchTraderOrderDetail).mockRejectedValue(new Error('detail not needed'));
     const user = userEvent.setup();
     const onNavigateTab = vi.fn();
-    render(<TraderReviewView onNavigateTab={onNavigateTab} />);
+    render(<TraderReviewView filters={DEFAULT_UNIFIED_FILTERS} onNavigateTab={onNavigateTab} />);
 
     await waitFor(() => expect(screen.getByText('我的异常订单')).toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: /查看全部/ }));
