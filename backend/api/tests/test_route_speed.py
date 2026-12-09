@@ -456,6 +456,36 @@ def test_compute_snapshot_first_observation_is_warming_up():
     assert row["flags"] == []
 
 
+def test_compute_snapshot_includes_raw_partfill_status():
+    """实盘 status 是 EMSX 原始串 PARTFILL（不是归一化的 PARTIAL）。"""
+    svc.reset_state()
+    at_10_30 = _utc(15, 30)
+    fake = FakeBloomberg(
+        [_route(status="PARTFILL")],
+        {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30))},
+        {"AAPL US Equity": 100.0},
+    )
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    assert len(snapshot["routes"]) == 1
+    assert snapshot["routes"][0]["status"] == "PARTFILL"
+
+
+def test_compute_snapshot_excludes_terminal_statuses():
+    svc.reset_state()
+    at_10_30 = _utc(15, 30)
+    fake = FakeBloomberg(
+        [
+            _route(id="1.1", status="CANCEL", filled=0, dayFill=0),
+            _route(id="2.1", status="ALLOCATED", filled=0, dayFill=0),
+        ],
+        {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30))},
+        {"AAPL US Equity": 100.0},
+    )
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    assert snapshot["routes"] == []
+    assert snapshot["summary"]["routes"] == 0
+
+
 # ---------------------------------------------------------------------------
 # 路由端点
 # ---------------------------------------------------------------------------

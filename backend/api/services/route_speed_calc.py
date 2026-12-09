@@ -36,9 +36,16 @@ ROUTE_SPEED_THRESHOLDS: dict[str, float] = {
     "min_elapsed_minutes": 1.0,
 }
 
-#: 视为“仍在执行”的路由状态
+#: 视为“仍在执行”的路由状态。
+#: 注意：订阅缓存中的 status 是 EMSX 原始串（`_merge_route_update` 强制写原始值），
+#: 实盘观测到的活跃值有 QUEUED / WORKING / PARTFILL；PARTIAL / PARTFILLED 为历史
+#: 归一化写法，一并保留。ALLOCATED / CANCEL / FILLED / REJECTED 均视为终态。
 ACTIVE_STATUSES = frozenset(
-    {"NEW", "WORKING", "PARTIAL", "PARTFILLED", "PENDING_CANCEL", "CXLPEND", "CXLRPRQ"}
+    {
+        "NEW", "QUEUED", "WORKING",
+        "PARTFILL", "PARTFILLED", "PARTIAL",
+        "PENDING_CANCEL", "CXLPEND", "CXL-PEND", "CXLRPRQ",
+    }
 )
 
 _SEVERITY_RANK = {"critical": 3, "warning": 2, "info": 1, "healthy": 0}
