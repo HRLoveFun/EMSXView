@@ -44,8 +44,8 @@ describe('UnifiedFilterPanel 冻结语义', () => {
     expect(screen.getByRole('button', { name: 'Broker' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '标的' })).toBeDisabled();
     // 适用字段仍可交互（时间范围与聚合粒度都是下拉）
-    expect(screen.getByRole('combobox', { name: '时间范围' })).toBeEnabled();
-    expect(screen.getByRole('combobox', { name: '聚合粒度' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '时间范围' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '聚合粒度' })).toBeEnabled();
   });
 
   it('冻结字段点击不触发 onChange（不能只靠视觉）', async () => {
@@ -85,40 +85,52 @@ describe('UnifiedFilterPanel 冻结语义', () => {
     expect(onChange).toHaveBeenCalledWith({ algos: ['VWAP'] });
   });
 
-  it('非自定义期间不渲染日期区间（不占版面、不留锁标）', () => {
+  it('非自定义期间下日期区间冻结（字段仍占位）', () => {
     renderPanel('report', { preset: 'day' });
-    expect(screen.queryByLabelText('起始日期')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('截止日期')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('起始日期')).toBeDisabled();
+    expect(screen.getByLabelText('截止日期')).toBeDisabled();
   });
 
-  it('切到自定义期间后日期区间出现且可编辑', () => {
+  it('切到自定义期间后日期区间可编辑', () => {
     renderPanel('report', { preset: 'custom', startDate: '2026-12-01', endDate: '2026-12-05' });
     expect(screen.getByLabelText('起始日期')).toBeEnabled();
     expect(screen.getByLabelText('截止日期')).toBeEnabled();
   });
 
-  it('Monitoring 只按预设取数：有时间范围下拉但不渲染日期区间', () => {
+  it('Monitoring 只按预设取数：日期区间冻结、时间范围可用', () => {
     renderPanel('monitoring');
 
-    expect(screen.getByRole('combobox', { name: '时间范围' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('起始日期')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '时间范围' })).toBeEnabled();
+    expect(screen.getByLabelText('起始日期')).toBeDisabled();
+    expect(screen.getByLabelText('截止日期')).toBeDisabled();
   });
 
-  it('不使用预设的页签不渲染时间范围下拉，只保留日期区间', () => {
+  it('不使用预设的页签：时间范围冻结、日期区间可用', () => {
     renderPanel('analysis');
 
-    expect(screen.queryByRole('combobox', { name: '时间范围' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '时间范围' })).toBeDisabled();
     expect(screen.getByLabelText('起始日期')).toBeEnabled();
     expect(screen.getByLabelText('截止日期')).toBeEnabled();
+  });
+
+  it('时间行字段集合跨页签一致（时间范围 / 日期区间 / 聚合粒度始终占位）', () => {
+    for (const tab of ['brief', 'analysis', 'trader', 'scorecard', 'evaluation', 'report', 'monitoring', 'configure'] as const) {
+      const { unmount } = renderPanel(tab);
+      expect(screen.getByRole('button', { name: '时间范围' })).toBeInTheDocument();
+      expect(screen.getByLabelText('起始日期')).toBeInTheDocument();
+      expect(screen.getByLabelText('截止日期')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '聚合粒度' })).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it('时间范围用下拉列表选择预设', async () => {
     const user = userEvent.setup();
     const { onChange } = renderPanel('report', { preset: 'day' });
 
-    await user.click(screen.getByRole('combobox', { name: '时间范围' }));
-    const options = await screen.findAllByRole('option');
-    expect(options.map((option) => option.textContent)).toEqual([
+    await user.click(screen.getByRole('button', { name: '时间范围' }));
+    // 枚举保序：已选置顶，其余按预设顺序（不是字典序）
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
       '最近数据日', '上周', '上月', '上季度', '去年', '自定义',
     ]);
 
@@ -130,7 +142,7 @@ describe('UnifiedFilterPanel 冻结语义', () => {
     const user = userEvent.setup();
     const { onChange } = renderPanel('monitoring', { granularity: 'day' });
 
-    await user.click(screen.getByRole('combobox', { name: '聚合粒度' }));
+    await user.click(screen.getByRole('button', { name: '聚合粒度' }));
     await user.click(await screen.findByRole('option', { name: '按周' }));
 
     expect(onChange).toHaveBeenCalledWith({ granularity: 'week' });
@@ -140,7 +152,7 @@ describe('UnifiedFilterPanel 冻结语义', () => {
     const user = userEvent.setup();
     const { onChange } = renderPanel('report', { preset: 'day' });
 
-    await user.click(screen.getByRole('combobox', { name: '时间范围' }));
+    await user.click(screen.getByRole('button', { name: '时间范围' }));
     await user.click(await screen.findByRole('option', { name: '自定义' }));
 
     const patch = onChange.mock.calls[0][0] as Partial<CostViewUnifiedFilters>;

@@ -26,6 +26,8 @@ interface SearchableSelectProps {
   ariaLabel?: string;
   /** 选项网格列数（2–4），用于 Broker / Exchange 等长列表 */
   columns?: number;
+  /** 保持传入顺序（枚举型选项，如时间范围预设），不按字典序重排 */
+  preserveOrder?: boolean;
   /** 是否在触发框下方展示已选 chip；关闭后由外层统一渲染「已选」摘要条 */
   showSelectedChips?: boolean;
   disabled?: boolean;
@@ -70,6 +72,7 @@ export function SearchableSelect({
   emptyLabel = '全部',
   ariaLabel,
   columns = 1,
+  preserveOrder = false,
   showSelectedChips = true,
   disabled = false,
   className,
@@ -82,26 +85,38 @@ export function SearchableSelect({
   /** 用值而不是下标记录键盘光标：列表按「已选/最近」重排后光标不会漂移到别的项 */
   const [cursorValue, setCursorValue] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>(() => (recentScope ? loadRecentValues(recentScope) : []));
+  /**
+   * 打开瞬间的排序快照：勾选状态实时更新，但列表项不因「已选置顶」重排
+   * —— 否则点选一项后整张列表位移，连续勾选时容易点错。
+   */
+  const [openRanking, setOpenRanking] = useState<{
+    selected: ReadonlySet<string>;
+    recent: ReadonlySet<string>;
+  } | null>(null);
 
   const selectedSet = useMemo(() => new Set(value), [value]);
   const recentSet = useMemo(() => new Set(recent), [recent]);
+  const rankingSelected = openRanking?.selected ?? selectedSet;
+  const rankingRecent = openRanking?.recent ?? recentSet;
   const filtered = useMemo(
     () => options.filter((option) => matchesKeywords(query, `${option} ${displayNames?.[option] ?? ''}`)),
     [options, query, displayNames],
   );
 
   const ordered = useMemo(() => {
-    const base = [...filtered].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    const base = preserveOrder
+      ? [...filtered]
+      : [...filtered].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
     if (query.trim()) return base;
-    const rank = (option: string) => (selectedSet.has(option) ? 0 : recentSet.has(option) ? 1 : 2);
+    const rank = (option: string) => (rankingSelected.has(option) ? 0 : rankingRecent.has(option) ? 1 : 2);
     return base.sort((a, b) => rank(a) - rank(b));
-  }, [filtered, query, selectedSet, recentSet]);
+  }, [filtered, query, rankingSelected, rankingRecent, preserveOrder]);
 
   const groups = useMemo<OptionGroup[]>(() => {
     if (query.trim()) return [{ key: 'match', label: `匹配 · ${ordered.length}`, options: ordered, start: 0 }];
-    const selected = ordered.filter((option) => selectedSet.has(option));
-    const recentOptions = ordered.filter((option) => !selectedSet.has(option) && recentSet.has(option));
-    const rest = ordered.filter((option) => !selectedSet.has(option) && !recentSet.has(option));
+    const selected = ordered.filter((option) => rankingSelected.has(option));
+    const recentOptions = ordered.filter((option) => !rankingSelected.has(option) && rankingRecent.has(option));
+    const rest = ordered.filter((option) => !rankingSelected.has(option) && !rankingRecent.has(option));
     let start = 0;
     return [
       { key: 'selected', label: `已选 · ${selected.length}`, options: selected },
@@ -114,7 +129,7 @@ export function SearchableSelect({
         start += group.options.length;
         return withStart;
       });
-  }, [ordered, query, selectedSet, recentSet]);
+  }, [ordered, query, rankingSelected, rankingRecent]);
 
   const visibleOptions = groups.flatMap((group) => group.options);
   const cursor = cursorValue ? visibleOptions.indexOf(cursorValue) : -1;
@@ -162,6 +177,8 @@ export function SearchableSelect({
       return;
     }
     setOpen(next);
+    // 打开时冻结当前分组顺序；关闭不清快照（避免退出动画期间列表重排闪烁），下次打开重新取
+    if (next) setOpenRanking({ selected: selectedSet, recent: recentSet });
     setQuery('');
     setCursorValue(null);
   }
@@ -253,11 +270,19 @@ export function SearchableSelect({
       >
         <span
           className={cn(
-            'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
-            selected ? 'border-primary bg-primary text-primary-foreground' : 'border-input',
+            'flex h-3.5 w-3.5 shrink-0 items-center justify-center border',
+            // 单选画圆点、多选画勾选框：一眼区分「替换」与「累加」
+            multiple ? 'rounded' : 'rounded-full',
+            selected
+              ? (multiple ? 'border-primary bg-primary text-primary-foreground' : 'border-primary')
+              : 'border-input',
           )}
         >
-          {selected ? <Check className="h-2.5 w-2.5" /> : null}
+          {selected ? (
+            multiple
+              ? <Check className="h-2.5 w-2.5" />
+              : <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+          ) : null}
         </span>
         <span className="min-w-0 flex-1 truncate">{displayValue(option, displayNames)}</span>
         {counts?.[option] != null ? (
@@ -307,6 +332,7 @@ export function SearchableSelect({
         <PopoverContent
           className={cn('p-2', panelWidth(columns))}
           align="start"
+          side="bottom"
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             inputRef.current?.focus();

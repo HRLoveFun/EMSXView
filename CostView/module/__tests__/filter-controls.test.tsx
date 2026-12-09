@@ -67,6 +67,25 @@ describe('SearchableSelect', () => {
     expect(onChange).toHaveBeenCalledWith(['Alice Chen']);
   });
 
+  it('多选：打开后选中某项，列表顺序不变（只更新勾选状态）', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const options = ['Alice Chen', 'Bob Li', 'Carol Wang'];
+    const { rerender } = render(
+      <SearchableSelect label="交易员" options={options} value={[]} onChange={onChange} />,
+    );
+
+    await user.click(screen.getByRole('button', { name: '交易员' }));
+    const before = screen.getAllByRole('option').map((option) => option.textContent);
+
+    await user.click(screen.getByRole('option', { name: 'Bob Li' }));
+    // 受控组件：父级把新值回写后，列表不应因「已选置顶」重排
+    rerender(<SearchableSelect label="交易员" options={options} value={['Bob Li']} onChange={onChange} />);
+
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(before);
+    expect(screen.getByRole('option', { name: 'Bob Li' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('多选不关闭，已选 chip 可单独移除', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

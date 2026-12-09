@@ -113,7 +113,9 @@ export function frozenReason(tab: CostViewModuleTab, key: FilterFieldKey): strin
   const label = FILTER_FIELD_META[key].label;
   if (tab === 'configure') return 'Configure 为配置页，不使用筛选条件';
   if (key === 'startDate' || key === 'endDate') {
-    return `选择「自定义」期间后才可编辑${label}`;
+    // Brief / Report 的日期由「自定义」期间接管；其余页签根本不按日期取数
+    if (tab === 'brief' || tab === 'report') return `选择「自定义」期间后才可编辑${label}`;
+    return `「${TAB_LABELS[tab]}」不使用日期区间筛选`;
   }
   return `「${TAB_LABELS[tab]}」不使用${label}筛选`;
 }

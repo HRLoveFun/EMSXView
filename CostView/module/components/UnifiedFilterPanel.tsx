@@ -4,13 +4,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { cn } from '@shared/lib/utils';
 import {
   FILTER_FIELD_META,
@@ -57,6 +50,13 @@ const GRANULARITY_OPTIONS: Array<SegmentedOption<'day' | 'week' | 'month'>> = [
   { value: 'month', label: '按月' },
 ];
 
+/** 聚合粒度的显示名（下拉复用统一的中文标签） */
+const GRANULARITY_LABELS: Record<string, string> = Object.fromEntries(
+  GRANULARITY_OPTIONS.map((option) => [option.value, option.label]),
+);
+
+const GRANULARITY_VALUES = GRANULARITY_OPTIONS.map((option) => option.value);
+
 const SIDE_OPTIONS: Array<SegmentedOption<string>> = [
   { value: 'BUY', label: '买入' },
   { value: 'SELL', label: '卖出' },
@@ -98,9 +98,9 @@ interface UnifiedFilterPanelProps {
  * 不适用的**维度字段**视觉冻结（置灰 + 锁标 + 原因提示）且**实际不可输入**
  * —— 控件 disabled + 回调短路 + 模块级写入守卫，三重保证。
  *
- * 时间范围是唯一例外：不在当前页签消费时整组不渲染（下拉 + 日期区间），
- * 日期区间只在「本页用日期取数且当前处于自定义区间」时出现 —— 被预设接管
- * 的两个输入框常驻只会占据版面并给出两个锁标，不如让「自定义」一键展开。
+ * 时间行同样是固定模板：时间范围 / 日期区间 / 聚合粒度三格始终占位，
+ * 不适用的按能力矩阵冻结（日期区间在非「自定义」期间下也冻结），保证同一块
+ * 面板在任何子模块上看到的字段集合一致，只有可用性随页签变化。
  */
 export function UnifiedFilterPanel({
   activeTab,
@@ -141,26 +141,25 @@ export function UnifiedFilterPanel({
   }));
 
   const today = localToday();
-  // 期间只在消费预设的页签出现；日期区间只在真正用日期取数时出现
-  const showPreset = presetOptions.length > 0;
-  const showDateRange = applicable.startDate || applicable.endDate;
-  const showGranularity = applicable.granularity;
+  // 共用模板：三个时间字段在所有页签占同一位置，不适用的按能力矩阵冻结（置灰 + 锁标），
+  // 而不是按页签增减字段——否则同一块面板在不同子模块上「少一行 / 少两格」。
+  const dateEditable = applicable.startDate || applicable.endDate;
+  const rangeRequired = filters.preset === 'custom' && dateEditable;
+  const presetsEmpty = presetOptions.length === 0;
   // 跨页签遗留的预设（如 Brief 的 today 落到 Report）不显示为已选，避免下拉空文本
   const presetValue = presetOptions.some((option) => option.value === filters.preset)
     ? filters.preset
     : '';
-  const rangeRequired = filters.preset === 'custom';
-  const rangeError = !showDateRange
+  const rangeError = !dateEditable
     ? null
     : filters.startDate && filters.endDate && filters.startDate > filters.endDate
       ? '起始日期不能晚于截止日期'
       : rangeRequired && (!filters.startDate || !filters.endDate)
         ? '请同时选择起始与截止日期'
         : null;
-  const rangeHint = showDateRange && !rangeRequired && !filters.startDate && !filters.endDate
+  const rangeHint = dateEditable && !rangeRequired && !filters.startDate && !filters.endDate
     ? '留空表示不限日期'
     : null;
-  const showTimeRow = showPreset || showDateRange || showGranularity;
 
   /** 切到「自定义」时补齐可查询区间：空区间会让 Brief 不发请求、Report 静默回落最近数据日 */
   const changePreset = (value: FilterPeriodPreset) => {
@@ -208,74 +207,56 @@ export function UnifiedFilterPanel({
           </div>
         </div>
 
-        {/* ── 时间范围：下拉选预设，选「自定义」后在右侧展开日期区间 ── */}
-        {showTimeRow ? (
-          <div className="flex flex-wrap items-start gap-3">
-            {showPreset ? (
-              <FrozenField fieldKey="preset" applicable={applicable.preset} activeTab={activeTab}>
-                <div className="space-y-1">
-                  <span id="filter-time-range-label" className="text-xs text-muted-foreground">
-                    时间范围
-                  </span>
-                  <Select
-                    value={presetValue}
-                    disabled={!applicable.preset}
-                    onValueChange={(value) => changePreset(value as FilterPeriodPreset)}
-                  >
-                    <SelectTrigger
-                      aria-labelledby="filter-time-range-label"
-                      className="h-9 w-44 text-xs"
-                    >
-                      <SelectValue placeholder="选择时间范围" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {presetOptions.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </FrozenField>
-            ) : null}
-            {showDateRange ? (
-              <DateRangeField
-                startValue={filters.startDate}
-                endValue={filters.endDate}
-                max={today}
-                error={rangeError}
-                hint={rangeHint}
-                onChange={changeRange}
-              />
-            ) : null}
-            {showGranularity ? (
-              <div className="space-y-1">
-                <span id="filter-granularity-label" className="text-xs text-muted-foreground">
-                  聚合粒度
-                </span>
-                <Select
-                  value={filters.granularity}
-                  onValueChange={(value) => update({ granularity: value as 'day' | 'week' | 'month' })}
-                >
-                  <SelectTrigger
-                    aria-labelledby="filter-granularity-label"
-                    className="h-9 w-32 text-xs"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {GRANULARITY_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        {/* ── 时间范围：共用模板固定三格，按能力冻结；选「自定义」后日期区间可编辑 ── */}
+        <div className="flex flex-wrap items-start gap-3">
+          <FrozenField fieldKey="preset" applicable={applicable.preset} activeTab={activeTab}>
+            <SearchableSelect
+              label="时间范围"
+              className="w-44"
+              options={presetOptions.map((option) => option.value)}
+              displayNames={PRESET_LABELS}
+              value={presetValue ? [presetValue] : []}
+              multiple={false}
+              preserveOrder
+              disabled={!applicable.preset}
+              placeholder="搜索时间范围…"
+              emptyLabel={presetsEmpty ? '不使用预设' : '选择时间范围'}
+              onChange={(values) => {
+                const [next] = values;
+                if (next) changePreset(next as FilterPeriodPreset);
+              }}
+            />
+          </FrozenField>
+          <FrozenField fieldKey="startDate" applicable={dateEditable} activeTab={activeTab}>
+            <DateRangeField
+              startValue={filters.startDate}
+              endValue={filters.endDate}
+              max={today}
+              disabled={!dateEditable}
+              error={rangeError}
+              hint={rangeHint}
+              onChange={changeRange}
+            />
+          </FrozenField>
+          <FrozenField fieldKey="granularity" applicable={applicable.granularity} activeTab={activeTab}>
+            <SearchableSelect
+              label="聚合粒度"
+              className="w-36"
+              options={GRANULARITY_VALUES}
+              displayNames={GRANULARITY_LABELS}
+              value={[filters.granularity]}
+              multiple={false}
+              preserveOrder
+              disabled={!applicable.granularity}
+              placeholder="搜索聚合粒度…"
+              emptyLabel="按日"
+              onChange={(values) => {
+                const [next] = values;
+                if (next) update({ granularity: next as 'day' | 'week' | 'month' });
+              }}
+            />
+          </FrozenField>
+        </div>
 
         {/* ── 维度筛选（同一字段跨子模块逻辑与可选值统一） ── */}
         <div className="grid grid-cols-2 items-end gap-3 border-t border-muted pt-3 md:grid-cols-4 xl:grid-cols-7">
