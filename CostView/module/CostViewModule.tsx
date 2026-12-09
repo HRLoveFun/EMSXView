@@ -218,8 +218,9 @@ export default function CostViewModule() {
 
   const handleResetFilters = useCallback(() => {
     setFilters(DEFAULT_UNIFIED_FILTERS);
-    void fetchReport(DEFAULT_UNIFIED_FILTERS, 0);
-  }, [fetchReport]);
+    // Analysis 是唯一手动查询页；其余子模块的查询键由统一筛选态派生，重置后自动取数
+    if (activeTab === 'analysis') void fetchReport(DEFAULT_UNIFIED_FILTERS, 0);
+  }, [activeTab, fetchReport]);
 
   const handlePageChange = useCallback((offset: number) => {
     void fetchReport(filters, offset);

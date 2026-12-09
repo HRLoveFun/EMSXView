@@ -209,14 +209,23 @@ describe('ExecutionBriefView', () => {
     expect(mockFetchBrief).not.toHaveBeenCalled();
   });
 
-  it('参数未变时点击生成简报仍会重新取数', async () => {
+  it('参数未变时点击刷新仍会重新取数', async () => {
     renderView();
     await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
     const callsBefore = mockFetchBrief.mock.calls.length;
 
-    fireEvent.click(screen.getByRole('button', { name: '生成简报' }));
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
 
     await waitFor(() => expect(mockFetchBrief.mock.calls.length).toBe(callsBefore + 1));
+  });
+
+  it('页面只保留一个手动操作入口：包头「刷新」', async () => {
+    renderView();
+    await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
+
+    expect(screen.getByRole('button', { name: '刷新' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '生成简报' })).not.toBeInTheDocument();
+    expect(screen.getByText(/筛选条件变更后自动重新生成/)).toBeInTheDocument();
   });
 });
 
@@ -296,7 +305,7 @@ describe('ExecutionBriefView 自动刷新', () => {
 
       expect(mockFetchFreshness.mock.calls.length).toBe(freshnessCalls);
       expect(mockFetchBrief.mock.calls.length).toBe(briefCalls);
-      expect(screen.getByText('已关闭')).toBeInTheDocument();
+      expect(screen.getByText(/已关闭/)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }

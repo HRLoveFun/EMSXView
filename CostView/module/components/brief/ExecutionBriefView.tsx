@@ -65,6 +65,12 @@ const FRESHNESS_TONES: Record<TcaDataFreshness['status'], string> = {
   fail: 'text-red-600',
 };
 
+const FRESHNESS_DOTS: Record<TcaDataFreshness['status'], string> = {
+  ok: 'bg-emerald-500',
+  warn: 'bg-amber-500',
+  fail: 'bg-red-500',
+};
+
 const REFRESH_OPTIONS = [
   { value: '60000', label: '1 分钟' },
   { value: '300000', label: '5 分钟' },
@@ -228,74 +234,91 @@ export function ExecutionBriefView({
     <div className="space-y-4">
       <Card>
         <CardContent className="space-y-3 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <FileText className="h-4 w-4" />
                 执行简报
               </div>
-              <div className="mt-1 text-xs text-muted-foreground">
-                订单级执行摘要：概览、完成、成本、重点订单与数据缺口。期间可选当天 / 上一交易日 / 最近数据日 / 每周 / 每月 / 每季 / 每年或自定义区间。
-              </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">数据新鲜度</span>
+              <p className="mt-1 text-xs text-muted-foreground">
+                订单级执行摘要：概览、完成、成本、重点订单与数据缺口；筛选条件变更后自动重新生成。
+              </p>
+            </div>
+            <Button
+              className="shrink-0"
+              onClick={brief.reload}
+              disabled={!data && loading}
+              title="按当前筛选条件重新生成简报"
+            >
+              <RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              刷新
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-start gap-x-8 gap-y-3 border-t pt-3">
+            <div className="space-y-1">
+              <div className="text-xs text-muted-foreground">数据新鲜度</div>
+              <div className="flex h-[30px] flex-wrap items-center gap-2 text-xs">
                 {freshness.isLoading && !freshness.data ? (
                   <span>加载中…</span>
                 ) : freshness.error || !freshness.data ? (
                   <span className="text-amber-600">不可用</span>
                 ) : (
                   <>
-                    <span className={FRESHNESS_TONES[freshness.data.status]}>
+                    <span className={`inline-block h-2 w-2 rounded-full ${FRESHNESS_DOTS[freshness.data.status]}`} />
+                    <span className={`font-medium ${FRESHNESS_TONES[freshness.data.status]}`}>
                       {FRESHNESS_LABELS[freshness.data.status]}
                     </span>
-                    <span>最新 {formatFreshnessDate(freshness.data.latest_date)}</span>
-                    <span>滞后 {freshness.data.lag_business_days ?? '—'} 个交易日</span>
-                    <span>· 检查于 {formatClock(freshness.data.checked_at)}</span>
+                    <span className="text-muted-foreground">最新 {formatFreshnessDate(freshness.data.latest_date)}</span>
+                    <span className="text-muted-foreground">滞后 {freshness.data.lag_business_days ?? '—'} 个交易日</span>
                   </>
                 )}
-                <span className="mx-1 text-border">|</span>
-                <span className="font-medium text-foreground">口径</span>
-                <SegmentedField
-                  ariaLabel="简报数据口径"
-                  options={[
-                    { value: 'auto', label: '自动' },
-                    { value: 'formal', label: '正式' },
-                    {
-                      value: 'intraday',
-                      label: '当日临时',
-                      disabled: !intradayAvailable || !singleDayDraft,
-                    },
-                  ]}
-                  value={effectiveSourceMode}
-                  onChange={(value) => changeSource(
-                    Array.isArray(value) ? value[0] : value,
-                  )}
-                />
-                {!singleDayDraft ? (
-                  <span>（区间期间仅正式）</span>
-                ) : !intradayAvailable ? (
-                  <span>（盘中库不可用）</span>
-                ) : null}
-                <span className="mx-1 text-border">|</span>
-                <span className="font-medium text-foreground">自动检查</span>
-                <SegmentedField
-                  ariaLabel="简报自动刷新间隔"
-                  options={REFRESH_OPTIONS}
-                  value={String(refreshMs)}
-                  onChange={changeRefresh}
-                />
-                <span>
-                  {refreshMs > 0
-                    ? `每 ${refreshMs / 60000} 分钟 · 最近 ${formatClock(lastTickAt ?? freshness.data?.checked_at ?? null)} · ${PROBE_LABELS[probeStatus]}`
-                    : '已关闭'}
-                </span>
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                {freshness.data ? `检查于 ${formatClock(freshness.data.checked_at)}` : '尚未检查'}
               </div>
             </div>
-            <div className="flex flex-col items-end gap-1">
-              <Button onClick={brief.reload} disabled={!data && loading}>
-                <RefreshCw className={`mr-2 h-4 w-4 ${brief.isLoading ? 'animate-spin' : ''}`} />
-                生成简报
-              </Button>
+
+            <div className="space-y-1">
+              <div className="text-xs text-muted-foreground">数据口径</div>
+              <SegmentedField
+                ariaLabel="简报数据口径"
+                options={[
+                  { value: 'auto', label: '自动' },
+                  { value: 'formal', label: '正式' },
+                  {
+                    value: 'intraday',
+                    label: '当日临时',
+                    disabled: !intradayAvailable || !singleDayDraft,
+                  },
+                ]}
+                value={effectiveSourceMode}
+                onChange={(value) => changeSource(
+                  Array.isArray(value) ? value[0] : value,
+                )}
+              />
+              <div className="text-[11px] text-muted-foreground">
+                {!singleDayDraft
+                  ? '区间期间仅正式口径'
+                  : !intradayAvailable
+                    ? '盘中库不可用，仅正式口径'
+                    : '单日可按当日临时口径查看'}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-xs text-muted-foreground">自动检查</div>
+              <SegmentedField
+                ariaLabel="简报自动刷新间隔"
+                options={REFRESH_OPTIONS}
+                value={String(refreshMs)}
+                onChange={changeRefresh}
+              />
+              <div className="text-[11px] text-muted-foreground">
+                {refreshMs > 0
+                  ? `每 ${refreshMs / 60000} 分钟 · 最近 ${formatClock(lastTickAt ?? freshness.data?.checked_at ?? null)} · ${PROBE_LABELS[probeStatus]}`
+                  : '已关闭 · 需手动刷新'}
+              </div>
             </div>
           </div>
         </CardContent>

@@ -118,19 +118,32 @@ export function frozenReason(tab: CostViewModuleTab, key: FilterFieldKey): strin
   return `「${TAB_LABELS[tab]}」不使用${label}筛选`;
 }
 
-/** 变更即生效的子模块（其余子模块需点「应用」才重新取数）。 */
-export function isImmediateTab(tab: CostViewModuleTab): boolean {
-  return tab === 'trader' || tab === 'monitoring';
+/**
+ * 筛选生效方式（唯一判定，面板与视图都只读这一份）：
+ * - `immediate`：改完即按新条件取数（Brief / Report / Trader / Monitoring / Evaluation）；
+ * - `panel`：由共用面板的按钮触发（Analysis 是唯一手动查询页）；
+ * - `view`：在视图内手动计算（Scorecard 的「计算评分卡」）；
+ * - `none`：本页不使用筛选（Configure）。
+ */
+export type FilterApplyMode = 'immediate' | 'panel' | 'view' | 'none';
+
+/** 逐子模块登记（Record 保证新增页签时必须补一行，不会默默落到默认分支）。 */
+const APPLY_MODES: Record<CostViewModuleTab, FilterApplyMode> = {
+  brief: 'immediate',
+  analysis: 'panel',
+  trader: 'immediate',
+  scorecard: 'view',
+  evaluation: 'immediate',
+  report: 'immediate',
+  monitoring: 'immediate',
+  configure: 'none',
+};
+
+export function filterApplyMode(tab: CostViewModuleTab): FilterApplyMode {
+  return APPLY_MODES[tab];
 }
 
-/** 各子模块主操作按钮文案。 */
-export const APPLY_LABELS: Record<CostViewModuleTab, string> = {
-  brief: '生成简报',
-  analysis: 'Analyze',
-  trader: '刷新',
-  scorecard: '计算评分卡',
-  evaluation: '重新评估',
-  report: '生成报告',
-  monitoring: '刷新',
-  configure: '应用',
-};
+/** 面板主操作按钮文案；null = 面板不放主操作，避免与视图内按钮或自动取数重复。 */
+export function panelActionLabel(tab: CostViewModuleTab): string | null {
+  return filterApplyMode(tab) === 'panel' ? 'Analyze' : null;
+}

@@ -6,13 +6,14 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@shared/lib/utils';
 import {
-  APPLY_LABELS,
   FILTER_FIELD_META,
   TAB_LABELS,
+  filterApplyMode,
   frozenReason,
   isFieldApplicable,
-  isImmediateTab,
+  panelActionLabel,
   presetOptionsFor,
+  type FilterApplyMode,
 } from '../lib/filter-capabilities';
 import { parseSort } from '../lib/unified-filters';
 import type {
@@ -57,6 +58,14 @@ const SORT_KEY_OPTIONS: Array<SegmentedOption<string>> = [
   { value: 'notional', label: '金额' },
   { value: 'route_count', label: '路由数' },
 ];
+
+/** 各生效方式在面板标题旁的提示。 */
+const APPLY_HINTS: Record<FilterApplyMode, string> = {
+  immediate: '变更即生效',
+  panel: '点击 Analyze 后生效',
+  view: '修改后在页内手动计算',
+  none: '本页不使用筛选条件',
+};
 
 interface UnifiedFilterPanelProps {
   activeTab: CostViewModuleTab;
@@ -113,6 +122,9 @@ export function UnifiedFilterPanel({
   const sort = parseSort(filters.sort);
   const setSort = (key: string, dir: 'asc' | 'desc') => update({ sort: `${key}:${dir}` });
 
+  const applyMode = filterApplyMode(activeTab);
+  const actionLabel = panelActionLabel(activeTab);
+
   return (
     <Card>
       <CardContent className="space-y-3 p-4">
@@ -120,19 +132,22 @@ export function UnifiedFilterPanel({
           <div className="text-sm font-semibold">
             筛选条件
             <span className="ml-2 text-xs font-normal text-muted-foreground">
-              当前子模块：{TAB_LABELS[activeTab]}
-              {isImmediateTab(activeTab) ? '（变更即生效）' : '（点击应用后生效）'}
+              当前子模块：{TAB_LABELS[activeTab]}（{APPLY_HINTS[applyMode]}）
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={onReset}>
-              <RotateCcw className="mr-1 h-3.5 w-3.5" />
-              清空筛选
-            </Button>
-            <Button size="sm" onClick={onApply} disabled={isLoading}>
-              <RefreshCw className={cn('mr-1 h-3.5 w-3.5', isLoading && 'animate-spin')} />
-              {APPLY_LABELS[activeTab]}
-            </Button>
+            {applyMode !== 'none' && (
+              <Button variant="outline" size="sm" onClick={onReset}>
+                <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                清空筛选
+              </Button>
+            )}
+            {actionLabel && (
+              <Button size="sm" onClick={onApply} disabled={isLoading}>
+                <RefreshCw className={cn('mr-1 h-3.5 w-3.5', isLoading && 'animate-spin')} />
+                {actionLabel}
+              </Button>
+            )}
           </div>
         </div>
 

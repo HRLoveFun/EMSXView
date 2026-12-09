@@ -11,8 +11,8 @@ import {
   toTraderQuery,
 } from '../lib/unified-filters';
 import {
+  filterApplyMode,
   isFieldApplicable,
-  isImmediateTab,
   isMultiValueField,
   presetOptionsFor,
 } from '../lib/filter-capabilities';
@@ -80,11 +80,14 @@ describe('筛选能力矩阵', () => {
     expect(presetOptionsFor('analysis')).toEqual([]);
   });
 
-  it('Trader / Monitoring 变更即生效，其余需点应用', () => {
-    expect(isImmediateTab('trader')).toBe(true);
-    expect(isImmediateTab('monitoring')).toBe(true);
-    expect(isImmediateTab('brief')).toBe(false);
-    expect(isImmediateTab('analysis')).toBe(false);
+  it('筛选生效方式收敛：仅 Analysis 走面板按钮，Brief 等改完即生效', () => {
+    // Brief 的查询键直接由统一筛选态派生，面板再放「生成简报」只会重复且无实际动作
+    for (const tab of ['brief', 'report', 'trader', 'monitoring', 'evaluation'] as const) {
+      expect(filterApplyMode(tab)).toBe('immediate');
+    }
+    expect(filterApplyMode('analysis')).toBe('panel');
+    expect(filterApplyMode('scorecard')).toBe('view');
+    expect(filterApplyMode('configure')).toBe('none');
   });
 });
 

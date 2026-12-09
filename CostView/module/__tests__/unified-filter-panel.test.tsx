@@ -135,4 +135,19 @@ describe('UnifiedFilterPanel 操作', () => {
     await user.click(screen.getByRole('button', { name: '清空筛选' }));
     expect(onReset).toHaveBeenCalled();
   });
+
+  it('Brief 变更即生效：面板不再提供重复的「生成简报」按钮', () => {
+    renderPanel('brief');
+
+    expect(screen.getByText(/变更即生效/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '生成简报' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Analyze' })).not.toBeInTheDocument();
+  });
+
+  it('Scorecard 在页内计算：面板不再提供重复的主操作按钮', () => {
+    renderPanel('scorecard');
+
+    expect(screen.getByText(/页内手动计算/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '计算评分卡' })).not.toBeInTheDocument();
+  });
 });
