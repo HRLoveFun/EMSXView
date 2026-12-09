@@ -4,7 +4,7 @@ import { apiFetch } from '@shared/services/http-client';
 import { applyServerThresholds, hasSavedConditions, loadConditions, saveConditions, matchesAnyCondition, type MonitorConditions } from '@execution/lib/monitor-conditions';
 import type { Order, OrderFilters } from '@execution/types';
 
-export type ExecutionViewTab = 'monitor' | 'trade' | 'route-engine' | 'settings';
+export type ExecutionViewTab = 'monitor' | 'speed' | 'trade' | 'route-engine' | 'settings';
 
 interface UseExecutionStateParams {
   effectiveOrders: Order[];

@@ -302,6 +302,14 @@ export function getAuthHeaders(): HeadersInit {
 
 开关 `EMSXVIEW_SHADOW_RUN_ENABLED` 默认关闭；关闭时无记录、无副作用。
 
+### 5.11 Execution Monitoring Router (`🔒`)
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/execution/route-speed?family=vwap&include_all=false` | 活跃路由的实时执行速度快照（232）：区间参与率 vs vol cap、成交速度/进度、成交均价 vs 区间 VWAP 偏离；`family` 取 `ALGO_FAMILIES`（默认 `vwap`），`include_all=true` 忽略族过滤 |
+
+响应 `data`：`{as_of, family, include_all, thresholds{version,...}, summary{routes,evaluated,flagged,critical,warning,unavailable}, routes[]}`。每条路由含 `interval_participation`、`cap_ratio`、`speed_ratio`、`ahead_pp`、`vwap_dev_bps`、`flags[]`、`data_status{baseline,quote,vwap,volume,cap,schedule,window}`；不可得指标为 `null`，原因在 `data_status` 中标注（不插值、不猜数）。只读：不触发 Bloomberg 连接、不等待 INIT_PAINT。
+
 ---
 
 ## 6. WebSocket 实时流

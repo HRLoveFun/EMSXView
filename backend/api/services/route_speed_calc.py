@@ -1,0 +1,478 @@
+"""Route 级实时执行速度计算（232）——纯函数，零 IO。
+
+口径（全部来自实时订阅缓存，不依赖盘后 fills/bar）：
+
+- 区间市场量 = 当前累计成交量 − 基线累计成交量；
+- 区间 VWAP = (当前累计 VWAP×量 − 基线累计 VWAP×量) ÷ 区间量；
+- 区间参与率 = 路由成交增量 ÷ 区间市场量；
+- 日累计参与率 = dayFill ÷ 当日累计市场量（区间参与率的下界，仅下界已超 cap 才告警）；
+- 价格偏离按方向取不利符号：BUY 买高为正、SELL 卖低为正。
+
+任何不可得指标一律 None + ``data_status`` 标注原因，不插值、不猜数。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Callable, Mapping, Optional
+
+from platform_data.contracts.algo_taxonomy import classify_algo
+
+#: 阈值版本（变更即升版；随响应下发）
+ROUTE_SPEED_THRESHOLDS_VERSION = "route-speed-v1"
+
+#: 判定阈值（v1 为服务端常量，不做前端编辑）
+ROUTE_SPEED_THRESHOLDS: dict[str, float] = {
+    "participation_warn_ratio": 1.0,
+    "participation_critical_ratio": 1.25,
+    "speed_warn_ratio": 2.0,
+    "speed_critical_ratio": 3.0,
+    "ahead_warn_pp": 20.0,
+    "ahead_critical_pp": 35.0,
+    "vwap_dev_warn_bps": 10.0,
+    "vwap_dev_critical_bps": 25.0,
+    "min_elapsed_minutes": 1.0,
+}
+
+#: 视为“仍在执行”的路由状态
+ACTIVE_STATUSES = frozenset(
+    {"NEW", "WORKING", "PARTIAL", "PARTFILLED", "PENDING_CANCEL", "CXLPEND", "CXLRPRQ"}
+)
+
+_SEVERITY_RANK = {"critical": 3, "warning": 2, "info": 1, "healthy": 0}
+
+
+@dataclass(frozen=True)
+class QuoteSample:
+    """某时刻的行情累计量/累计 VWAP 采样。"""
+
+    epoch: float
+    cum_volume: Optional[float]
+    cum_vwap: Optional[float]
+
+
+@dataclass(frozen=True)
+class Baseline:
+    """路由的区间起点（累计量/VWAP 与路由成交量的快照）。"""
+
+    epoch: float
+    cum_volume: Optional[float]
+    cum_vwap: Optional[float]
+    filled: float
+    basis: str  # since_route_start | since_first_sample
+
+
+@dataclass(frozen=True)
+class IntervalMarket:
+    """区间市场量/VWAP；status: ok | no_volume | no_vwap | no_quote | stale。"""
+
+    volume: Optional[float]
+    vwap: Optional[float]
+    status: str
+
+
+# ---------------------------------------------------------------------------
+# 解析
+# ---------------------------------------------------------------------------
+
+def to_number(value: Any) -> Optional[float]:
+    """数值化；None/非数值/NaN/Inf 一律 None。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def _compact_seconds(text: Any) -> Optional[int]:
+    """紧凑时间（HHMMSS / HMMSS / HHMM）→ 当日秒数；非法返回 None。"""
+    digits = re.sub(r"\D", "", str(text or ""))
+    if len(digits) == 6:
+        hour, minute, second = int(digits[:2]), int(digits[2:4]), int(digits[4:])
+    elif len(digits) == 5:
+        hour, minute, second = int(digits[:1]), int(digits[1:3]), int(digits[3:])
+    elif len(digits) == 4:
+        hour, minute, second = int(digits[:2]), int(digits[2:]), 0
+    else:
+        return None
+    if not (0 <= hour < 24 and 0 <= minute < 60 and 0 <= second < 60):
+        return None
+    return hour * 3600 + minute * 60 + second
+
+
+def _hms_seconds(text: Any) -> Optional[int]:
+    """``HH:MM`` / ``HH:MM:SS`` → 当日秒数；非法返回 None。"""
+    parts = str(text or "").strip().split(":")
+    if len(parts) not in (2, 3):
+        return None
+    try:
+        hour, minute = int(parts[0]), int(parts[1])
+        second = int(parts[2]) if len(parts) == 3 else 0
+    except ValueError:
+        return None
+    if not (0 <= hour < 24 and 0 <= minute < 60 and 0 <= second < 60):
+        return None
+    return hour * 3600 + minute * 60 + second
+
+
+def _at_seconds(now_local: datetime, seconds: int) -> datetime:
+    """在 ``now_local`` 当天拼出指定秒数的时刻（naive，交易所本地）。"""
+    return now_local.replace(
+        hour=seconds // 3600,
+        minute=(seconds % 3600) // 60,
+        second=seconds % 60,
+        microsecond=0,
+    )
+
+
+def _route_date_matches(route: Mapping[str, Any], now_local: datetime) -> bool:
+    """创建日期与当前交易所日期同日；日期缺失视为通过，非法日期视为不通过。"""
+    date_text = str(route.get("routeCreateDate") or "").strip()
+    if not (len(date_text) == 8 and date_text.isdigit()):
+        return True
+    try:
+        created = datetime.strptime(date_text, "%Y%m%d").date()
+    except ValueError:
+        return False
+    return created == now_local.date()
+
+
+def _created_at(route: Mapping[str, Any], now_local: datetime) -> Optional[datetime]:
+    seconds = _compact_seconds(route.get("routeCreateTime"))
+    return _at_seconds(now_local, seconds) if seconds is not None else None
+
+
+def _strategy_start_at(route: Mapping[str, Any], now_local: datetime) -> Optional[datetime]:
+    seconds = _hms_seconds(route.get("strategyStartTime"))
+    if seconds is None:
+        return None
+    candidate = _at_seconds(now_local, seconds)
+    return candidate if candidate <= now_local else None
+
+
+def parse_route_start(route: Mapping[str, Any], now_local: datetime) -> Optional[datetime]:
+    """路由起始时刻（交易所本地 naive）。
+
+    取 ``routeCreateTime`` 与 ``strategyStartTime`` 中较晚且不晚于当前时刻者；
+    创建日期与 ``now_local`` 不同日（跨日遗留路由）或时间格式非法 → None。
+    """
+    if not _route_date_matches(route, now_local):
+        return None
+    start = _created_at(route, now_local)
+    strategy = _strategy_start_at(route, now_local)
+    if strategy is not None and (start is None or strategy > start):
+        start = strategy
+    return start
+
+
+def planned_minutes(route: Mapping[str, Any]) -> Optional[float]:
+    """策略计划时长（分钟）；窗口缺失或 end ≤ start → None。"""
+    start = _hms_seconds(route.get("strategyStartTime"))
+    end = _hms_seconds(route.get("strategyEndTime"))
+    if start is None or end is None or end <= start:
+        return None
+    return (end - start) / 60.0
+
+
+# ---------------------------------------------------------------------------
+# 区间市场
+# ---------------------------------------------------------------------------
+
+def derive_interval_market(base: QuoteSample, now: QuoteSample) -> IntervalMarket:
+    """累计量/VWAP 差分 → 区间量/VWAP（不可得时显式标原因）。"""
+    if base.cum_volume is None or now.cum_volume is None:
+        return IntervalMarket(None, None, "no_volume")
+    volume = now.cum_volume - base.cum_volume
+    if volume <= 0:
+        return IntervalMarket(None, None, "no_volume")
+    if base.cum_vwap is None or now.cum_vwap is None:
+        return IntervalMarket(volume, None, "no_vwap")
+    value = now.cum_vwap * now.cum_volume - base.cum_vwap * base.cum_volume
+    vwap = value / volume
+    if vwap <= 0:
+        return IntervalMarket(volume, None, "no_vwap")
+    return IntervalMarket(volume, round(vwap, 6), "ok")
+
+
+# ---------------------------------------------------------------------------
+# 行装配
+# ---------------------------------------------------------------------------
+
+def _identity(route: Mapping[str, Any]) -> dict:
+    sequence, route_id = route.get("sequence"), route.get("routeId")
+    broker = route.get("broker") or ""
+    return {
+        "route_key": str(route.get("id") or f"{sequence}.{route_id}"),
+        "sequence": sequence,
+        "route_id": route_id,
+        "ticker": route.get("ticker") or "",
+        "side": (route.get("side") or "").upper(),
+        "broker": broker,
+        "algo_family": classify_algo(broker, route.get("strategyType")),
+        "strategy_type": route.get("strategyType") or "",
+        "status": route.get("status") or "",
+        "currency": route.get("currency") or "",
+        "exchange": route.get("exchange") or "",
+    }
+
+
+def _vol_cap(route: Mapping[str, Any]) -> tuple[Optional[float], str]:
+    """vol cap（小数）与来源：优先 PartRate1，其次 PartRate2，缺失即 None。"""
+    for field, source in (("strategyPartRate1", "route_part_rate1"),
+                          ("strategyPartRate2", "route_part_rate2")):
+        rate = to_number(route.get(field))
+        if rate is not None and rate > 0:
+            return rate / 100.0, source
+    return None, "missing"
+
+
+def _quantities(route: Mapping[str, Any]) -> dict:
+    amount = max(0.0, to_number(route.get("amount")) or 0.0)
+    filled = max(0.0, to_number(route.get("filled")) or 0.0)
+    day_fill = to_number(route.get("dayFill"))
+    if day_fill is None or day_fill < 0:
+        day_fill = filled
+    avg_price = to_number(route.get("avgPrice"))
+    if avg_price is None:
+        avg_price = to_number(route.get("dayAvgPrice"))
+    last_shares = max(0.0, to_number(route.get("lastShares")) or 0.0)
+    return {
+        "amount": amount,
+        "filled": filled,
+        "day_fill": day_fill,
+        "avg_price": avg_price,
+        "last_shares": last_shares,
+        "fill_pct": (filled / amount * 100.0) if amount > 0 else None,
+        "last_fill_ratio": (last_shares / amount) if amount > 0 else None,
+    }
+
+
+def _observed_delta(qty: dict, baseline: Optional[Baseline]) -> Optional[float]:
+    """观测窗口内的路由成交增量；无基线 → None。"""
+    return (qty["filled"] - baseline.filled) if baseline is not None else None
+
+
+def _participation(qty: dict, interval: IntervalMarket, baseline: Optional[Baseline],
+                   cum_volume: Optional[float]) -> dict:
+    delta = _observed_delta(qty, baseline)
+    participation = (delta / interval.volume) if (delta is not None and interval.volume) else None
+    day_lb = (qty["day_fill"] / cum_volume) if (cum_volume and cum_volume > 0) else None
+    return {"interval_participation": participation, "day_participation_lb": day_lb}
+
+
+def _speed_value(delta: Optional[float], observed_min: Optional[float]) -> Optional[float]:
+    if delta is None or not observed_min or observed_min <= 0:
+        return None
+    return delta / observed_min
+
+
+def _planned_speed_value(amount: float, plan_min: Optional[float]) -> Optional[float]:
+    if not plan_min or amount <= 0:
+        return None
+    return amount / plan_min
+
+
+def _ahead_value(filled: float, amount: float, route_elapsed_min: Optional[float],
+                 plan_min: Optional[float]) -> Optional[float]:
+    if not plan_min or route_elapsed_min is None or amount <= 0:
+        return None
+    return (filled / amount - route_elapsed_min / plan_min) * 100.0
+
+
+def _speeds(qty: dict, baseline: Optional[Baseline], observed_min: Optional[float],
+            route_elapsed_min: Optional[float], plan_min: Optional[float]) -> dict:
+    speed = _speed_value(_observed_delta(qty, baseline), observed_min)
+    planned = _planned_speed_value(qty["amount"], plan_min)
+    return {
+        "speed_shares_per_min": speed,
+        "planned_speed_shares_per_min": planned,
+        "speed_ratio": (speed / planned) if (speed is not None and planned and planned > 0) else None,
+        "ahead_pp": _ahead_value(qty["filled"], qty["amount"], route_elapsed_min, plan_min),
+    }
+
+
+def _price_deviation(qty: dict, side: str, interval: IntervalMarket) -> Optional[float]:
+    """不利方向偏离（bps）：BUY 买高为正、SELL 卖低为正。"""
+    if qty["avg_price"] is None or not interval.vwap:
+        return None
+    sign = 1.0 if side == "BUY" else (-1.0 if side == "SELL" else 0.0)
+    if not sign:
+        return None
+    return (qty["avg_price"] - interval.vwap) / interval.vwap * 10_000.0 * sign
+
+
+def _data_status(interval: IntervalMarket, baseline: Optional[Baseline],
+                 observed_min: Optional[float], cap_source: str,
+                 plan_min: Optional[float], limits: Mapping[str, float]) -> dict:
+    quote = interval.status if interval.status in ("no_quote", "stale") else "ok"
+    if baseline is None or observed_min is None:
+        window = "no_baseline"
+    elif observed_min < limits["min_elapsed_minutes"]:
+        window = "warming_up"
+    else:
+        window = "ok"
+    return {
+        "baseline": baseline.basis if baseline is not None else "none",
+        "quote": quote,
+        "vwap": "ok" if interval.vwap is not None else "missing",
+        "volume": "ok" if interval.volume is not None else "missing",
+        "cap": cap_source,
+        "schedule": "ok" if plan_min is not None else "missing",
+        "window": window,
+    }
+
+
+def build_route_speed_row(
+    route: Mapping[str, Any],
+    *,
+    interval: IntervalMarket,
+    baseline: Optional[Baseline],
+    route_elapsed_min: Optional[float],
+    observed_min: Optional[float],
+    cum_volume: Optional[float] = None,
+    thresholds: Optional[Mapping[str, float]] = None,
+) -> dict:
+    """装配单条路由的实时速度行；不可得字段为 None 并在 data_status 标原因。"""
+    limits = dict(ROUTE_SPEED_THRESHOLDS)
+    if thresholds:
+        limits.update(thresholds)
+
+    row = _identity(route)
+    qty = _quantities(route)
+    cap, cap_source = _vol_cap(route)
+    plan_min = planned_minutes(route)
+    participation = _participation(qty, interval, baseline, cum_volume)
+
+    row.update(qty)
+    row.update(participation)
+    row.update(_speeds(qty, baseline, observed_min, route_elapsed_min, plan_min))
+    row.update({
+        "route_elapsed_min": route_elapsed_min,
+        "observed_min": observed_min,
+        "interval_volume": interval.volume,
+        "interval_vwap": interval.vwap,
+        "vwap_dev_bps": _price_deviation(qty, row["side"], interval),
+        "vol_cap": cap,
+        "cap_ratio": (
+            participation["interval_participation"] / cap
+            if participation["interval_participation"] is not None and cap else None
+        ),
+        "planned_minutes": plan_min,
+        "data_status": _data_status(interval, baseline, observed_min, cap_source, plan_min, limits),
+    })
+    row["flags"] = evaluate_route_flags(row, limits)
+    row["severity"] = worst_severity(row["flags"])
+    return row
+
+
+# ---------------------------------------------------------------------------
+# 规则判定
+# ---------------------------------------------------------------------------
+
+def _flag(code: str, severity: str, evidence: str) -> dict:
+    return {"code": code, "severity": severity, "evidence": evidence}
+
+
+def _ratio_flag(code: str, ratio: Optional[float], warn: float, critical: float,
+                evidence: Callable[[], str]) -> Optional[dict]:
+    """比率型规则：>= critical → critical；>= warn → warning；否则 None。
+
+    ``evidence`` 为无参回调：只有命中阈值时才拼文案，避免对 None 字段做格式化。
+    """
+    if ratio is None:
+        return None
+    if ratio >= critical:
+        return _flag(code, "critical", evidence())
+    if ratio >= warn:
+        return _flag(code, "warning", evidence())
+    return None
+
+
+def _lower_bound_flag(row: Mapping[str, Any], cap: Optional[float]) -> Optional[dict]:
+    """日累计参与率下界已超 cap（区间参与率不可得时的确定性兜底）。"""
+    lower = row.get("day_participation_lb")
+    if cap is None or lower is None or lower <= cap:
+        return None
+    return _flag(
+        "PARTICIPATION_OVER_CAP_LB", "critical",
+        f"day participation lower bound {lower * 100:.2f}% > cap {cap * 100:.2f}%",
+    )
+
+
+def _participation_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]) -> list[dict]:
+    cap, ratio = row.get("vol_cap"), row.get("cap_ratio")
+    flags: list[dict] = []
+    if cap is not None and ratio is not None:
+        flag = _ratio_flag(
+            "PARTICIPATION_OVER_CAP", ratio,
+            thresholds["participation_warn_ratio"],
+            thresholds["participation_critical_ratio"],
+            lambda: (
+                f"participation {row['interval_participation'] * 100:.2f}% vs cap "
+                f"{cap * 100:.2f}% ({ratio:.2f}x)"
+            ),
+        )
+        if flag:
+            flags.append(flag)
+    if not flags:
+        lower_flag = _lower_bound_flag(row, cap)
+        if lower_flag:
+            flags.append(lower_flag)
+    return flags
+
+
+def _speed_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]) -> list[dict]:
+    flag = _ratio_flag(
+        "FILL_SPEED_HIGH", row.get("speed_ratio"),
+        thresholds["speed_warn_ratio"], thresholds["speed_critical_ratio"],
+        lambda: (
+            f"speed {row['speed_shares_per_min']:.0f} sh/min vs planned "
+            f"{row['planned_speed_shares_per_min']:.0f} ({row['speed_ratio']:.2f}x)"
+        ),
+    )
+    return [flag] if flag else []
+
+
+def _schedule_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]) -> list[dict]:
+    ahead = row.get("ahead_pp")
+    flag = _ratio_flag(
+        "FILL_AHEAD_OF_SCHEDULE", ahead,
+        thresholds["ahead_warn_pp"], thresholds["ahead_critical_pp"],
+        lambda: f"ahead {ahead:.1f} pp of schedule",
+    )
+    return [flag] if flag else []
+
+
+def _deviation_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]) -> list[dict]:
+    deviation = row.get("vwap_dev_bps")
+    flag = _ratio_flag(
+        "VWAP_DEVIATION", deviation,
+        thresholds["vwap_dev_warn_bps"], thresholds["vwap_dev_critical_bps"],
+        lambda: f"adverse {deviation:.1f} bps vs interval VWAP {row['interval_vwap']:.4f}",
+    )
+    return [flag] if flag else []
+
+
+def evaluate_route_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]) -> list[dict]:
+    """按阈值产出规则标记；warming_up / 无基线时整体不评估。"""
+    if row["data_status"]["window"] != "ok":
+        return []
+    return [
+        *_participation_flags(row, thresholds),
+        *_speed_flags(row, thresholds),
+        *_schedule_flags(row, thresholds),
+        *_deviation_flags(row, thresholds),
+    ]
+
+
+def worst_severity(flags: list[dict]) -> str:
+    """最严重等级；无标记 → healthy。"""
+    return max(
+        (flag["severity"] for flag in flags),
+        key=lambda severity: _SEVERITY_RANK.get(severity, 0),
+        default="healthy",
+    )

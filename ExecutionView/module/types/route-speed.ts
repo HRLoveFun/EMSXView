@@ -1,0 +1,94 @@
+/**
+ * 232：路由级实时执行速度快照（只读）。
+ *
+ * 字段与后端 `route_speed_calc.build_route_speed_row` 的 snake_case 输出一一对应；
+ * 不可得字段为 null，原因在 `data_status` 中显式标注（不插值、不猜数）。
+ */
+
+export type RouteSpeedSeverity = 'critical' | 'warning' | 'info' | 'healthy';
+
+export interface RouteSpeedFlag {
+  code: string;
+  severity: Exclude<RouteSpeedSeverity, 'healthy'>;
+  evidence: string;
+}
+
+export interface RouteSpeedDataStatus {
+  /** since_route_start = 起始前已有行情样本；since_first_sample = 首次观测起算；none = 无基线 */
+  baseline: 'since_route_start' | 'since_first_sample' | 'none';
+  quote: 'ok' | 'no_quote' | 'stale';
+  vwap: 'ok' | 'missing';
+  volume: 'ok' | 'missing';
+  cap: 'route_part_rate1' | 'route_part_rate2' | 'missing';
+  schedule: 'ok' | 'missing';
+  window: 'ok' | 'warming_up' | 'no_baseline';
+}
+
+export interface RouteSpeedRow {
+  route_key: string;
+  sequence: number | null;
+  route_id: number | null;
+  ticker: string;
+  side: string;
+  broker: string;
+  algo_family: string;
+  strategy_type: string;
+  status: string;
+  currency: string;
+  exchange: string;
+  amount: number;
+  filled: number;
+  day_fill: number;
+  avg_price: number | null;
+  last_shares: number;
+  fill_pct: number | null;
+  last_fill_ratio: number | null;
+  interval_participation: number | null;
+  day_participation_lb: number | null;
+  speed_shares_per_min: number | null;
+  planned_speed_shares_per_min: number | null;
+  speed_ratio: number | null;
+  ahead_pp: number | null;
+  route_elapsed_min: number | null;
+  observed_min: number | null;
+  interval_volume: number | null;
+  interval_vwap: number | null;
+  vwap_dev_bps: number | null;
+  vol_cap: number | null;
+  cap_ratio: number | null;
+  planned_minutes: number | null;
+  data_status: RouteSpeedDataStatus;
+  flags: RouteSpeedFlag[];
+  severity: RouteSpeedSeverity;
+}
+
+export interface RouteSpeedThresholds {
+  version: string;
+  participation_warn_ratio: number;
+  participation_critical_ratio: number;
+  speed_warn_ratio: number;
+  speed_critical_ratio: number;
+  ahead_warn_pp: number;
+  ahead_critical_pp: number;
+  vwap_dev_warn_bps: number;
+  vwap_dev_critical_bps: number;
+  min_elapsed_minutes: number;
+}
+
+export interface RouteSpeedSummary {
+  routes: number;
+  evaluated: number;
+  flagged: number;
+  critical: number;
+  warning: number;
+  unavailable: number;
+}
+
+export interface RouteSpeedSnapshot {
+  as_of: string;
+  family: string;
+  include_all: boolean;
+  thresholds: RouteSpeedThresholds;
+  summary: RouteSpeedSummary;
+  routes: RouteSpeedRow[];
+}
