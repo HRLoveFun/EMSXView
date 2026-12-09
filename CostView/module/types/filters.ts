@@ -1,16 +1,24 @@
 import type { Granularity, LastPreset } from './common';
-import type { ScorecardCohort } from './scorecard';
-import type { TraderCompletionBucket, TraderQualityFilter, TraderSortKey } from './trader';
 
 /** 期间预设：Brief 额外支持 today / prev；custom 表示显式起止日期。 */
 export type FilterPeriodPreset = LastPreset | 'today' | 'prev' | 'custom';
 
+/** Trader 列表排序键（方向并入同一控件，不再单独成字段）。 */
+export type FilterSortKey =
+  | 'date'
+  | 'completion'
+  | 'arrival_bps'
+  | 'opp_cost'
+  | 'notional'
+  | 'route_count';
+
 /**
  * 模块级统一筛选态（整个 CostView 共用一块面板）。
  *
- * 维度字段一律用数组承载：多值子模块（Brief / Trader / Report）整组下发，
- * 单值子模块（Analysis / Scorecard / Evaluation，后端 `algo = ?` 语义）
- * 由适配器取首项，并在面板上显式披露「仅首项生效」——不做静默丢弃。
+ * 只保留**跨子模块通用**的筛选字段：单子模块专属的筛选/视图配置已从共用面板
+ * 移除（能力矩阵新增字段时必须同步在面板渲染控件，见 UnifiedFilterPanel）。
+ *
+ * 维度字段一律用数组承载，跨子模块语义统一（后端 TCA 侧已改为多值 IN）。
  */
 export interface CostViewUnifiedFilters {
   // ── 时间范围 ──
@@ -28,29 +36,15 @@ export interface CostViewUnifiedFilters {
   brokers: string[];
   /** 订单号（逗号/换行分隔文本） */
   orderIds: string;
-  // ── 口径与规模 ──
+  // ── 口径 ──
   granularity: Granularity;
-  /** Analysis 每页条数 */
-  limit: number;
-  /** Brief 重点订单条数 */
-  topN: number;
-  /** Analysis 客户端「仅看异常」 */
-  warningOnly: boolean;
-  /** Monitoring 指标勾选 */
-  metrics: string[];
-  // ── 子模块专属 ──
-  completionBucket: TraderCompletionBucket | '';
-  quality: TraderQualityFilter;
-  sort: TraderSortKey;
-  sortDir: 'asc' | 'desc';
-  cohort: ScorecardCohort;
-  minSampleSize: number;
-  maxOrders: number;
+  /** Trader 列表排序（含方向，如 `date:desc`） */
+  sort: string;
 }
 
 export type FilterFieldKey = keyof CostViewUnifiedFilters;
 
-/** 面板下拉选项集合（维度选项来自 /api/tca/trader/filter-options 与报告选项端点）。 */
+/** 面板下拉选项集合（维度选项统一取自 /api/tca/trader/filter-options）。 */
 export interface FilterOptionSet {
   exchanges: string[];
   traders: string[];

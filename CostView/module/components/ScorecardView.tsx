@@ -158,7 +158,7 @@ export function ScorecardView({ config, filters }: ScorecardViewProps) {
         <Alert>
           <AlertTitle>Order scan capped</AlertTitle>
           <AlertDescription>
-            Reached the max orders scanned limit ({filters.maxOrders}). Narrow the date range or raise the cap for complete coverage.
+            已达扫描订单上限（后端默认 2000）。缩小日期范围以获得完整覆盖。
           </AlertDescription>
         </Alert>
       ) : null}
@@ -171,7 +171,7 @@ export function ScorecardView({ config, filters }: ScorecardViewProps) {
             <SummaryStat label="Orders scanned" value={String(report.total_orders_considered)} />
             <SummaryStat label="Generated" value={new Date(report.generated_at).toLocaleString()} />
           </div>
-          <ScorecardTable config={config} report={report} cohort={filters.cohort} />
+          <ScorecardTable config={config} report={report} cohort={report.cohort} />
         </>
       ) : (
         <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">

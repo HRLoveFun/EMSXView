@@ -129,8 +129,7 @@ describe('TraderReviewView', () => {
       exchanges: ['US'],
       algos: ['vwap'],
       brokers: ['BROKER_A'],
-      quality: 'overfill',
-      completionBucket: 'lt50',
+      sort: 'notional:asc',
     });
 
     await waitFor(() => expect(mockOrders).toHaveBeenCalled());
@@ -140,8 +139,8 @@ describe('TraderReviewView', () => {
     expect(lastCall.exchange).toEqual(['US']);
     expect(lastCall.algo).toEqual(['vwap']);
     expect(lastCall.broker).toEqual(['BROKER_A']);
-    expect(lastCall.quality).toBe('overfill');
-    expect(lastCall.completionBucket).toBe('lt50');
+    expect(lastCall.sort).toBe('notional');
+    expect(lastCall.sortDir).toBe('asc');
   });
 
   it('筛选变更后回到第 1 页（offset=0）', async () => {
@@ -156,12 +155,12 @@ describe('TraderReviewView', () => {
 
     // 共用面板改筛选 → 视图按新筛选重新取数
     rerender(
-      <TraderReviewView filters={{ ...DEFAULT_UNIFIED_FILTERS, quality: 'overfill' }} />,
+      <TraderReviewView filters={{ ...DEFAULT_UNIFIED_FILTERS, algos: ['vwap'] }} />,
     );
     await waitFor(() => {
       const lastCall = mockOrders.mock.calls[mockOrders.mock.calls.length - 1][0];
       expect(lastCall.offset).toBe(0);
-      expect(lastCall.quality).toBe('overfill');
+      expect(lastCall.algo).toEqual(['vwap']);
     });
   });
 
@@ -176,14 +175,14 @@ describe('TraderReviewView', () => {
 
   it('导出订单 / 成交 CSV 使用当前筛选（不含分页在 api 层剥离）', async () => {
     const user = userEvent.setup();
-    renderView({ quality: 'overfill' });
+    renderView({ algos: ['vwap'] });
     await waitFor(() => expect(screen.getByText('5292736')).toBeInTheDocument());
 
     await user.click(screen.getByRole('button', { name: 'Export orders CSV' }));
     await waitFor(() => expect(mockExport).toHaveBeenCalledTimes(1));
     expect(mockExport.mock.calls[0][0]).toBe('orders');
     expect(mockExport.mock.calls[0][1]).toMatchObject({
-      quality: 'overfill', sort: 'date', sortDir: 'desc',
+      algo: ['vwap'], sort: 'date', sortDir: 'desc',
     });
     // 导出不带分页
     expect(mockExport.mock.calls[0][1].offset).toBe(0);

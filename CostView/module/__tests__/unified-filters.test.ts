@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_SCORECARD_COHORT,
   DEFAULT_UNIFIED_FILTERS,
+  parseSort,
   toBriefQuery,
   toMonitoringQuery,
   toReportQuery,
@@ -47,23 +49,28 @@ describe('筛选能力矩阵', () => {
     expect(isFieldApplicable('report', 'endDate', custom)).toBe(true);
   });
 
-  it('Monitoring 只消费预设 + 粒度 + 指标，不吃维度与日期', () => {
+  it('Monitoring 只消费预设 + 粒度，不吃维度与日期', () => {
     const custom = { ...DEFAULT_UNIFIED_FILTERS, preset: 'custom' as const };
     expect(isFieldApplicable('monitoring', 'preset', custom)).toBe(true);
     expect(isFieldApplicable('monitoring', 'granularity', custom)).toBe(true);
-    expect(isFieldApplicable('monitoring', 'metrics', custom)).toBe(true);
     expect(isFieldApplicable('monitoring', 'startDate', custom)).toBe(false);
     expect(isFieldApplicable('monitoring', 'algos', custom)).toBe(false);
     expect(isFieldApplicable('monitoring', 'brokers', custom)).toBe(false);
   });
 
-  it('子模块专属字段只对所属子模块适用', () => {
-    expect(isFieldApplicable('trader', 'quality', DEFAULT_UNIFIED_FILTERS)).toBe(true);
-    expect(isFieldApplicable('analysis', 'quality', DEFAULT_UNIFIED_FILTERS)).toBe(false);
-    expect(isFieldApplicable('scorecard', 'cohort', DEFAULT_UNIFIED_FILTERS)).toBe(true);
-    expect(isFieldApplicable('report', 'cohort', DEFAULT_UNIFIED_FILTERS)).toBe(false);
-    expect(isFieldApplicable('analysis', 'warningOnly', DEFAULT_UNIFIED_FILTERS)).toBe(true);
-    expect(isFieldApplicable('brief', 'warningOnly', DEFAULT_UNIFIED_FILTERS)).toBe(false);
+  it('排序只服务 Trader（方向已并入同一控件）', () => {
+    expect(isFieldApplicable('trader', 'sort', DEFAULT_UNIFIED_FILTERS)).toBe(true);
+    expect(isFieldApplicable('analysis', 'sort', DEFAULT_UNIFIED_FILTERS)).toBe(false);
+    expect(isFieldApplicable('brief', 'sort', DEFAULT_UNIFIED_FILTERS)).toBe(false);
+  });
+
+  it('共用面板只保留跨子模块通用字段（单子模块专属能力已移除）', () => {
+    // 能力矩阵不再声明这些字段：它们已从共用面板删除
+    const removed = ['limit', 'topN', 'warningOnly', 'metrics', 'completionBucket',
+      'quality', 'cohort', 'minSampleSize', 'maxOrders', 'sortDir'];
+    for (const key of removed) {
+      expect(Object.keys(DEFAULT_UNIFIED_FILTERS)).not.toContain(key);
+    }
   });
 
   it('期间预设白名单按子模块收窄', () => {
@@ -111,14 +118,14 @@ describe('统一筛选态 → 各子模块查询', () => {
       ...DEFAULT_UNIFIED_FILTERS,
       traders: ['HRCHEN'],
       exchanges: ['US'],
-      quality: 'overfill' as const,
-      completionBucket: 'lt50' as const,
+      sort: 'notional:asc',
     };
     const query = toTraderQuery(filters, 2);
     expect(query.trader).toEqual(['HRCHEN']);
     expect(query.exchange).toEqual(['US']);
-    expect(query.quality).toBe('overfill');
-    expect(query.completionBucket).toBe('lt50');
+    // 排序方向并入 sort 字段，解析后分别下发
+    expect(query.sort).toBe('notional');
+    expect(query.sortDir).toBe('asc');
     expect(query.offset).toBe(100);
   });
 
@@ -158,17 +165,19 @@ describe('统一筛选态 → 各子模块查询', () => {
     expect(toMonitoringQuery({ ...DEFAULT_UNIFIED_FILTERS, preset: 'today' })).toEqual({ last: 'day' });
   });
 
-  it('Scorecard 携带专属参数与统一维度', () => {
-    const filters = {
-      ...DEFAULT_UNIFIED_FILTERS,
-      algos: ['VWAP'],
-      cohort: 'broker' as const,
-      minSampleSize: 20,
-      maxOrders: 5000,
-    };
-    expect(toScorecardPayload(filters)).toMatchObject({
-      cohort: 'broker', min_sample_size: 20, max_orders: 5000,
-    });
-    expect(toScorecardPayload(filters).filters.algo).toEqual(['VWAP']);
+  it('Scorecard 专属参数走后端默认（不再暴露查询成本护栏）', () => {
+    const filters = { ...DEFAULT_UNIFIED_FILTERS, algos: ['VWAP'] };
+    const payload = toScorecardPayload(filters);
+    expect(payload.cohort).toBe(DEFAULT_SCORECARD_COHORT);
+    // min_sample_size / max_orders 不再下发，交由后端默认 10 / 2000
+    expect(payload.min_sample_size).toBeUndefined();
+    expect(payload.max_orders).toBeUndefined();
+    expect(payload.filters.algo).toEqual(['VWAP']);
+  });
+
+  it('排序值解析：缺方向时回落 desc', () => {
+    expect(parseSort('date:asc')).toEqual({ key: 'date', dir: 'asc' });
+    expect(parseSort('date:desc')).toEqual({ key: 'date', dir: 'desc' });
+    expect(parseSort('date')).toEqual({ key: 'date', dir: 'desc' });
   });
 });

@@ -9,6 +9,16 @@ import type {
 import type { ExecutionBriefQuery, TraderListQuery } from '../services/api';
 import type { MonitoringQuery } from '../services/api/client';
 
+/**
+ * 后端默认值（单子模块专属参数已从共用面板移除，改由后端默认兜底）。
+ *
+ * 与后端契约一致：Scorecard min_sample_size=10 / max_orders=2000、
+ * Brief top_n=10、Analysis limit=50。
+ */
+export const DEFAULT_SCORECARD_COHORT = 'broker_strategy';
+export const DEFAULT_ANALYSIS_LIMIT = 50;
+export const DEFAULT_BRIEF_TOP_N = 10;
+
 /** 统一筛选态默认值：与各子模块既有默认口径一致（Brief/Report/Monitoring 默认最近数据日）。 */
 export const DEFAULT_UNIFIED_FILTERS: CostViewUnifiedFilters = {
   preset: 'day',
@@ -23,17 +33,7 @@ export const DEFAULT_UNIFIED_FILTERS: CostViewUnifiedFilters = {
   brokers: [],
   orderIds: '',
   granularity: 'day',
-  limit: 50,
-  topN: 10,
-  warningOnly: false,
-  metrics: [],
-  completionBucket: '',
-  quality: 'all',
-  sort: 'date',
-  sortDir: 'desc',
-  cohort: 'broker_strategy',
-  minSampleSize: 10,
-  maxOrders: 2000,
+  sort: 'date:desc',
 };
 
 export const EMPTY_FILTER_OPTIONS: FilterOptionSet = {
@@ -84,11 +84,18 @@ export function toTcaPayload(filters: CostViewUnifiedFilters): TcaFilterPayload 
   return payload;
 }
 
+/** 排序值 `key:dir` → 键与方向（缺方向时回落 desc）。 */
+export function parseSort(value: string): { key: string; dir: 'asc' | 'desc' } {
+  const [key, dir] = value.split(':');
+  return { key: key || 'date', dir: dir === 'asc' ? 'asc' : 'desc' };
+}
+
 /** 统一筛选态 → Trader 列表查询（page 为 0-based 页码）。 */
 export function toTraderQuery(
   filters: CostViewUnifiedFilters,
   page = 0,
 ): TraderListQuery {
+  const sort = parseSort(filters.sort);
   return {
     startDate: toCompactDate(filters.startDate),
     endDate: toCompactDate(filters.endDate),
@@ -99,10 +106,8 @@ export function toTraderQuery(
     strategyType: nonEmpty(filters.strategyTypes),
     algo: nonEmpty(filters.algos),
     broker: nonEmpty(filters.brokers),
-    completionBucket: filters.completionBucket || undefined,
-    quality: filters.quality,
-    sort: filters.sort,
-    sortDir: filters.sortDir,
+    sort: sort.key,
+    sortDir: sort.dir,
     limit: TRADER_PAGE_SIZE,
     offset: page * TRADER_PAGE_SIZE,
   };
@@ -121,7 +126,7 @@ export function toBriefQuery(
     preset: filters.preset as ExecutionBriefQuery['preset'],
     startDate: isCustom ? filters.startDate || undefined : undefined,
     endDate: isCustom ? filters.endDate || undefined : undefined,
-    topN: filters.topN,
+    topN: DEFAULT_BRIEF_TOP_N,
     trader: filters.traders,
     ticker: filters.tickers,
     exchange: filters.exchanges,
@@ -171,14 +176,17 @@ export function toMonitoringQuery(filters: CostViewUnifiedFilters): MonitoringQu
   return { last: resolveReportPreset(filters.preset) };
 }
 
-/** 统一筛选态 → Scorecard 请求（专属参数 + 统一维度）。 */
+/**
+ * 统一筛选态 → Scorecard 请求。
+ *
+ * cohort / 样本量 / 扫描上限已从共用面板移除，统一走后端默认
+ * （min_sample_size=10、max_orders=2000），避免暴露查询成本护栏。
+ */
 export function toScorecardPayload(
   filters: CostViewUnifiedFilters,
 ): ScorecardRequestPayload {
   return {
-    cohort: filters.cohort,
+    cohort: DEFAULT_SCORECARD_COHORT,
     filters: toTcaPayload(filters),
-    min_sample_size: filters.minSampleSize,
-    max_orders: filters.maxOrders,
   };
 }

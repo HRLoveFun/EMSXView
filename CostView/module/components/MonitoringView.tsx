@@ -1,11 +1,14 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAsyncData } from '@shared/hooks/use-async-data';
 import { DatabaseZap } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { fetchBdibHealth, fetchMetricCoverage } from '../services/api';
 import { toMonitoringQuery } from '../lib/unified-filters';
+import { ALL_TCA_METRICS, EXPECTED_NULL_METRICS, METRIC_LABELS } from '../lib/monitoring-metrics';
 import { CoverageHeatmap } from './CoverageHeatmap';
 import type {
   BdibHealthDateEntry,
@@ -14,6 +17,33 @@ import type {
   CostViewUnifiedFilters,
   MetricCoverageReport,
 } from '../types';
+
+/** 指标列勾选的本地持久化（属视图展示偏好，不进共用筛选态）。 */
+const METRICS_STORAGE_KEY = 'emsx_costview_monitoring_metrics_v1';
+
+function loadSelectedMetrics(): string[] {
+  if (typeof window === 'undefined') return [...ALL_TCA_METRICS];
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(METRICS_STORAGE_KEY) ?? 'null');
+    if (!Array.isArray(parsed)) return [...ALL_TCA_METRICS];
+    const valid = parsed.filter(
+      (metric): metric is string =>
+        typeof metric === 'string' && (ALL_TCA_METRICS as readonly string[]).includes(metric),
+    );
+    return valid;
+  } catch {
+    return [...ALL_TCA_METRICS];
+  }
+}
+
+function saveSelectedMetrics(metrics: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(METRICS_STORAGE_KEY, JSON.stringify(metrics));
+  } catch {
+    // 隐私模式 / 配额：展示偏好丢失不阻断监控主体
+  }
+}
 
 const STATUS_VARIANT: Record<BdibHealthStatus, 'default' | 'secondary' | 'destructive' | 'outline'> = {
   ok: 'default',
@@ -129,8 +159,74 @@ const GapDetail = ({ entry }: { entry: BdibHealthDateEntry }) => (
   </div>
 );
 
+/**
+ * 指标列开关：决定热力图显示哪些指标列（展示偏好，非数据筛选，故不进共用面板）。
+ */
+const MetricTogglePanel = ({
+  selected,
+  onChange,
+}: {
+  selected: string[];
+  onChange: (next: string[]) => void;
+}) => {
+  const toggle = (metric: string, checked: boolean) => {
+    onChange(checked
+      ? [...selected, metric]
+      : selected.filter((item) => item !== metric));
+  };
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span>指标开关（{selected.length}/{ALL_TCA_METRICS.length}）</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={() => onChange([...ALL_TCA_METRICS])}
+            >
+              全选
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={() => onChange([])}
+            >
+              清空
+            </Button>
+          </div>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="max-h-64 overflow-y-auto">
+        <div className="grid grid-cols-3 gap-x-4 gap-y-2 md:grid-cols-6">
+          {ALL_TCA_METRICS.map((metric) => (
+            <label key={metric} className="flex items-center gap-1.5 text-xs" title={METRIC_LABELS[metric]}>
+              <Checkbox
+                checked={selected.includes(metric)}
+                onCheckedChange={(checked) => toggle(metric, checked === true)}
+              />
+              <span className="truncate">{metric}</span>
+              {EXPECTED_NULL_METRICS.has(metric) && (
+                <span className="text-[9px] text-slate-500">期望内</span>
+              )}
+            </label>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+};
+
 export function MonitoringView({ filters }: { filters: CostViewUnifiedFilters }) {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  // 指标列开关是「显示哪些列」而非数据筛选，不占共用面板位置，留在本视图内
+  const [selectedMetrics, setSelectedMetrics] = useState<string[]>(() => loadSelectedMetrics());
+
+  useEffect(() => {
+    saveSelectedMetrics(selectedMetrics);
+  }, [selectedMetrics]);
 
   // 取数走 useAsyncData：以统一筛选态派生 key（预设 / 粒度 / 指标勾选变化即重取），
   // loading 由 key 派生、setState 只在 Promise 回调内
@@ -139,19 +235,19 @@ export function MonitoringView({ filters }: { filters: CostViewUnifiedFilters })
       fetchBdibHealth(toMonitoringQuery(filters)),
       fetchMetricCoverage(
         toMonitoringQuery(filters),
-        filters.metrics,
+        selectedMetrics,
         false,
         filters.granularity,
       ),
     ]);
     return { health: healthData, coverage: coverageData };
-  }, [filters]);
+  }, [filters, selectedMetrics]);
 
   const {
     data: monitoringData,
     error: monitoringError,
   } = useAsyncData(
-    `${filters.preset}|${filters.granularity}|${filters.metrics.join(',')}`,
+    `${filters.preset}|${filters.granularity}|${selectedMetrics.join(',')}`,
     loadMonitoring,
   );
 
@@ -166,8 +262,8 @@ export function MonitoringView({ filters }: { filters: CostViewUnifiedFilters })
   const selectedEntry = health?.dates.find((d) => d.date === selectedDate) ?? null;
   const filteredCoverage = useMemo(() => {
     if (!coverage) return null;
-    return { ...coverage, metrics: coverage.metrics.filter((m) => filters.metrics.includes(m)) };
-  }, [coverage, filters.metrics]);
+    return { ...coverage, metrics: coverage.metrics.filter((m) => selectedMetrics.includes(m)) };
+  }, [coverage, selectedMetrics]);
 
   return (
     <div className="space-y-4">
@@ -181,6 +277,7 @@ export function MonitoringView({ filters }: { filters: CostViewUnifiedFilters })
       {health && (
         <>
           <SummaryCards health={health} coverage={filteredCoverage} />
+          <MetricTogglePanel selected={selectedMetrics} onChange={setSelectedMetrics} />
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm">指标覆盖率热力图</CardTitle>

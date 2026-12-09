@@ -5,7 +5,6 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@shared/lib/utils';
-import { ALL_TCA_METRICS } from '../lib/monitoring-metrics';
 import {
   APPLY_LABELS,
   FILTER_FIELD_META,
@@ -15,6 +14,7 @@ import {
   isImmediateTab,
   presetOptionsFor,
 } from '../lib/filter-capabilities';
+import { parseSort } from '../lib/unified-filters';
 import type {
   CostViewModuleTab,
   CostViewUnifiedFilters,
@@ -48,55 +48,14 @@ const SIDE_OPTIONS: Array<SegmentedOption<string>> = [
   { value: 'SELL', label: '卖出' },
 ];
 
-const COMPLETION_OPTIONS: Array<SegmentedOption<string>> = [
-  { value: '', label: '全部' },
-  { value: 'lt50', label: '<50%' },
-  { value: '50to80', label: '50–80%' },
-  { value: '80to100', label: '80–100%' },
-  { value: 'eq100', label: '=100%' },
-  { value: 'gt100', label: '>100%' },
-];
-
-const QUALITY_OPTIONS: Array<SegmentedOption<string>> = [
-  { value: 'all', label: '全部' },
-  { value: 'clean', label: '干净' },
-  { value: 'overfill', label: '超成交' },
-  { value: 'cost_missing', label: '成本缺失' },
-  { value: 'par_suspect', label: '参与率存疑' },
-  { value: 'single_fill', label: '单笔成交' },
-];
-
-const SORT_OPTIONS: Array<SegmentedOption<string>> = [
+/** 排序键（方向并入同一控件的切换按钮，不再单独成字段）。 */
+const SORT_KEY_OPTIONS: Array<SegmentedOption<string>> = [
   { value: 'date', label: '日期' },
   { value: 'completion', label: '完成率' },
   { value: 'arrival_bps', label: 'arrival' },
   { value: 'opp_cost', label: '机会成本' },
   { value: 'notional', label: '金额' },
   { value: 'route_count', label: '路由数' },
-];
-
-// 对比维度标签用中文，避免与「Broker」维度筛选同名造成同名控件歧义
-const COHORT_OPTIONS: Array<SegmentedOption<string>> = [
-  { value: 'broker', label: '按券商' },
-  { value: 'strategy', label: '按策略' },
-  { value: 'broker_strategy', label: '券商 × 策略' },
-  { value: 'asset_class', label: '资产类别' },
-  { value: 'time_of_day', label: '交易时段' },
-  { value: 'liquidity_adv20', label: '流动性' },
-  { value: 'volatility', label: '波动率' },
-];
-
-const LIMIT_OPTIONS: Array<SegmentedOption<string>> = [
-  { value: '25', label: '25' },
-  { value: '50', label: '50' },
-  { value: '100', label: '100' },
-  { value: '200', label: '200' },
-];
-
-const TOP_N_OPTIONS: Array<SegmentedOption<string>> = [
-  { value: '5', label: 'Top 5' },
-  { value: '10', label: 'Top 10' },
-  { value: '20', label: 'Top 20' },
 ];
 
 interface UnifiedFilterPanelProps {
@@ -116,6 +75,8 @@ interface UnifiedFilterPanelProps {
  * 字段是否可用完全由 `isFieldApplicable` 判定（唯一能力矩阵）：
  * 不适用的字段视觉冻结（置灰 + 锁标 + 原因提示）且**实际不可输入**
  * —— 控件 disabled + 回调短路 + 模块级写入守卫，三重保证。
+ *
+ * 只放跨子模块通用的筛选；单子模块专属能力已移除（见 filter-capabilities）。
  */
 export function UnifiedFilterPanel({
   activeTab,
@@ -144,11 +105,13 @@ export function UnifiedFilterPanel({
     if (Object.keys(allowed).length) onChange(allowed);
   };
 
-  const presetValues = presetOptionsFor(activeTab);
-  const presetOptions: Array<SegmentedOption<string>> = presetValues.map((value) => ({
+  const presetOptions: Array<SegmentedOption<string>> = presetOptionsFor(activeTab).map((value) => ({
     value,
     label: PRESET_LABELS[value],
   }));
+
+  const sort = parseSort(filters.sort);
+  const setSort = (key: string, dir: 'asc' | 'desc') => update({ sort: `${key}:${dir}` });
 
   return (
     <Card>
@@ -300,7 +263,7 @@ export function UnifiedFilterPanel({
           </FrozenField>
         </div>
 
-        {/* ── 订单号与规模 ── */}
+        {/* ── 订单号与排序 ── */}
         <div className="flex flex-wrap items-end gap-3 border-t border-muted pt-3">
           <FrozenField fieldKey="orderIds" applicable={applicable.orderIds} activeTab={activeTab}>
             <div className="space-y-1">
@@ -315,119 +278,27 @@ export function UnifiedFilterPanel({
               />
             </div>
           </FrozenField>
-          <FrozenField fieldKey="limit" applicable={applicable.limit} activeTab={activeTab}>
-            <SegmentedField
-              label="每页条数"
-              ariaLabel="每页条数"
-              options={LIMIT_OPTIONS}
-              value={String(filters.limit)}
-              disabled={!applicable.limit}
-              onChange={(value) => update({ limit: Number(value) })}
-            />
-          </FrozenField>
-          <FrozenField fieldKey="topN" applicable={applicable.topN} activeTab={activeTab}>
-            <SegmentedField
-              label="重点订单条数"
-              ariaLabel="重点订单条数"
-              options={TOP_N_OPTIONS}
-              value={String(filters.topN)}
-              disabled={!applicable.topN}
-              onChange={(value) => update({ topN: Number(value) })}
-            />
-          </FrozenField>
-          <FrozenField fieldKey="warningOnly" applicable={applicable.warningOnly} activeTab={activeTab}>
-            <label className="flex h-9 items-center gap-2 text-xs">
-              <input
-                type="checkbox"
-                aria-label="仅看异常"
-                checked={filters.warningOnly}
-                disabled={!applicable.warningOnly}
-                onChange={(event) => update({ warningOnly: event.target.checked })}
-              />
-              仅看异常
-            </label>
-          </FrozenField>
-          <FrozenField fieldKey="metrics" applicable={applicable.metrics} activeTab={activeTab}>
-            <SearchableSelect
-              label="监控指标"
-              options={ALL_TCA_METRICS}
-              value={filters.metrics}
-              disabled={!applicable.metrics}
-              onChange={(values) => update({ metrics: values })}
-              placeholder="搜索或选择指标…"
-              emptyLabel="全部指标"
-              columns={3}
-              triggerClassName="w-56"
-            />
-          </FrozenField>
-        </div>
-
-        {/* ── 子模块专属 ── */}
-        <div className="flex flex-wrap items-end gap-3 border-t border-muted pt-3">
-          <FrozenField fieldKey="completionBucket" applicable={applicable.completionBucket} activeTab={activeTab}>
-            <SegmentedField
-              label="完成率区间"
-              ariaLabel="完成率区间"
-              options={COMPLETION_OPTIONS}
-              value={filters.completionBucket}
-              disabled={!applicable.completionBucket}
-              onChange={(value) => update({ completionBucket: value as CostViewUnifiedFilters['completionBucket'] })}
-            />
-          </FrozenField>
-          <FrozenField fieldKey="quality" applicable={applicable.quality} activeTab={activeTab}>
-            <SegmentedField
-              label="质量筛选"
-              ariaLabel="质量筛选"
-              options={QUALITY_OPTIONS}
-              value={filters.quality}
-              disabled={!applicable.quality}
-              onChange={(value) => update({ quality: value as CostViewUnifiedFilters['quality'] })}
-            />
-          </FrozenField>
           <FrozenField fieldKey="sort" applicable={applicable.sort} activeTab={activeTab}>
-            <SegmentedField
-              label="排序"
-              ariaLabel="排序"
-              options={SORT_OPTIONS}
-              value={filters.sort}
-              disabled={!applicable.sort}
-              onChange={(value) => update({ sort: value as CostViewUnifiedFilters['sort'] })}
-            />
-          </FrozenField>
-          <FrozenField fieldKey="cohort" applicable={applicable.cohort} activeTab={activeTab}>
-            <SegmentedField
-              label="对比维度"
-              ariaLabel="对比维度"
-              options={COHORT_OPTIONS}
-              value={filters.cohort}
-              disabled={!applicable.cohort}
-              onChange={(value) => update({ cohort: value as CostViewUnifiedFilters['cohort'] })}
-            />
-          </FrozenField>
-          <FrozenField fieldKey="minSampleSize" applicable={applicable.minSampleSize} activeTab={activeTab}>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">最小样本量</Label>
-              <Input
-                aria-label="最小样本量"
-                type="number"
-                className="h-9 w-28 text-xs"
-                value={filters.minSampleSize}
-                disabled={!applicable.minSampleSize}
-                onChange={(event) => update({ minSampleSize: Number(event.target.value) || 1 })}
+            <div className="flex items-end gap-2">
+              <SegmentedField
+                label="排序"
+                ariaLabel="排序"
+                options={SORT_KEY_OPTIONS}
+                value={sort.key}
+                disabled={!applicable.sort}
+                onChange={(value) => setSort(value as string, sort.dir)}
               />
-            </div>
-          </FrozenField>
-          <FrozenField fieldKey="maxOrders" applicable={applicable.maxOrders} activeTab={activeTab}>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">扫描订单上限</Label>
-              <Input
-                aria-label="扫描订单上限"
-                type="number"
-                className="h-9 w-32 text-xs"
-                value={filters.maxOrders}
-                disabled={!applicable.maxOrders}
-                onChange={(event) => update({ maxOrders: Number(event.target.value) || 2000 })}
-              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2"
+                aria-label="切换排序方向"
+                disabled={!applicable.sort}
+                onClick={() => setSort(sort.key, sort.dir === 'asc' ? 'desc' : 'asc')}
+              >
+                {sort.dir === 'asc' ? '升序' : '降序'}
+              </Button>
             </div>
           </FrozenField>
         </div>

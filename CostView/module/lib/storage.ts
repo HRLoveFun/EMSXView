@@ -7,7 +7,6 @@ import type {
   CostViewViewState,
   ThresholdRule,
 } from '../types';
-import { ALL_TCA_METRICS } from './monitoring-metrics';
 import { DEFAULT_UNIFIED_FILTERS } from './unified-filters';
 import { createDefaultCostViewConfig } from './thresholds';
 
@@ -172,8 +171,6 @@ export function loadUnifiedFilters(): CostViewUnifiedFilters {
   const preset = VALID_PERIOD_PRESETS.includes(parsed.preset ?? '')
     ? (parsed.preset as CostViewUnifiedFilters['preset'])
     : DEFAULT_UNIFIED_FILTERS.preset;
-  const metrics = toStringArray(parsed.metrics)
-    .filter((metric) => (ALL_TCA_METRICS as readonly string[]).includes(metric));
   return {
     ...DEFAULT_UNIFIED_FILTERS,
     ...parsed,
@@ -188,8 +185,10 @@ export function loadUnifiedFilters(): CostViewUnifiedFilters {
     strategyTypes: toStringArray(parsed.strategyTypes),
     algos: toStringArray(parsed.algos),
     brokers: toStringArray(parsed.brokers),
-    // 指标勾选为空视为「未初始化」，回落全选（与监控页既有默认一致）
-    metrics: metrics.length ? metrics : [...ALL_TCA_METRICS],
+    // 排序值必须是 `key:dir` 形态，历史脏值回落默认
+    sort: typeof parsed.sort === 'string' && parsed.sort.includes(':')
+      ? parsed.sort
+      : DEFAULT_UNIFIED_FILTERS.sort,
   };
 }
 

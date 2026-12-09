@@ -1,7 +1,7 @@
 import type { CostViewModuleTab, CostViewUnifiedFilters, FilterFieldKey, FilterPeriodPreset } from '../types';
 
 /** 面板分区：决定控件落在哪一行。 */
-export type FilterGroup = 'time' | 'dimension' | 'scope' | 'module';
+export type FilterGroup = 'time' | 'dimension' | 'scope';
 
 export const FILTER_FIELD_META: Record<FilterFieldKey, { label: string; group: FilterGroup }> = {
   preset: { label: '期间', group: 'time' },
@@ -16,17 +16,7 @@ export const FILTER_FIELD_META: Record<FilterFieldKey, { label: string; group: F
   brokers: { label: 'Broker', group: 'dimension' },
   orderIds: { label: '订单号', group: 'dimension' },
   granularity: { label: '聚合粒度', group: 'scope' },
-  limit: { label: '每页条数', group: 'scope' },
-  topN: { label: '重点订单条数', group: 'scope' },
-  warningOnly: { label: '仅看异常', group: 'scope' },
-  metrics: { label: '监控指标', group: 'scope' },
-  completionBucket: { label: '完成率区间', group: 'module' },
-  quality: { label: '质量筛选', group: 'module' },
-  sort: { label: '排序', group: 'module' },
-  sortDir: { label: '排序方向', group: 'module' },
-  cohort: { label: '对比维度', group: 'module' },
-  minSampleSize: { label: '最小样本量', group: 'module' },
-  maxOrders: { label: '扫描订单上限', group: 'module' },
+  sort: { label: '排序', group: 'scope' },
 };
 
 export const TAB_LABELS: Record<CostViewModuleTab, string> = {
@@ -45,7 +35,7 @@ const TCA_TABS: readonly CostViewModuleTab[] = ['analysis', 'scorecard', 'evalua
 
 /** 多值维度字段（其余字段为标量/单选）。 */
 const MULTI_VALUE_FIELDS: readonly FilterFieldKey[] = [
-  'exchanges', 'traders', 'tickers', 'sides', 'strategyTypes', 'algos', 'brokers', 'metrics',
+  'exchanges', 'traders', 'tickers', 'sides', 'strategyTypes', 'algos', 'brokers',
 ];
 
 /** 走多值契约的子模块（维度整组下发）。 */
@@ -56,6 +46,10 @@ const MULTI_DIMENSION_TABS: readonly CostViewModuleTab[] = ['brief', 'trader', '
  *
  * 面板渲染（冻结）与模块级写入守卫（拒绝写入）都只读这一份判定，
  * 保证「视觉冻结」与「实际不可输入」不会各写一套而漂移。
+ *
+ * 共用面板只放跨子模块通用的筛选；单子模块专属的筛选/视图配置已移除
+ * （Analysis 的仅看异常与每页条数、Brief 的重点订单条数、Trader 的完成率与
+ * 质量筛选、Scorecard 的对比维度与样本量、Monitoring 的指标列开关）。
  */
 export function isFieldApplicable(
   tab: CostViewModuleTab,
@@ -88,22 +82,8 @@ export function isFieldApplicable(
       return TCA_TABS.includes(tab);
     case 'granularity':
       return tab === 'report' || tab === 'monitoring' || tab === 'evaluation';
-    case 'limit':
-    case 'warningOnly':
-      return tab === 'analysis';
-    case 'topN':
-      return tab === 'brief';
-    case 'metrics':
-      return tab === 'monitoring';
-    case 'completionBucket':
-    case 'quality':
     case 'sort':
-    case 'sortDir':
       return tab === 'trader';
-    case 'cohort':
-    case 'minSampleSize':
-    case 'maxOrders':
-      return tab === 'scorecard';
     default:
       return false;
   }
@@ -112,7 +92,7 @@ export function isFieldApplicable(
 /**
  * 字段在当前子模块是否允许多选。
  *
- * 维度字段（algo / broker / symbol / 市场 / 交易员 / 方向 / 策略 / 指标）
+ * 维度字段（algo / broker / symbol / 市场 / 交易员 / 方向 / 策略）
  * **在所有消费它们的子模块上都是多值** —— 后端 TCA 侧已统一为 IN 语义，
  * 共用面板因此不存在「同一字段在 A 页多选、B 页单选」的分叉。
  */

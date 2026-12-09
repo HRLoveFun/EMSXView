@@ -106,22 +106,21 @@ describe('UnifiedFilterPanel 冻结语义', () => {
     expect(screen.getByRole('button', { name: '算法' })).toBeEnabled();
   });
 
-  it('Monitoring 可勾选监控指标（能力矩阵声明适用的字段必须渲染出控件）', async () => {
-    const user = userEvent.setup();
-    const { onChange } = renderPanel('monitoring', { metrics: ['fill_count'] });
-
-    const trigger = screen.getByRole('button', { name: '监控指标' });
-    expect(trigger).toBeEnabled();
-
-    await user.click(trigger);
-    await user.click(screen.getByRole('option', { name: 'par_rate' }));
-
-    expect(onChange).toHaveBeenCalledWith({ metrics: ['fill_count', 'par_rate'] });
+  it('监控指标不在共用面板（属展示偏好，已移回 Monitoring 视图）', () => {
+    renderPanel('monitoring');
+    expect(screen.queryByRole('button', { name: '监控指标' })).not.toBeInTheDocument();
   });
 
-  it('非 Monitoring 子模块的指标控件被冻结', () => {
-    renderPanel('trader');
-    expect(screen.getByRole('button', { name: '监控指标' })).toBeDisabled();
+  it('排序方向并入排序控件（同一 FrozenField 内切换）', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel('trader', { sort: 'date:desc' });
+
+    await user.click(screen.getByRole('button', { name: '切换排序方向' }));
+    expect(onChange).toHaveBeenCalledWith({ sort: 'date:asc' });
+
+    const sortGroup = screen.getByRole('group', { name: '排序' });
+    await user.click(within(sortGroup).getByRole('button', { name: '完成率' }));
+    expect(onChange).toHaveBeenLastCalledWith({ sort: 'completion:desc' });
   });
 });
 

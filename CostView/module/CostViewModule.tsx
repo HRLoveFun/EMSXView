@@ -15,9 +15,9 @@ import { useCostViewExport } from './hooks/use-cost-view-export';
 import { useCostViewWorkspace } from './hooks/use-cost-view-workspace';
 import { mergeBackendThresholds } from './lib/thresholds';
 import { fetchAnomalyThresholds, fetchTraderFilterOptions } from './services/api';
-import { applyCostViewClientFilters, buildWarningOnlyPage } from './lib/report-state';
 import { analyzeTca, analyzeTcaOrders, fetchAllFilteredOrders } from './services/api';
 import {
+  DEFAULT_ANALYSIS_LIMIT,
   DEFAULT_UNIFIED_FILTERS,
   EMPTY_FILTER_OPTIONS,
   toTcaPayload,
@@ -139,54 +139,23 @@ export default function CostViewModule() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!filters.warningOnly || !fullResultReport) {
-      return;
-    }
-
-    startTransition(() => {
-      setReport((currentReport) => buildWarningOnlyPage(
-        fullResultReport,
-        config,
-        filters,
-        currentReport?.offset ?? 0,
-      ));
-    });
-  }, [config, filters, fullResultReport]);
-
   const fetchReport = useCallback(async (current: CostViewUnifiedFilters, offset = 0) => {
     setIsLoading(true);
     setError(null);
     try {
-      if (current.warningOnly) {
-        const fullReport = await fetchAllFilteredOrders({
-          filters: toTcaPayload(current),
-          aggregation: 'per_order',
-          limit: Math.max(current.limit, 200),
-        });
-        const nextReport = buildWarningOnlyPage(fullReport, config, current, offset);
-        startTransition(() => {
-          setFullResultReport(fullReport);
-          setReport(nextReport);
-          if (selectedRoute && !nextReport.orders.some((route) => route.order_id === selectedRoute.order_id && route.route_id === selectedRoute.route_id && route.order_as_of_date === selectedRoute.order_as_of_date)) {
-            setSelectedRoute(null);
-          }
-        });
-      } else {
-        const nextReport = await analyzeTca({
-          filters: toTcaPayload(current),
-          limit: current.limit,
-          offset,
-          aggregation: 'per_order',
-        });
-        startTransition(() => {
-          setFullResultReport(null);
-          setReport(nextReport);
-          if (selectedRoute && !nextReport.orders.some((route) => route.order_id === selectedRoute.order_id && route.route_id === selectedRoute.route_id && route.order_as_of_date === selectedRoute.order_as_of_date)) {
-            setSelectedRoute(null);
-          }
-        });
-      }
+      const nextReport = await analyzeTca({
+        filters: toTcaPayload(current),
+        limit: DEFAULT_ANALYSIS_LIMIT,
+        offset,
+        aggregation: 'per_order',
+      });
+      startTransition(() => {
+        setFullResultReport(null);
+        setReport(nextReport);
+        if (selectedRoute && !nextReport.orders.some((route) => route.order_id === selectedRoute.order_id && route.route_id === selectedRoute.route_id && route.order_as_of_date === selectedRoute.order_as_of_date)) {
+          setSelectedRoute(null);
+        }
+      });
     } catch (nextError) {
       // 数据未生成 / 库不可用等降级原因由后端结构化下发（见 services/api.ts readError），
       // 前端只负责原样呈现，不再自动触发跑数（触发已归独立仓库 Runner 的显式动作）。
@@ -197,7 +166,7 @@ export default function CostViewModule() {
     } finally {
       setIsLoading(false);
     }
-  }, [config, selectedRoute]);
+  }, [selectedRoute]);
 
   const fetchOrderReport = useCallback(async (current: CostViewUnifiedFilters) => {
     setIsLoading(true);
@@ -206,7 +175,7 @@ export default function CostViewModule() {
       const nextReport = await analyzeTcaOrders({
         filters: toTcaPayload(current),
         aggregation: 'aggregated',
-        limit: Math.max(current.limit, 200),
+        limit: Math.max(DEFAULT_ANALYSIS_LIMIT, 200),
         offset: 0,
       });
       startTransition(() => {
@@ -253,19 +222,8 @@ export default function CostViewModule() {
   }, [fetchReport]);
 
   const handlePageChange = useCallback((offset: number) => {
-    if (filters.warningOnly && fullResultReport) {
-      const nextReport = buildWarningOnlyPage(fullResultReport, config, filters, offset);
-      startTransition(() => {
-        setReport(nextReport);
-        if (selectedRoute && !nextReport.orders.some((route) => route.order_id === selectedRoute.order_id && route.route_id === selectedRoute.route_id && route.order_as_of_date === selectedRoute.order_as_of_date)) {
-          setSelectedRoute(null);
-        }
-      });
-      return;
-    }
-
     void fetchReport(filters, offset);
-  }, [config, fetchReport, filters, fullResultReport, selectedRoute]);
+  }, [fetchReport, filters]);
 
   const handleExport = useCallback(async (format: ExportFormat, scope: ExportScope) => {
     if (!report) {
@@ -279,15 +237,11 @@ export default function CostViewModule() {
 
       let sourceReport = report;
       if (scope === 'all-filtered') {
-        const backendReport = fullResultReport ?? await fetchAllFilteredOrders({
+        sourceReport = fullResultReport ?? await fetchAllFilteredOrders({
           filters: toTcaPayload(filters),
           aggregation: 'per_order',
-          limit: Math.max(filters.limit, 200),
+          limit: Math.max(DEFAULT_ANALYSIS_LIMIT, 200),
         });
-
-        sourceReport = filters.warningOnly
-          ? applyCostViewClientFilters(backendReport, config, filters)
-          : backendReport;
       }
 
       await exportCostViewReport({
@@ -350,7 +304,6 @@ export default function CostViewModule() {
             <LazyAnalysisView
               config={config}
               error={error}
-              filters={filters}
               isLoading={isLoading}
               report={report}
               orderReport={orderReport}

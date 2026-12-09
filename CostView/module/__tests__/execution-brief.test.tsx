@@ -176,11 +176,11 @@ describe('ExecutionBriefView', () => {
   });
 
   it('统一筛选态的预设与维度按单数契约传给接口', async () => {
-    renderView({ preset: 'week', traders: ['HRCHEN'], sides: ['BUY'], topN: 5 });
+    renderView({ preset: 'week', traders: ['HRCHEN'], sides: ['BUY'] });
 
     await waitFor(() => expect(mockFetchBrief).toHaveBeenCalledWith(
       expect.objectContaining({
-        preset: 'week', trader: ['HRCHEN'], side: ['BUY'], topN: 5,
+        preset: 'week', trader: ['HRCHEN'], side: ['BUY'], topN: 10,
       }),
     ));
   });

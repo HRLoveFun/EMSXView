@@ -233,26 +233,26 @@ describe('MonitoringView', () => {
     });
   });
 
-  it('指标勾选为空时热力图显示空态', async () => {
-    render(<MonitoringView filters={{ ...DEFAULT_UNIFIED_FILTERS, metrics: [] }} />);
+  it('指标开关清空后热力图显示空态', async () => {
+    const user = userEvent.setup();
+    render(<MonitoringView filters={DEFAULT_UNIFIED_FILTERS} />);
+    await waitFor(() => expect(screen.getByText('指标覆盖率热力图')).toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: '清空' }));
     await waitFor(() => expect(screen.getByText('无覆盖率数据')).toBeInTheDocument());
   });
 
-  it('指标勾选收窄后热力图列减少', async () => {
-    const { rerender } = render(
-      <MonitoringView filters={{ ...DEFAULT_UNIFIED_FILTERS, metrics: ['fill_count', 'par_rate', 'pnl_vwap'] }} />,
-    );
+  it('取消勾选指标后热力图列减少', async () => {
+    const user = userEvent.setup();
+    render(<MonitoringView filters={DEFAULT_UNIFIED_FILTERS} />);
     await waitFor(() => expect(screen.getByText('指标覆盖率热力图')).toBeInTheDocument());
-    // 后端返回三列指标，全部展示
-    expect(screen.getAllByText('fill_count').length).toBe(1);
 
-    rerender(
-      <MonitoringView
-        filters={{ ...DEFAULT_UNIFIED_FILTERS, metrics: ['par_rate', 'pnl_vwap'] }}
-      />,
-    );
+    // fill_count 文本存在于开关 label + 热力图表头两处；取消勾选后仅剩开关 label
+    expect(screen.getAllByText('fill_count').length).toBe(2);
+    const checkbox = screen.getAllByRole('checkbox')[0];
+    await user.click(checkbox);
     await waitFor(() => {
-      expect(screen.queryByText('fill_count')).not.toBeInTheDocument();
+      expect(screen.getAllByText('fill_count').length).toBe(1);
     });
   });
 

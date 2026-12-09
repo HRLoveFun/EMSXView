@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { averageMetric, countAlertOrders, evaluateThreshold, getSeverityText, getSeverityTone, weightedPnlVwap } from '../lib/thresholds';
 import { PNL_VWAP_LABELS, PNL_VWAP_SIGN_NOTE, PNL_VWAP_TOOLTIPS } from '../lib/metric-labels';
 import { formatShares } from '../lib/report-format';
-import type { AlertSeverity, CostViewConfig, CostViewUnifiedFilters, TcaRouteSummary, TcaReport } from '../types';
+import type { AlertSeverity, CostViewConfig, TcaRouteSummary, TcaReport } from '../types';
 import type { TcaOrderReport } from '../services/api';
 import { TcaOrderTable } from './TcaOrderTable';
 import { OrderAggregateTable } from './OrderAggregateTable';
@@ -24,8 +24,6 @@ const LazyVolumeDynamicsChart = lazy(async () => {
 interface AnalysisViewProps {
   config: CostViewConfig;
   error: string | null;
-  /** 模块级统一筛选态（筛选 UI 由共用面板提供，本视图不再内建） */
-  filters: CostViewUnifiedFilters;
   isLoading: boolean;
   report: TcaReport | null;
   orderReport: TcaOrderReport | null;
@@ -104,7 +102,7 @@ function createSummaryCards(report: TcaReport | null, config: CostViewConfig) {
   ] satisfies SummaryCard[];
 }
 
-export function AnalysisView({ config, error, filters, isLoading, report, orderReport, viewMode, selectedRoute, onOpenExport, onPageChange, onRefresh, onSelectRoute, onViewModeChange }: AnalysisViewProps) {
+export function AnalysisView({ config, error, isLoading, report, orderReport, viewMode, selectedRoute, onOpenExport, onPageChange, onRefresh, onSelectRoute, onViewModeChange }: AnalysisViewProps) {
   const summaryCards = createSummaryCards(report, config);
 
   return (
@@ -144,13 +142,6 @@ export function AnalysisView({ config, error, filters, isLoading, report, orderR
           <AlertDescription>
             后端 TCA_ORDER_AGG_ENABLED=0，Order View 的空结果不代表无匹配数据。请切换 Route View（/api/tca/analyze）查询路由级结果，或联系运维开启订单级聚合。
           </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {filters.warningOnly ? (
-        <Alert>
-          <AlertTitle>Warning-only view enabled</AlertTitle>
-          <AlertDescription>Only warning and critical rows from the full backend result set are shown. Pagination and all-filtered export now use the same filtered source.</AlertDescription>
         </Alert>
       ) : null}
 
