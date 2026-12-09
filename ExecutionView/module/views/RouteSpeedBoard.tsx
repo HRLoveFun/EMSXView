@@ -7,7 +7,6 @@
 import { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { fmtInt, fmtNum } from '@shared/lib/format-utils';
 import { HEALTH_PALETTE, HEALTH_RANK } from '@execution/lib/health-palette';
 import {
@@ -147,7 +146,9 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
         </div>
       )}
 
-      <ScrollArea className="max-h-[calc(100vh-300px)]">
+      {/* 原生滚动容器：高度随路由数自适应，超过视口上限才出现双向滚动条。
+          Radix ScrollArea 的 viewport 依赖确定高度，max-h 下不会滚动。 */}
+      <div className="max-h-[calc(100vh-300px)] overflow-auto overscroll-contain">
         <table className="w-full min-w-max text-xs">
           <thead className="sticky top-0 z-10 border-b border-border bg-card">
             <tr>
@@ -180,7 +181,7 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
             {rows.map(row => <Row key={row.route_key} row={row} />)}
           </tbody>
         </table>
-      </ScrollArea>
+      </div>
 
       {snapshot && (
         <div className="border-t border-border px-3 py-1.5 text-[10px] text-muted-foreground">
