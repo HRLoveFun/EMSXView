@@ -20,7 +20,7 @@ import {
 } from '@execution/lib/route-speed';
 import type { RouteSpeedRow, RouteSpeedSnapshot } from '@execution/types';
 
-const TOTAL_COLS = 25;
+const TOTAL_COLS = 26;
 
 interface RouteSpeedBoardProps {
   snapshot?: RouteSpeedSnapshot;
@@ -60,6 +60,7 @@ function Row({ row }: { row: RouteSpeedRow }) {
       <td className={`px-2 py-1.5 text-right font-mono ${tone(row.speed_ratio, 2, 3)}`}>{formatRatio(row.speed_ratio)}</td>
       <td className={`px-2 py-1.5 text-right font-mono ${tone(row.ahead_pp, 20, 35)}`}>{formatSigned(row.ahead_pp)}</td>
       <td className="px-2 py-1.5 text-right font-mono">{formatPct(row.interval_participation)}</td>
+      <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtInt(row.interval_volume)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{formatPct(row.vol_cap)}</td>
       <td className={`px-2 py-1.5 text-right font-mono ${tone(row.cap_ratio, 1, 1.25)}`}>{formatRatio(row.cap_ratio)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtNum(row.interval_vwap, 4)}</td>
@@ -95,9 +96,10 @@ const HEADERS: Array<[string, string]> = [
   ['Order#', 'text-left'], ['Route#', 'text-left'], ['Ticker', 'text-left'], ['Side', 'text-left'],
   ['Broker', 'text-left'], ['Algo', 'text-left'], ['Status', 'text-left'], ['Qty', 'text-right'],
   ['Filled', 'text-right'], ['Fill%', 'text-right'], ['Elapsed', 'text-right'], ['Speed', 'text-right'],
-  ['Plan', 'text-right'], ['Speed×', 'text-right'], ['Ahead pp', 'text-right'], ['Part', 'text-right'],
-  ['Vol Cap', 'text-right'], ['Cap×', 'text-right'], ['Ivl VWAP', 'text-right'], ['Avg Px', 'text-right'],
-  ['Dev bps', 'text-right'], ['Last Fill%', 'text-right'], ['Flags', 'text-left'], ['Data', 'text-left'],
+  ['Plan', 'text-right'], ['Speed×', 'text-right'], ['Ahead pp', 'text-right'], ['Ivl Fill%', 'text-right'],
+  ['Ivl Vol', 'text-right'], ['Vol Cap', 'text-right'], ['Cap×', 'text-right'], ['Ivl VWAP', 'text-right'],
+  ['Avg Px', 'text-right'], ['Dev bps', 'text-right'], ['Last Fill%', 'text-right'], ['Flags', 'text-left'],
+  ['Data', 'text-left'],
 ];
 
 export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: RouteSpeedBoardProps) {
@@ -235,6 +237,7 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
           {snapshot.thresholds.participation_warn_ratio} warn / {snapshot.thresholds.participation_critical_ratio} critical ·
           speed× ≥ {snapshot.thresholds.speed_warn_ratio} / {snapshot.thresholds.speed_critical_ratio} ·
           VWAP dev ≥ {snapshot.thresholds.vwap_dev_warn_bps} / {snapshot.thresholds.vwap_dev_critical_bps} bps
+          {' '}· Ivl Fill% = route fills ÷ interval market volume
         </div>
       )}
     </div>
