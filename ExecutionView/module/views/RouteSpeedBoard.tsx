@@ -4,8 +4,8 @@
  * 只消费后端快照；不可得指标显示 — 并在 Data 列标注原因。
  */
 
-import { useMemo, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Fragment, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { fmtInt, fmtNum } from '@shared/lib/format-utils';
 import { HEALTH_PALETTE, HEALTH_RANK } from '@execution/lib/health-palette';
@@ -15,6 +15,7 @@ import {
   formatPct,
   formatRatio,
   formatSigned,
+  groupByExchange,
   sortRows,
 } from '@execution/lib/route-speed';
 import type { RouteSpeedRow, RouteSpeedSnapshot } from '@execution/types';
@@ -101,10 +102,21 @@ const HEADERS: Array<[string, string]> = [
 
 export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: RouteSpeedBoardProps) {
   const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [collapsedExchanges, setCollapsedExchanges] = useState<Set<string>>(new Set());
   const rows = useMemo(() => {
     if (!snapshot) return [];
     return sortRows(filterRows(snapshot.routes, flaggedOnly));
   }, [snapshot, flaggedOnly]);
+  const groups = useMemo(() => groupByExchange(rows), [rows]);
+
+  const toggleExchange = (exchange: string) => {
+    setCollapsedExchanges(prev => {
+      const next = new Set(prev);
+      if (next.has(exchange)) next.delete(exchange);
+      else next.add(exchange);
+      return next;
+    });
+  };
 
   const summary = snapshot?.summary;
   return (
@@ -113,6 +125,7 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold">Route Speed</span>
           <Badge variant="secondary" className="text-xs">VWAP family</Badge>
+          <span className="text-[10px] text-muted-foreground">Grouped by exchange</span>
           {summary && (
             <span className="text-[11px] text-muted-foreground">
               {summary.evaluated} evaluated · {summary.flagged} flagged
@@ -178,7 +191,40 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
                 </td>
               </tr>
             )}
-            {rows.map(row => <Row key={row.route_key} row={row} />)}
+            {groups.map(group => {
+              const isCollapsed = collapsedExchanges.has(group.exchange);
+              const groupColor =
+                group.severity === 'critical'
+                  ? 'text-red-600'
+                  : group.severity === 'warning'
+                    ? 'text-amber-600'
+                    : 'text-muted-foreground';
+              return (
+                <Fragment key={group.exchange}>
+                  <tr
+                    className="cursor-pointer select-none bg-muted/40 hover:bg-muted/60 transition-colors"
+                    onClick={() => toggleExchange(group.exchange)}
+                    aria-expanded={!isCollapsed}
+                  >
+                    <td colSpan={TOTAL_COLS} className="px-3 py-1">
+                      <div className="flex items-center gap-2">
+                        {isCollapsed
+                          ? <ChevronRight className="h-3 w-3 text-muted-foreground" />
+                          : <ChevronDown className="h-3 w-3 text-muted-foreground" />}
+                        <span className={`font-semibold text-xs ${groupColor}`}>{group.exchange}</span>
+                        <span className="text-[10px] text-muted-foreground/60">({group.rows.length})</span>
+                        {group.flagged > 0 && (
+                          <span className="rounded bg-red-500/10 px-1.5 text-[10px] font-medium text-red-600">
+                            {group.flagged} flagged
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                  {!isCollapsed && group.rows.map(row => <Row key={row.route_key} row={row} />)}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
