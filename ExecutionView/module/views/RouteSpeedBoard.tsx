@@ -20,7 +20,7 @@ import {
 } from '@execution/lib/route-speed';
 import type { RouteSpeedRow, RouteSpeedSnapshot } from '@execution/types';
 
-const TOTAL_COLS = 26;
+const TOTAL_COLS = 25;
 
 interface RouteSpeedBoardProps {
   snapshot?: RouteSpeedSnapshot;
@@ -66,7 +66,6 @@ function Row({ row }: { row: RouteSpeedRow }) {
       <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtNum(row.interval_vwap, 4)}</td>
       <td className="px-2 py-1.5 text-right font-mono">{fmtNum(row.avg_price, 4)}</td>
       <td className={`px-2 py-1.5 text-right font-mono ${tone(row.vwap_dev_bps, 10, 25)}`}>{formatSigned(row.vwap_dev_bps)}</td>
-      <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{formatPct(row.last_fill_ratio)}</td>
       <td className="px-2 py-1.5">
         <div className="flex flex-wrap gap-1">
           {row.flags.map(flag => (
@@ -98,8 +97,7 @@ const HEADERS: Array<[string, string]> = [
   ['Filled', 'text-right'], ['Fill%', 'text-right'], ['Elapsed', 'text-right'], ['Speed', 'text-right'],
   ['Plan', 'text-right'], ['Speed×', 'text-right'], ['Ahead pp', 'text-right'], ['Ivl Fill%', 'text-right'],
   ['Ivl Vol', 'text-right'], ['Vol Cap', 'text-right'], ['Cap×', 'text-right'], ['Ivl VWAP', 'text-right'],
-  ['Avg Px', 'text-right'], ['Dev bps', 'text-right'], ['Last Fill%', 'text-right'], ['Flags', 'text-left'],
-  ['Data', 'text-left'],
+  ['Avg Px', 'text-right'], ['Dev bps', 'text-right'], ['Flags', 'text-left'], ['Data', 'text-left'],
 ];
 
 export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: RouteSpeedBoardProps) {
