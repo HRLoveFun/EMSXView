@@ -6,6 +6,7 @@ import {
   formatPct,
   formatRatio,
   formatSigned,
+  groupByExchange,
   sortRows,
 } from './route-speed';
 import type { RouteSpeedDataStatus, RouteSpeedRow } from '../types/route-speed';
@@ -90,6 +91,23 @@ describe('route-speed helpers', () => {
     expect(formatPct(null)).toBe('—');
     expect(formatRatio(null)).toBe('—');
     expect(formatSigned(null)).toBe('—');
+  });
+
+  it('groups by exchange with worst group first', () => {
+    const rows = [
+      row({ route_key: 'us-1', exchange: 'US' }),
+      row({ route_key: 'jp-1', exchange: 'JP', severity: 'critical' }),
+      row({ route_key: 'us-2', exchange: 'US', severity: 'warning' }),
+      row({ route_key: 'none', exchange: '' }),
+      row({ route_key: 'jp-2', exchange: 'JP' }),
+    ];
+    const groups = groupByExchange(rows);
+    expect(groups.map(g => g.exchange)).toEqual(['JP', 'US', '(no exchange)']);
+    expect(groups[0].flagged).toBe(1);
+    expect(groups[0].severity).toBe('critical');
+    expect(groups[1].rows.map(r => r.route_key)).toEqual(['us-2', 'us-1']);
+    expect(groups[1].flagged).toBe(1);
+    expect(groups[2].rows.map(r => r.route_key)).toEqual(['none']);
   });
 
   it('formats fractions, ratios and signed numbers', () => {

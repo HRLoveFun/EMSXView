@@ -37,6 +37,41 @@ export function sortRows(rows: RouteSpeedRow[]): RouteSpeedRow[] {
   });
 }
 
+export interface RouteSpeedGroup {
+  exchange: string;
+  rows: RouteSpeedRow[];
+  flagged: number;
+  severity: RouteSpeedSeverity;
+}
+
+/** 按交易所分组：组内按严重度排序；组间最严重在前，其次交易所字母序。 */
+export function groupByExchange(rows: RouteSpeedRow[]): RouteSpeedGroup[] {
+  const buckets = new Map<string, RouteSpeedRow[]>();
+  for (const row of rows) {
+    const key = row.exchange.trim() || '(no exchange)';
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(row);
+    else buckets.set(key, [row]);
+  }
+  const groups = Array.from(buckets.entries()).map(([exchange, items]) => {
+    const sorted = sortRows(items);
+    return {
+      exchange,
+      rows: sorted,
+      flagged: countFlagged(sorted),
+      severity: sorted.reduce<RouteSpeedSeverity>(
+        (worst, row) => (SEVERITY_RANK[row.severity] > SEVERITY_RANK[worst] ? row.severity : worst),
+        'healthy',
+      ),
+    };
+  });
+  return groups.sort(
+    (a, b) =>
+      SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] ||
+      a.exchange.localeCompare(b.exchange),
+  );
+}
+
 /** 小数（0.052）→ 百分比文本（5.20%）。 */
 export function formatPct(value: number | null, digits = 2): string {
   return value == null ? '—' : `${(value * 100).toFixed(digits)}%`;
