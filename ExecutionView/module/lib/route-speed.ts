@@ -92,6 +92,7 @@ export function dataStatusText(status: RouteSpeedDataStatus): string {
   if (status.quote === 'no_quote') reasons.push('no quote');
   if (status.quote === 'stale') reasons.push('stale quote');
   if (status.baseline === 'none') reasons.push('no baseline');
+  if (status.baseline === 'since_first_sample') reasons.push('since first sample');
   if (status.window === 'warming_up') reasons.push('warming up');
   if (status.vwap === 'missing') reasons.push('no vwap');
   if (status.cap === 'missing') reasons.push('no cap');

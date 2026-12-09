@@ -119,6 +119,7 @@ describe('route-speed helpers', () => {
 
   it('summarises unavailable reasons', () => {
     expect(dataStatusText(STATUS)).toBe('ok');
+    expect(dataStatusText({ ...STATUS, baseline: 'since_first_sample' })).toBe('since first sample');
     expect(dataStatusText({
       ...STATUS,
       quote: 'stale',
