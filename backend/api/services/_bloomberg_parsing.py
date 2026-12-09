@@ -63,14 +63,45 @@ def format_strategy_time(raw: int) -> str:
     return f"{h:02d}:{m:02d}"
 
 
-# ── Currency & exchange derivation ─────────────────────────────────────
+# ── Currency & exchange derivation（含小计价单位报价）─────────────────
 
-# Mapping of Bloomberg exchange suffixes to trading currencies
+# LN / IT / SJ 的行情以本国主流货币的 1/100 报价，Bloomberg 币种代码末位小写
+# （GBp / ILs / ZAr）。CRNCY refdata 在本仓库统一大写后丢失该标记，故按交易所
+# 还原：交易所 → (主流货币, 报价单位货币)。金额换算 = 价格 × 数量 × FX × 系数。
+_MINOR_UNIT_CURRENCY_BY_EXCHANGE = {
+    "LN": ("GBP", "GBp"),
+    "IT": ("ILS", "ILs"),
+    "SJ": ("ZAR", "ZAr"),
+}
+
+#: 小计价单位货币 → 换回主流货币单位的系数
+#: 与 CostView 报告层 ``report_measure.MINOR_UNIT_FACTORS`` 同口径（跨模块禁止直接 import）
+MINOR_UNIT_FACTORS = {"GBp": 0.01, "ILs": 0.01, "ZAr": 0.01}
+
+
+def quoted_currency(exchange: str, currency: str) -> str:
+    """把交易所的主流货币代码换成实际报价单位代码（GBP→GBp、ILS→ILs、ZAR→ZAr）。
+
+    仅在交易所属于小计价单位市场、且订单币种为空或等于该国主流货币时替换；
+    显式其它币种（如 LN 上市的 USD 计价标的）保持原值。
+    """
+    major_minor = _MINOR_UNIT_CURRENCY_BY_EXCHANGE.get((exchange or "").strip().upper())
+    if major_minor is None:
+        return currency or ""
+    major, minor = major_minor
+    code = (currency or "").strip()
+    if not code or code.upper() == major:
+        return minor
+    return code
+
+
+# Mapping of Bloomberg exchange suffixes to quoted currencies
+# （LN / IT / SJ 以本国主流货币的 1/100 报价，故填小计价单位代码）
 _EXCHANGE_CURRENCY_MAP = {
     "US": "USD", "UN": "USD", "UQ": "USD", "UW": "USD", "UA": "USD", "UP": "USD",
     "CT": "USD", "UF": "USD",
     "CN": "CAD", "CF": "CAD",
-    "LN": "GBP", "LI": "GBP",
+    "LN": "GBp", "LI": "GBP",
     "JP": "JPY", "JT": "JPY",
     "HK": "HKD",
     "CH": "CNY", "CS": "CNY", "CG": "CNY", "CI": "CNY", "C1": "CNY", "C2": "CNY",
@@ -93,13 +124,17 @@ _EXCHANGE_CURRENCY_MAP = {
     "NZ": "NZD",
     "ST": "SEK", "NO": "NOK", "DC": "DKK", "FH": "EUR",
     "SW": "CHF", "SE": "CHF",
-    "SJ": "ZAR",
+    "IT": "ILs",
+    "SJ": "ZAr",
     "AB": "AED",
 }
 
 
 def derive_currency(currency_pair: str, ticker: str) -> str:
-    """Derive the **trading currency** of the security.
+    """Derive the **quoted currency** of the security.
+
+    LN / IT / SJ 返回小计价单位代码（GBp / ILs / ZAr，价格为 1/100 主流货币）；
+    其它市场返回主流货币代码。
 
     EMSX_CURRENCY_PAIR is unreliable for this purpose because:
       - It may return the settlement/user currency ("USD") for non-USD securities.

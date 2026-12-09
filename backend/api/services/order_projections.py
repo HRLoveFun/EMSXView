@@ -11,6 +11,7 @@ import logging
 from typing import List, Optional, Dict, Callable
 
 from schemas import Order, OrderFilters
+from services._bloomberg_parsing import MINOR_UNIT_FACTORS, quoted_currency
 
 logger = logging.getLogger("main")
 
@@ -61,18 +62,25 @@ def _apply_odd_lot(
         updates["isOddLot"] = None
 
 
-def _apply_currency(o: Order, updates: dict, ctx: dict) -> tuple[str, Optional[float]]:
-    """权威交易币种与 USD 汇率：写入 updates 并返回 (auth_ccy, fx_rate)。"""
-    auth_ccy = ctx["ticker_currencies"].get(o.symbol) or o.currency or ""
+def _apply_currency(
+    o: Order, updates: dict, ctx: dict, exchange: str,
+) -> tuple[str, Optional[float]]:
+    """权威报价币种与 USD 汇率：写入 updates 并返回 (quoted_ccy, fx_rate)。
+
+    报价币种按交易所还原小计价单位（LN→GBp、IT→ILs、SJ→ZAr）；FX 汇率缓存
+    以主流货币代码（GBP/ILS/ZAR）为键，故查表时统一大写。
+    """
+    ccy = ctx["ticker_currencies"].get(o.symbol) or o.currency or ""
+    auth_ccy = quoted_currency(exchange, ccy)
     if auth_ccy and auth_ccy != o.currency:
         updates["currency"] = auth_ccy
 
     fx_rate: Optional[float] = None
     if auth_ccy:
-        if auth_ccy == "USD":
+        if auth_ccy.upper() == "USD":
             fx_rate = 1.0
         else:
-            fx_rate = ctx["fx_rates"].get(auth_ccy)
+            fx_rate = ctx["fx_rates"].get(auth_ccy.upper())
         if fx_rate is not None:
             updates["fxRate"] = round(fx_rate, 6) if fx_rate != 1.0 else 1.0
     return auth_ccy, fx_rate
@@ -94,15 +102,14 @@ def _apply_dollar_value(
     auth_ccy: str,
     fx_rate: Optional[float],
 ) -> None:
+    """USD 金额 = 价格 × 数量 × FX × 小计价单位系数（GBp/ILs/ZAr 为 0.01）。"""
     if not (best_price and o.quantity > 0):
         return
-    if auth_ccy == "USD" or not auth_ccy:
+    if auth_ccy.upper() in ("", "USD"):
         updates["dollarValueUsd"] = round(best_price * o.quantity, 0)
     elif fx_rate is not None and fx_rate > 0:
-        if auth_ccy in ("GBP", "ZAR"):
-            updates["dollarValueUsd"] = round(best_price * o.quantity * fx_rate / 100, 0)
-        else:
-            updates["dollarValueUsd"] = round(best_price * o.quantity * fx_rate, 0)
+        factor = MINOR_UNIT_FACTORS.get(auth_ccy, 1.0)
+        updates["dollarValueUsd"] = round(best_price * o.quantity * fx_rate * factor, 0)
 
 
 def _enrich_order(o: Order, ctx: dict) -> tuple[dict, bool, str]:
@@ -117,8 +124,8 @@ def _enrich_order(o: Order, ctx: dict) -> tuple[dict, bool, str]:
         effective_exchange=effective_exchange,
         odd_lot_markets=ctx["odd_lot_markets"],
     )
-    auth_ccy, fx_rate = _apply_currency(o, updates, ctx)
-    fx_miss = bool(auth_ccy) and auth_ccy != "USD" and fx_rate is None
+    auth_ccy, fx_rate = _apply_currency(o, updates, ctx, effective_exchange)
+    fx_miss = bool(auth_ccy) and auth_ccy.upper() != "USD" and fx_rate is None
     best_price = _best_price(o, vwap, effective_last)
     _apply_dollar_value(
         o,

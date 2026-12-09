@@ -43,6 +43,7 @@ from schemas import (
     Violation,
 )
 from services import compliance_service
+from services._bloomberg_parsing import quoted_currency
 from services.pre_trade_checks import pre_trade_checks, split_by_severity
 from services.route_service import ROUTABLE_STATUSES
 
@@ -141,7 +142,10 @@ def _inject_currency_fx(bloomberg: Any, parent_order: Any) -> None:
     ccy = getattr(parent_order, "currency", None) or ""
     ticker_currencies = getattr(bloomberg, "_ticker_currencies", {})
     symbol = getattr(parent_order, "symbol", None)
-    auth_ccy = ticker_currencies.get(symbol) or ccy or ""
+    exchange = getattr(parent_order, "exchange", None) or ""
+    base_ccy = ticker_currencies.get(symbol) or ccy or ""
+    # 小计价单位市场还原报价单位（GBp/ILs/ZAr），与 enrich_orders 同口径
+    auth_ccy = quoted_currency(exchange, base_ccy)
     if not auth_ccy:
         return
     # 缓存值与订单不一致时以缓存为准
@@ -150,11 +154,11 @@ def _inject_currency_fx(bloomberg: Any, parent_order: Any) -> None:
     # 注入 fxRate（已设置则跳过）
     if getattr(parent_order, "fxRate", None):
         return
-    if auth_ccy == "USD":
+    if auth_ccy.upper() == "USD":
         parent_order.fxRate = 1.0
         return
     fx_rates = getattr(bloomberg, "_fx_rates", {})
-    rate = fx_rates.get(auth_ccy)
+    rate = fx_rates.get(auth_ccy.upper())
     if rate is not None:
         parent_order.fxRate = round(rate, 6)
 

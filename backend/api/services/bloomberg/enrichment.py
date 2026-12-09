@@ -577,9 +577,12 @@ class MarketDataEnrichmentService:
 
         currencies: set = set()
         for o in self._subscription_engine.orders.values():
-            if o.currency and o.currency != "USD" and len(o.currency) == 3:
-                currencies.add(o.currency)
+            # 报价单位代码（GBp/ILs/ZAr）归一为主流货币后查 FX
+            ccy = (o.currency or "").strip().upper()
+            if ccy and ccy != "USD" and len(ccy) == 3:
+                currencies.add(ccy)
         for ccy in self._ticker_currencies.values():
+            ccy = (ccy or "").strip().upper()
             if ccy and ccy != "USD" and len(ccy) == 3:
                 currencies.add(ccy)
         if not currencies:
@@ -650,7 +653,8 @@ class MarketDataEnrichmentService:
             return
         updated = 0
         for sec, values in ((result.data if result else {}) or {}).items():
-            crncy = str((values or {}).get("CRNCY") or "").strip().upper()
+            # 保留末位大小写（GBp/ILs/ZAr）：小写表示以 1/100 货币单位报价
+            crncy = str((values or {}).get("CRNCY") or "").strip()
             if not crncy or len(crncy) != 3:
                 continue
             self._ticker_currencies[sec] = crncy
@@ -1401,9 +1405,12 @@ class MarketDataEnrichmentService:
 
         currencies: set = set()
         for o in self._subscription_engine.orders.values():
-            if o.currency and o.currency != "USD" and len(o.currency) == 3:
-                currencies.add(o.currency)
+            # 报价单位代码（GBp/ILs/ZAr）归一为主流货币后查 FX
+            ccy = (o.currency or "").strip().upper()
+            if ccy and ccy != "USD" and len(ccy) == 3:
+                currencies.add(ccy)
         for ccy in self._ticker_currencies.values():
+            ccy = (ccy or "").strip().upper()
             if ccy and ccy != "USD" and len(ccy) == 3:
                 currencies.add(ccy)
         if not currencies:
@@ -1566,7 +1573,8 @@ class MarketDataEnrichmentService:
                 if entry.hasElement("fieldData"):
                     fd = entry.getElement("fieldData")
                     if fd.hasElement("CRNCY"):
-                        crncy = fd.getElementAsString("CRNCY").strip().upper()
+                        # 保留末位大小写（GBp/ILs/ZAr）：小写表示以 1/100 货币单位报价
+                        crncy = fd.getElementAsString("CRNCY").strip()
                         if crncy and len(crncy) == 3:
                             self._ticker_currencies[sec] = crncy
                             for o in self._subscription_engine.orders.values():
