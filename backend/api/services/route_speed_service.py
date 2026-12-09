@@ -201,12 +201,12 @@ def _prune_state(now_epoch: float) -> None:
 # ---------------------------------------------------------------------------
 
 def _is_active(route: Mapping[str, Any]) -> bool:
-    status = str(route.get("status") or "").upper()
-    if status not in calc.ACTIVE_STATUSES:
-        return False
-    amount = calc.to_number(route.get("amount")) or 0.0
-    filled = calc.to_number(route.get("filled")) or 0.0
-    return amount > filled
+    """状态非终态即视为活跃。
+
+    不再用 ``amount > filled`` 兜底：路由已全成但状态仍为 WORKING/PARTFILL 时
+    （券商确认延迟），按剩余量过滤会让它在面板上提前消失。
+    """
+    return str(route.get("status") or "").upper() in calc.ACTIVE_STATUSES
 
 
 def _select_routes(routes: list[dict], family: str, include_all: bool) -> list[dict]:

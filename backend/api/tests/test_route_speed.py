@@ -486,6 +486,20 @@ def test_compute_snapshot_excludes_terminal_statuses():
     assert snapshot["summary"]["routes"] == 0
 
 
+def test_compute_snapshot_keeps_fully_filled_working_route():
+    """券商确认延迟：已全成但状态仍 WORKING 的路由不得从面板提前消失。"""
+    svc.reset_state()
+    at_10_30 = _utc(15, 30)
+    fake = FakeBloomberg(
+        [_route(status="WORKING", filled=10_000, dayFill=10_000)],
+        {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30))},
+        {"AAPL US Equity": 100.0},
+    )
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    assert len(snapshot["routes"]) == 1
+    assert snapshot["routes"][0]["fill_pct"] == pytest.approx(100.0)
+
+
 # ---------------------------------------------------------------------------
 # 路由端点
 # ---------------------------------------------------------------------------
