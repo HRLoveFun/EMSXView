@@ -2,6 +2,7 @@
 // Receives shell services via useShellContext() and contributes toolbar info via onContribute.
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { MonitorBoard } from '@execution/views/MonitorBoard';
+import { RouteSpeedBoard } from '@execution/views/RouteSpeedBoard';
 import { ExecutionBoard } from '@execution/views/ExecutionBoard';
 import { ExecutionViewTabs } from '@execution/views/ExecutionViewTabs';
 import { SettingsBoard } from '@execution/views/settings/SettingsBoard';
@@ -10,6 +11,7 @@ import { DailyBrokerPolicyConfirmModal } from '@execution/components/daily-broke
 import { useExecutionViewData } from '@execution/hooks/use-execution-view-data';
 import { useOrdersStream } from '@execution/hooks/use-orders-stream';
 import { useRoutesStream } from '@execution/hooks/use-routes-stream';
+import { useRouteSpeed } from '@execution/hooks/use-route-speed';
 import { useExecutionState } from '@execution/hooks/use-execution-state';
 import type {
   ExecutionModuleContribution,
@@ -103,6 +105,15 @@ export default function ExecutionModule({ onContribute }: ExecutionModuleProps) 
     handleFilterChange,
   } = useExecutionState({ effectiveOrders });
 
+  // 232：路由级实时执行速度（模块级轮询，切页签不断基线）
+  const {
+    snapshot: routeSpeedSnapshot,
+    error: routeSpeedError,
+    isLoading: routeSpeedLoading,
+    flagged: routeSpeedFlagged,
+    reload: reloadRouteSpeed,
+  } = useRouteSpeed({ enabled: isBackendReady && isAuthenticated });
+
   // Toolbar order count
   const toolbarOrderCount = useMemo(() => {
     switch (activeTab) {
@@ -164,6 +175,7 @@ export default function ExecutionModule({ onContribute }: ExecutionModuleProps) 
         activeTab={activeTab}
         onTabChange={setActiveTab}
         monitorExceptionCount={monitorExceptionCount}
+        speedExceptionCount={routeSpeedFlagged}
         monitorView={
           <div className="space-y-4">
             <MonitorBoard
@@ -179,6 +191,14 @@ export default function ExecutionModule({ onContribute }: ExecutionModuleProps) 
               onExceptionCountChange={setMonitorExceptionCount}
             />
           </div>
+        }
+        speedView={
+          <RouteSpeedBoard
+            snapshot={routeSpeedSnapshot}
+            isLoading={routeSpeedLoading}
+            error={routeSpeedError}
+            onRefresh={reloadRouteSpeed}
+          />
         }
         executionView={
           <ExecutionBoard

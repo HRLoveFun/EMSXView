@@ -170,3 +170,7 @@ CostView/data.migrated.*/
 !MarketView/tests/fixtures/*.csv
 # 例外：算法白名单测试夹具（057 DL-16，虚拟 broker/策略的样板格式；真实白名单在仓库外，禁止入库）
 !backend/api/tests/fixtures/*.xlsx
+
+# --- 质量门禁工具产物（crapper/dryer/mutator，可再生成） ---
+.metrics/
+target/

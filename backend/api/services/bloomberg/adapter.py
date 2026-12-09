@@ -197,6 +197,16 @@ class BloombergEMSXService:
         """下划线别名（兼容既有调用方）。"""
         return self._enrich.price_changes
 
+    @property
+    def mkt_vwap(self) -> Dict[str, float]:
+        """逐票累计 VWAP（Bloomberg ``VWAP`` 字段；覆盖率 partial，缺失即无键）。"""
+        return self._enrich.mkt_vwap
+
+    @property
+    def _mkt_vwap(self) -> Dict[str, float]:
+        """下划线别名（兼容既有调用方/测试替身）。"""
+        return self._enrich.mkt_vwap
+
     def add_mktdata_tickers(self, tickers, **kwargs):
         """代理到 MarketDataEnrichmentService（057 DL-29：池内标的实时价订阅）。"""
         return self._enrich.add_mktdata_tickers(tickers, **kwargs)
@@ -386,6 +396,21 @@ class BloombergEMSXService:
 
         return orders
 
+    def _cached_routes(self) -> List[dict]:
+        """订阅缓存快照 + 父单富化（不连接、不等 INIT_PAINT）。"""
+        with self._sub.data_lock:
+            routes = list(self._sub.routes.values())
+            orders_snapshot = dict(self._sub.orders)
+        return enrich_routes(routes, orders_snapshot, derive_exchange=derive_exchange)
+
+    def get_cached_routes(self) -> List[dict]:
+        """只读路由快照：供实时监控端点使用，无副作用、不阻塞。
+
+        与 :meth:`get_routes` 的区别：不触发 ``connect()``、不等 INIT_PAINT、
+        不改连接状态；订阅缓存为空时直接返回空列表。
+        """
+        return self._cached_routes()
+
     async def get_routes(self) -> List[dict]:
         """Return enriched routes from the live subscription cache."""
         if not await self.connect():
@@ -413,12 +438,9 @@ class BloombergEMSXService:
                     logger.warning("Route subscription failed — resetting for reconnect")
                     self._conn.connected = False
 
-        with self._sub.data_lock:
-            routes = list(self._sub.routes.values())
-            orders_snapshot = dict(self._sub.orders)
+        routes = self._cached_routes()
         logger.info("Returning %d routes from subscription cache", len(routes))
-
-        return enrich_routes(routes, orders_snapshot, derive_exchange=derive_exchange)
+        return routes
 
     # ── Public API: Order/Route operations (delegated to RequestHandler)
 
