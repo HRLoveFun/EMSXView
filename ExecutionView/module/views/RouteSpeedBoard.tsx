@@ -101,7 +101,7 @@ const HEADERS: Array<[string, string]> = [
 ];
 
 export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: RouteSpeedBoardProps) {
-  const [flaggedOnly, setFlaggedOnly] = useState(true);
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
   const rows = useMemo(() => {
     if (!snapshot) return [];
     return sortRows(filterRows(snapshot.routes, flaggedOnly));
@@ -169,7 +169,11 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
             {!isLoading && rows.length === 0 && (
               <tr>
                 <td colSpan={TOTAL_COLS} className="py-8 text-center text-muted-foreground">
-                  {flaggedOnly ? 'No flagged VWAP routes' : 'No active VWAP routes'}
+                  {snapshot && snapshot.routes.length > 0
+                    ? `No flagged VWAP routes — ${snapshot.routes.length} evaluated; uncheck "Only flagged" to see all`
+                    : flaggedOnly
+                      ? 'No flagged VWAP routes'
+                      : 'No active VWAP routes'}
                 </td>
               </tr>
             )}
