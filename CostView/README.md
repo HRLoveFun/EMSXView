@@ -131,7 +131,9 @@ python main.py
 
 | 组件 | 适用 | 关键行为 |
 | --- | --- | --- |
-| `components/SegmentedField.tsx` | 2–6 个短枚举（方向 / 粒度 / 质量 / 排序 / 导出格式等） | 平铺按钮，点击即切换；多选模式再点取消，`clearValue` 提供「全部」 |
+| `components/SegmentedField.tsx` | 2–6 个短枚举（方向 / 排序 / 导出格式等） | 平铺按钮，点击即切换；多选模式再点取消，`clearValue` 提供「全部」 |
+| `components/DateRangeField.tsx` | 自定义日期区间（Brief / Report 的「自定义」，以及无预设页签） | 起止成对输入，起始 ≤ 截止由 min/max 互相约束，未来日期不可选，倒置以刚改动的一端为准 |
+| `@/components/ui/select`（shadcn） | 时间范围预设（Brief / Report / Monitoring）与聚合粒度（Report / Monitoring / Evaluation） | 下拉列表单选；预设选项按页签白名单收窄（`lib/filter-capabilities.ts::presetOptionsFor`），一次展开即可看到全部选项 |
 | `components/SearchableSelect.tsx` | 选项 > 6 或多选（交易员 / 标的 / Broker / 算法 / 市场） | 输入即过滤（多关键词 AND）、↑↓/Enter/Esc、已选/最近/全部分组、已选 chip 可直接移除、`allowCustom` 支持自由输入 |
 | `components/SavedViewBar.tsx` | 高频复用的整组筛选 | 命名保存 / 一键套用 / 删除；按 scope 存 localStorage（`lib/saved-views.ts`，带 schema 版本） |
 
@@ -140,8 +142,9 @@ python main.py
 - 常用维度常驻首屏，长尾维度收进「更多筛选」并显示生效项数徽标（见 `TraderFilterBar`）。
 - 多选控件不因选择而关闭，允许连续勾选；单选控件选中即关闭。
 - 最近使用值按 scope 记录（`lib/recent-values.ts`），同一作用域最多 6 个，列表顶部置顶。
+- **时间范围（2026-12-09 起）**：界面标签为「时间范围」（域内仍称「期间」），预设与聚合粒度都由下拉列表选择；选「自定义」时右侧展开成对日期区间，首次展开自动补齐近 7 天可编辑区间，日期不得晚于今天。日期区间只在真正用日期取数时出现——Brief / Report 仅在「自定义」下显示，Monitoring 只按预设取数（不显示日期），Analysis / Scorecard / Evaluation / Trader 不使用预设（只显示日期区间）。切换页签时预设按目标页白名单收敛（Brief 的「当天 / 上一交易日」落到 Report / Monitoring 时回落「最近数据日」），避免面板无选中项而后端静默回落。
 - 筛选变更立即生效；页码统一由 `lib/trader-filters.ts` 的 `traderFiltersToQuery` 换算，非翻页变更回到第 1 页。
-- **Brief 条件「变更即生效」**：期间、自定义日期与维度筛选直接写入模块级共用筛选态，查询键随之变化并自动重新取数；包头只保留一个「刷新」按钮，用于按当前条件手动重取（没开自动检查或想立即刷新时用）。面板不再出现第二个「生成简报」按钮——生效入口按子模块收敛：Brief / Report / Trader / Monitoring / Evaluation 改完即生效，Analysis 用面板的 Analyze，Scorecard 用页内「计算评分卡」，Configure 不使用筛选（`lib/filter-capabilities.ts::filterApplyMode` 是唯一判定）。
+- **Brief 条件「变更即生效」**：时间范围（预设或自定义日期）与维度筛选直接写入模块级共用筛选态，查询键随之变化并自动重新取数；包头只保留一个「刷新」按钮，用于按当前条件手动重取（没开自动检查或想立即刷新时用）。面板不再出现第二个「生成简报」按钮——生效入口按子模块收敛：Brief / Report / Trader / Monitoring / Evaluation 改完即生效，Analysis 用面板的 Analyze，Scorecard 用页内「计算评分卡」，Configure 不使用筛选（`lib/filter-capabilities.ts::filterApplyMode` 是唯一判定）。
 - **Brief 单日按市场本地日期解析**：`today` = 所选市场本地当天，`prev` = 上一交易日（周末回退到周五，暂未接交易所节假日日历），`day` = 该市场正式库最近数据日；多市场当前不在同一交易日时单日请求返回 422，要求只选一个市场或改用正式区间。自定义区间结束日不得晚于市场今天，未来日期 422。
 - **Brief 自动刷新是「探测式」**：每 1 分钟（可切 5 分钟或关闭）调用 `/api/tca/data-freshness`；`today` / `prev` / `day` / `week` 在数据日变化时自动重取，`month` / `quarter` / `year` / 自定义区间只提示「数据已更新（大区间请手动刷新）」。展示临时口径或自动口径的「当天/上一交易日」时直接重取简报，以便收盘后及时切到当日临时。间隔存 `localStorage`（`emsx_costview_brief_refresh_v1`），页面隐藏时不探测、恢复可见时立即补一次。
 - **Brief 数据来源与期间解耦**：`auto` 只在**同一目标日**内选择来源——正式库已有该日 → 正式；否则 → 当日临时；区间期间固定正式并在 `resolution.reason` 说明。临时口径读 `intraday_order_snapshots`（运营库订单投影的只读镜像），支持同一套维度筛选（暂不支持 Algo，选中时 422），标 `provisional`；IS / 机会成本 / 延迟成本与未成交订单的委托金额不可得，均在 `data_availability` 披露。文件存在但表缺失、清单状态异常或清单交易日不一致时返回 503 `data_not_ready`，只有清单可用且确实 0 单才返回 `data_status=no_trades`。次日日更后同一订单以正式数据为准，排名与对外结论只用正式口径。

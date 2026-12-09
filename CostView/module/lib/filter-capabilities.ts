@@ -4,7 +4,7 @@ import type { CostViewModuleTab, CostViewUnifiedFilters, FilterFieldKey, FilterP
 export type FilterGroup = 'time' | 'dimension' | 'scope';
 
 export const FILTER_FIELD_META: Record<FilterFieldKey, { label: string; group: FilterGroup }> = {
-  preset: { label: '期间', group: 'time' },
+  preset: { label: '时间范围', group: 'time' },
   startDate: { label: '起始日期', group: 'time' },
   endDate: { label: '截止日期', group: 'time' },
   exchanges: { label: '市场', group: 'dimension' },
@@ -116,6 +116,24 @@ export function frozenReason(tab: CostViewModuleTab, key: FilterFieldKey): strin
     return `选择「自定义」期间后才可编辑${label}`;
   }
   return `「${TAB_LABELS[tab]}」不使用${label}筛选`;
+}
+
+/**
+ * 页签切换时收敛期间预设（切页签的唯一入口调用）。
+ *
+ * Brief 独有的「当天 / 上一交易日」在 Report / Monitoring 无对应项：
+ * 不收敛会让面板没有任何选中项，后端还会静默回落到「最近数据日」。
+ * 不消费预设的页签（Analysis / Trader / Scorecard / Evaluation）保持原值，
+ * 在 Brief ↔ Report ↔ Monitoring 之间往返时保留用户上次的选择。
+ */
+export function normalizeFiltersForTab(
+  filters: CostViewUnifiedFilters,
+  tab: CostViewModuleTab,
+): CostViewUnifiedFilters {
+  const allowed = presetOptionsFor(tab);
+  if (!allowed.length || allowed.includes(filters.preset)) return filters;
+  const fallback = allowed.includes('day') ? 'day' : allowed[0];
+  return { ...filters, preset: fallback };
 }
 
 /**

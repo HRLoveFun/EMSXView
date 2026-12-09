@@ -4,6 +4,13 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { cn } from '@shared/lib/utils';
 import {
   FILTER_FIELD_META,
@@ -16,6 +23,12 @@ import {
   type FilterApplyMode,
 } from '../lib/filter-capabilities';
 import { parseSort } from '../lib/unified-filters';
+import {
+  defaultCustomRange,
+  isCompleteRange,
+  localToday,
+  normalizeCustomRange,
+} from '../lib/date-range';
 import type {
   CostViewModuleTab,
   CostViewUnifiedFilters,
@@ -23,7 +36,7 @@ import type {
   FilterOptionSet,
   FilterPeriodPreset,
 } from '../types';
-import { DateField } from './DateField';
+import { DateRangeField } from './DateRangeField';
 import { SearchableSelect } from './SearchableSelect';
 import { SegmentedField, type SegmentedOption } from './SegmentedField';
 
@@ -82,10 +95,12 @@ interface UnifiedFilterPanelProps {
  * 模块级共用筛选面板：整个 CostView 只有这一块筛选区。
  *
  * 字段是否可用完全由 `isFieldApplicable` 判定（唯一能力矩阵）：
- * 不适用的字段视觉冻结（置灰 + 锁标 + 原因提示）且**实际不可输入**
+ * 不适用的**维度字段**视觉冻结（置灰 + 锁标 + 原因提示）且**实际不可输入**
  * —— 控件 disabled + 回调短路 + 模块级写入守卫，三重保证。
  *
- * 只放跨子模块通用的筛选；单子模块专属能力已移除（见 filter-capabilities）。
+ * 时间范围是唯一例外：不在当前页签消费时整组不渲染（下拉 + 日期区间），
+ * 日期区间只在「本页用日期取数且当前处于自定义区间」时出现 —— 被预设接管
+ * 的两个输入框常驻只会占据版面并给出两个锁标，不如让「自定义」一键展开。
  */
 export function UnifiedFilterPanel({
   activeTab,
@@ -104,11 +119,17 @@ export function UnifiedFilterPanel({
     return map;
   }, [activeTab, filters]);
 
-  /** 冻结字段的写入一律丢弃：视觉之外的真实阻断 */
+  /**
+   * 冻结字段的写入一律丢弃（视觉之外的真实阻断）。
+   *
+   * 适用性按**合并后**的筛选态判定：同一批 patch 内字段会互相影响
+   * （如 preset→custom 之后日期才可写），按渲染时的旧值判定会把日期丢弃。
+   */
   const update = (patch: Partial<CostViewUnifiedFilters>) => {
+    const candidate = { ...filters, ...patch };
     const allowed: Partial<CostViewUnifiedFilters> = {};
     for (const [key, value] of Object.entries(patch) as Array<[FilterFieldKey, unknown]>) {
-      if (!applicable[key]) continue;
+      if (!isFieldApplicable(activeTab, key, candidate)) continue;
       Object.assign(allowed, { [key]: value });
     }
     if (Object.keys(allowed).length) onChange(allowed);
@@ -118,6 +139,42 @@ export function UnifiedFilterPanel({
     value,
     label: PRESET_LABELS[value],
   }));
+
+  const today = localToday();
+  // 期间只在消费预设的页签出现；日期区间只在真正用日期取数时出现
+  const showPreset = presetOptions.length > 0;
+  const showDateRange = applicable.startDate || applicable.endDate;
+  const showGranularity = applicable.granularity;
+  // 跨页签遗留的预设（如 Brief 的 today 落到 Report）不显示为已选，避免下拉空文本
+  const presetValue = presetOptions.some((option) => option.value === filters.preset)
+    ? filters.preset
+    : '';
+  const rangeRequired = filters.preset === 'custom';
+  const rangeError = !showDateRange
+    ? null
+    : filters.startDate && filters.endDate && filters.startDate > filters.endDate
+      ? '起始日期不能晚于截止日期'
+      : rangeRequired && (!filters.startDate || !filters.endDate)
+        ? '请同时选择起始与截止日期'
+        : null;
+  const rangeHint = showDateRange && !rangeRequired && !filters.startDate && !filters.endDate
+    ? '留空表示不限日期'
+    : null;
+  const showTimeRow = showPreset || showDateRange || showGranularity;
+
+  /** 切到「自定义」时补齐可查询区间：空区间会让 Brief 不发请求、Report 静默回落最近数据日 */
+  const changePreset = (value: FilterPeriodPreset) => {
+    if (value === 'custom' && !isCompleteRange(filters)) {
+      update({ preset: value, ...defaultCustomRange(today) });
+      return;
+    }
+    update({ preset: value });
+  };
+
+  /** 日期写入前统一归一化：未来日期截断到今天，起止倒置以刚改动的一端为准 */
+  const changeRange = (patch: { startDate?: string; endDate?: string }) => {
+    update(normalizeCustomRange(filters, patch, today));
+  };
 
   const sort = parseSort(filters.sort);
   const setSort = (key: string, dir: 'asc' | 'desc') => update({ sort: `${key}:${dir}` });
@@ -151,51 +208,74 @@ export function UnifiedFilterPanel({
           </div>
         </div>
 
-        {/* ── 时间范围 ── */}
-        <div className="flex flex-wrap items-end gap-3">
-          <FrozenField fieldKey="preset" applicable={applicable.preset} activeTab={activeTab}>
-            <SegmentedField
-              label="期间"
-              ariaLabel="期间"
-              options={presetOptions}
-              value={filters.preset}
-              disabled={!applicable.preset}
-              onChange={(value) => update({ preset: value as FilterPeriodPreset })}
-            />
-          </FrozenField>
-          <FrozenField fieldKey="startDate" applicable={applicable.startDate} activeTab={activeTab}>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">起始日期</Label>
-              <DateField
-                label="起始日期"
-                value={filters.startDate}
-                disabled={!applicable.startDate}
-                onChange={(value) => update({ startDate: value })}
+        {/* ── 时间范围：下拉选预设，选「自定义」后在右侧展开日期区间 ── */}
+        {showTimeRow ? (
+          <div className="flex flex-wrap items-start gap-3">
+            {showPreset ? (
+              <FrozenField fieldKey="preset" applicable={applicable.preset} activeTab={activeTab}>
+                <div className="space-y-1">
+                  <span id="filter-time-range-label" className="text-xs text-muted-foreground">
+                    时间范围
+                  </span>
+                  <Select
+                    value={presetValue}
+                    disabled={!applicable.preset}
+                    onValueChange={(value) => changePreset(value as FilterPeriodPreset)}
+                  >
+                    <SelectTrigger
+                      aria-labelledby="filter-time-range-label"
+                      className="h-9 w-44 text-xs"
+                    >
+                      <SelectValue placeholder="选择时间范围" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {presetOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </FrozenField>
+            ) : null}
+            {showDateRange ? (
+              <DateRangeField
+                startValue={filters.startDate}
+                endValue={filters.endDate}
+                max={today}
+                error={rangeError}
+                hint={rangeHint}
+                onChange={changeRange}
               />
-            </div>
-          </FrozenField>
-          <FrozenField fieldKey="endDate" applicable={applicable.endDate} activeTab={activeTab}>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">截止日期</Label>
-              <DateField
-                label="截止日期"
-                value={filters.endDate}
-                disabled={!applicable.endDate}
-                onChange={(value) => update({ endDate: value })}
-              />
-            </div>
-          </FrozenField>
-          <FrozenField fieldKey="granularity" applicable={applicable.granularity} activeTab={activeTab}>
-            <SegmentedField
-              label="聚合粒度"
-              ariaLabel="聚合粒度"
-              options={GRANULARITY_OPTIONS}
-              value={filters.granularity}
-              disabled={!applicable.granularity}
-              onChange={(value) => update({ granularity: value as 'day' | 'week' | 'month' })}
-            />
-          </FrozenField>
-        </div>
+            ) : null}
+            {showGranularity ? (
+              <div className="space-y-1">
+                <span id="filter-granularity-label" className="text-xs text-muted-foreground">
+                  聚合粒度
+                </span>
+                <Select
+                  value={filters.granularity}
+                  onValueChange={(value) => update({ granularity: value as 'day' | 'week' | 'month' })}
+                >
+                  <SelectTrigger
+                    aria-labelledby="filter-granularity-label"
+                    className="h-9 w-32 text-xs"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {GRANULARITY_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* ── 维度筛选（同一字段跨子模块逻辑与可选值统一） ── */}
         <div className="grid grid-cols-2 items-end gap-3 border-t border-muted pt-3 md:grid-cols-4 xl:grid-cols-7">

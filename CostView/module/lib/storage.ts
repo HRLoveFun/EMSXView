@@ -8,6 +8,7 @@ import type {
   ThresholdRule,
 } from '../types';
 import { DEFAULT_UNIFIED_FILTERS } from './unified-filters';
+import { isCompleteRange } from './date-range';
 import { createDefaultCostViewConfig } from './thresholds';
 
 const COSTVIEW_CONFIG_KEY = 'emsx_costview_config_v1';
@@ -168,15 +169,21 @@ export function loadUnifiedFilters(): CostViewUnifiedFilters {
     localStorage.getItem(COSTVIEW_UNIFIED_FILTERS_KEY),
     {},
   );
-  const preset = VALID_PERIOD_PRESETS.includes(parsed.preset ?? '')
+  const startDate = typeof parsed.startDate === 'string' ? parsed.startDate : '';
+  const endDate = typeof parsed.endDate === 'string' ? parsed.endDate : '';
+  const storedPreset = VALID_PERIOD_PRESETS.includes(parsed.preset ?? '')
     ? (parsed.preset as CostViewUnifiedFilters['preset'])
     : DEFAULT_UNIFIED_FILTERS.preset;
+  // 「自定义」必须带成对有序的区间：历史脏值会让 Brief 空转、Report 静默回落最近数据日
+  const preset = storedPreset === 'custom' && !isCompleteRange({ startDate, endDate })
+    ? DEFAULT_UNIFIED_FILTERS.preset
+    : storedPreset;
   return {
     ...DEFAULT_UNIFIED_FILTERS,
     ...parsed,
     preset,
-    startDate: typeof parsed.startDate === 'string' ? parsed.startDate : '',
-    endDate: typeof parsed.endDate === 'string' ? parsed.endDate : '',
+    startDate,
+    endDate,
     orderIds: typeof parsed.orderIds === 'string' ? parsed.orderIds : '',
     exchanges: toStringArray(parsed.exchanges),
     traders: toStringArray(parsed.traders),

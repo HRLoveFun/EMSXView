@@ -14,6 +14,7 @@ import {
   filterApplyMode,
   isFieldApplicable,
   isMultiValueField,
+  normalizeFiltersForTab,
   presetOptionsFor,
 } from '../lib/filter-capabilities';
 import type { CostViewModuleTab } from '../types';
@@ -78,6 +79,31 @@ describe('筛选能力矩阵', () => {
     expect(presetOptionsFor('report')).not.toContain('today');
     expect(presetOptionsFor('monitoring')).not.toContain('custom');
     expect(presetOptionsFor('analysis')).toEqual([]);
+  });
+
+  it('页签切换时期间收敛到目标页签的白名单', () => {
+    const brief = { ...DEFAULT_UNIFIED_FILTERS, preset: 'today' as const };
+    expect(normalizeFiltersForTab(brief, 'report').preset).toBe('day');
+    expect(normalizeFiltersForTab({ ...brief, preset: 'prev' }, 'monitoring').preset).toBe('day');
+
+    const custom = {
+      ...DEFAULT_UNIFIED_FILTERS,
+      preset: 'custom' as const,
+      startDate: '2026-12-01',
+      endDate: '2026-12-05',
+    };
+    // Monitoring 不支持自定义区间
+    expect(normalizeFiltersForTab(custom, 'monitoring').preset).toBe('day');
+  });
+
+  it('白名单内保持原对象；不消费预设的页签保留用户选择', () => {
+    const report = { ...DEFAULT_UNIFIED_FILTERS, preset: 'month' as const };
+    expect(normalizeFiltersForTab(report, 'report')).toBe(report);
+    expect(normalizeFiltersForTab(report, 'brief')).toBe(report);
+
+    const brief = { ...DEFAULT_UNIFIED_FILTERS, preset: 'today' as const };
+    expect(normalizeFiltersForTab(brief, 'analysis')).toBe(brief);
+    expect(normalizeFiltersForTab(brief, 'trader')).toBe(brief);
   });
 
   it('筛选生效方式收敛：仅 Analysis 走面板按钮，Brief 等改完即生效', () => {

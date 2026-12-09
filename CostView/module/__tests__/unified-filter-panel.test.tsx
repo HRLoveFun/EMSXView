@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { UnifiedFilterPanel } from '../components/UnifiedFilterPanel';
 import { DEFAULT_UNIFIED_FILTERS } from '../lib/unified-filters';
+import { toLocalDateString } from '../lib/date-range';
 import type { CostViewModuleTab, CostViewUnifiedFilters } from '../types';
 
 const OPTIONS = {
@@ -42,9 +43,9 @@ describe('UnifiedFilterPanel 冻结语义', () => {
     expect(screen.getByRole('button', { name: '算法' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Broker' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '标的' })).toBeDisabled();
-    // 适用字段仍可交互（分段控件是 role=group，其内部按钮可点击）
-    const granularity = screen.getByRole('group', { name: '聚合粒度' });
-    expect(within(granularity).getByRole('button', { name: '按日' })).toBeEnabled();
+    // 适用字段仍可交互（时间范围与聚合粒度都是下拉）
+    expect(screen.getByRole('combobox', { name: '时间范围' })).toBeEnabled();
+    expect(screen.getByRole('combobox', { name: '聚合粒度' })).toBeEnabled();
   });
 
   it('冻结字段点击不触发 onChange（不能只靠视觉）', async () => {
@@ -55,7 +56,7 @@ describe('UnifiedFilterPanel 冻结语义', () => {
 
     expect(onChange).not.toHaveBeenCalled();
     // 弹层也不应打开
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 
   it('冻结字段在容器上标记 aria-disabled 并给出原因', () => {
@@ -84,16 +85,93 @@ describe('UnifiedFilterPanel 冻结语义', () => {
     expect(onChange).toHaveBeenCalledWith({ algos: ['VWAP'] });
   });
 
-  it('日期在非自定义期间下冻结', () => {
+  it('非自定义期间不渲染日期区间（不占版面、不留锁标）', () => {
     renderPanel('report', { preset: 'day' });
-    expect(screen.getByLabelText('起始日期')).toBeDisabled();
-    expect(screen.getByLabelText('截止日期')).toBeDisabled();
+    expect(screen.queryByLabelText('起始日期')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('截止日期')).not.toBeInTheDocument();
   });
 
-  it('切到自定义期间后日期可编辑', () => {
-    renderPanel('report', { preset: 'custom' });
+  it('切到自定义期间后日期区间出现且可编辑', () => {
+    renderPanel('report', { preset: 'custom', startDate: '2026-12-01', endDate: '2026-12-05' });
     expect(screen.getByLabelText('起始日期')).toBeEnabled();
     expect(screen.getByLabelText('截止日期')).toBeEnabled();
+  });
+
+  it('Monitoring 只按预设取数：有时间范围下拉但不渲染日期区间', () => {
+    renderPanel('monitoring');
+
+    expect(screen.getByRole('combobox', { name: '时间范围' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('起始日期')).not.toBeInTheDocument();
+  });
+
+  it('不使用预设的页签不渲染时间范围下拉，只保留日期区间', () => {
+    renderPanel('analysis');
+
+    expect(screen.queryByRole('combobox', { name: '时间范围' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('起始日期')).toBeEnabled();
+    expect(screen.getByLabelText('截止日期')).toBeEnabled();
+  });
+
+  it('时间范围用下拉列表选择预设', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel('report', { preset: 'day' });
+
+    await user.click(screen.getByRole('combobox', { name: '时间范围' }));
+    const options = await screen.findAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual([
+      '最近数据日', '上周', '上月', '上季度', '去年', '自定义',
+    ]);
+
+    await user.click(screen.getByRole('option', { name: '上月' }));
+    expect(onChange).toHaveBeenCalledWith({ preset: 'month' });
+  });
+
+  it('聚合粒度用下拉列表选择', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel('monitoring', { granularity: 'day' });
+
+    await user.click(screen.getByRole('combobox', { name: '聚合粒度' }));
+    await user.click(await screen.findByRole('option', { name: '按周' }));
+
+    expect(onChange).toHaveBeenCalledWith({ granularity: 'week' });
+  });
+
+  it('切到自定义期间时补齐可查询的默认区间', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderPanel('report', { preset: 'day' });
+
+    await user.click(screen.getByRole('combobox', { name: '时间范围' }));
+    await user.click(await screen.findByRole('option', { name: '自定义' }));
+
+    const patch = onChange.mock.calls[0][0] as Partial<CostViewUnifiedFilters>;
+    expect(patch.preset).toBe('custom');
+    expect(patch.startDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(patch.endDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(String(patch.startDate) <= String(patch.endDate)).toBe(true);
+  });
+
+  it('日期上界为今天，且起止互相约束', () => {
+    renderPanel('report', { preset: 'custom', startDate: '2026-12-01', endDate: '2026-12-05' });
+
+    const today = toLocalDateString(new Date());
+    expect(screen.getByLabelText('截止日期')).toHaveAttribute('max', today);
+    expect(screen.getByLabelText('起始日期')).toHaveAttribute('max', '2026-12-05');
+    expect(screen.getByLabelText('截止日期')).toHaveAttribute('min', '2026-12-01');
+  });
+
+  it('起始日期改晚于截止日期时自动收敛为同一天', () => {
+    const { onChange } = renderPanel('report', {
+      preset: 'custom', startDate: '2026-12-01', endDate: '2026-12-05',
+    });
+
+    fireEvent.change(screen.getByLabelText('起始日期'), { target: { value: '2026-12-08' } });
+
+    expect(onChange).toHaveBeenCalledWith({ startDate: '2026-12-08', endDate: '2026-12-08' });
+  });
+
+  it('历史脏值造成的倒置区间给出提示', () => {
+    renderPanel('report', { preset: 'custom', startDate: '2026-12-08', endDate: '2026-12-05' });
+    expect(screen.getByRole('alert')).toHaveTextContent('起始日期不能晚于截止日期');
   });
 
   it('同一字段在不同子模块上可选值一致（算法选项不随 tab 变化）', () => {

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { loadCostViewConfig, loadCostViewViewState } from './storage';
+import { loadCostViewConfig, loadCostViewViewState, loadUnifiedFilters } from './storage';
 
 const CONFIG_KEY = 'emsx_costview_config_v1';
 const VIEW_KEY = 'emsx_costview_view_v1';
+const FILTERS_KEY = 'emsx_costview_unified_filters_v1';
 
 describe('CostView storage rule-key migration', () => {
   beforeEach(() => {
@@ -141,7 +142,6 @@ describe('CostView 默认页签', () => {
   beforeEach(() => {
     localStorage.clear();
   });
-
   it('无历史状态时默认 Brief', () => {
     expect(loadCostViewViewState().activeTab).toBe('brief');
   });
@@ -159,3 +159,33 @@ describe('CostView 默认页签', () => {
     expect(loadCostViewViewState().activeTab).toBe('brief');
   });
 });
+
+describe('CostView 统一筛选态读取', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('自定义期间带成对有序区间时保留', () => {
+    localStorage.setItem(FILTERS_KEY, JSON.stringify({
+      preset: 'custom', startDate: '2026-12-01', endDate: '2026-12-05',
+    }));
+
+    const filters = loadUnifiedFilters();
+    expect(filters.preset).toBe('custom');
+    expect(filters.startDate).toBe('2026-12-01');
+    expect(filters.endDate).toBe('2026-12-05');
+  });
+
+  it('自定义期间缺一端或倒置时回落默认期间', () => {
+    localStorage.setItem(FILTERS_KEY, JSON.stringify({
+      preset: 'custom', startDate: '2026-12-01', endDate: '',
+    }));
+    expect(loadUnifiedFilters().preset).toBe('day');
+
+    localStorage.setItem(FILTERS_KEY, JSON.stringify({
+      preset: 'custom', startDate: '2026-12-08', endDate: '2026-12-05',
+    }));
+    expect(loadUnifiedFilters().preset).toBe('day');
+  });
+});
+

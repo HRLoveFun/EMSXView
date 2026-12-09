@@ -22,7 +22,7 @@ import {
   EMPTY_FILTER_OPTIONS,
   toTcaPayload,
 } from './lib/unified-filters';
-import { isFieldApplicable } from './lib/filter-capabilities';
+import { isFieldApplicable, normalizeFiltersForTab } from './lib/filter-capabilities';
 import type {
   CostViewConfig,
   CostViewModuleTab,
@@ -79,7 +79,10 @@ export default function CostViewModule() {
   const [activeTab, setActiveTab] = useState<CostViewModuleTab>(() => loadCostViewViewState().activeTab);
   const [config, setConfig] = useState<CostViewConfig>(() => loadCostViewConfig());
   // 模块级统一筛选态：整个 CostView 共用一块面板，各子视图只消费它
-  const [filters, setFilters] = useState<CostViewUnifiedFilters>(() => loadUnifiedFilters());
+  // 期间按落地页签的白名单收敛（Brief 的「当天」到 Report 无对应项）
+  const [filters, setFilters] = useState<CostViewUnifiedFilters>(
+    () => normalizeFiltersForTab(loadUnifiedFilters(), activeTab),
+  );
   const {
     report, setReport,
     orderReport, setOrderReport,
@@ -198,19 +201,27 @@ export default function CostViewModule() {
   /**
    * 统一筛选态写入守卫：不适用字段一律丢弃。
    *
-   * 与面板的视觉冻结同源（`isFieldApplicable`），保证「看起来冻结」与
-   * 「实际写不进去」不会各写一套而漂移。
+   * 与面板的视觉冻结同源（`isFieldApplicable`），且按**合并后**的筛选态判定
+   * —— preset→custom 与日期同批写入时，日期在新状态下才可写。
    */
   const handleFilterChange = useCallback((patch: Partial<CostViewUnifiedFilters>) => {
     setFilters((current) => {
+      const candidate = { ...current, ...patch };
       const next = { ...current };
       for (const [key, value] of Object.entries(patch) as Array<[FilterFieldKey, unknown]>) {
-        if (!isFieldApplicable(activeTab, key, current)) continue;
+        if (!isFieldApplicable(activeTab, key, candidate)) continue;
         Object.assign(next, { [key]: value });
       }
       return next;
     });
   }, [activeTab]);
+
+  /** 页签切换：期间按目标页签的白名单收敛，避免面板无选中项而后端静默回落 */
+  const handleTabChange = useCallback((value: string) => {
+    const nextTab = value as CostViewModuleTab;
+    setActiveTab(nextTab);
+    setFilters((current) => normalizeFiltersForTab(current, nextTab));
+  }, []);
 
   const handleApply = useCallback(() => {
     if (activeTab === 'analysis') void fetchReport(filters, 0);
@@ -269,7 +280,7 @@ export default function CostViewModule() {
 
   return (
     <div className="space-y-4">
-      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as CostViewModuleTab)}>
+      <Tabs value={activeTab} onValueChange={handleTabChange}>
         <TabsList className="grid h-auto w-full grid-cols-4 gap-2 rounded-xl bg-muted/60 p-1 lg:w-fit lg:grid-cols-8">
           <TabsTrigger value="brief"><FileText className="h-4 w-4" />Brief</TabsTrigger>
           <TabsTrigger value="analysis"><BarChart3 className="h-4 w-4" />Analysis</TabsTrigger>
@@ -326,7 +337,7 @@ export default function CostViewModule() {
 
         <TabsContent value="trader" className="mt-4">
           <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading trader review workspace…</div>}>
-            <LazyTraderReviewView config={config} filters={filters} onNavigateTab={setActiveTab} />
+            <LazyTraderReviewView config={config} filters={filters} onNavigateTab={handleTabChange} />
           </Suspense>
         </TabsContent>
 
