@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Lock, RefreshCw, RotateCcw } from 'lucide-react';
+import { RefreshCw, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -95,7 +95,7 @@ interface UnifiedFilterPanelProps {
  * 模块级共用筛选面板：整个 CostView 只有这一块筛选区。
  *
  * 字段是否可用完全由 `isFieldApplicable` 判定（唯一能力矩阵）：
- * 不适用的**维度字段**视觉冻结（置灰 + 锁标 + 原因提示）且**实际不可输入**
+ * 不适用的**维度字段**视觉暗色（置灰）并给出原因提示，且**实际不可输入**
  * —— 控件 disabled + 回调短路 + 模块级写入守卫，三重保证。
  *
  * 时间行同样是固定模板：时间范围 / 日期区间 / 聚合粒度三格始终占位，
@@ -141,7 +141,7 @@ export function UnifiedFilterPanel({
   }));
 
   const today = localToday();
-  // 共用模板：三个时间字段在所有页签占同一位置，不适用的按能力矩阵冻结（置灰 + 锁标），
+  // 共用模板：三个时间字段在所有页签占同一位置，不适用的按能力矩阵冻结（暗色 + 原因提示），
   // 而不是按页签增减字段——否则同一块面板在不同子模块上「少一行 / 少两格」。
   const dateEditable = applicable.startDate || applicable.endDate;
   const rangeRequired = filters.preset === 'custom' && dateEditable;
@@ -392,7 +392,7 @@ interface FrozenFieldProps {
 }
 
 /**
- * 冻结容器：视觉置灰 + 锁标 + 原因提示，并标记 aria-disabled / data-frozen
+ * 冻结容器：视觉暗色（opacity 降低）+ 原因提示，并标记 aria-disabled / data-frozen
  * 供测试与辅助技术识别。控件自身的 disabled 与回调短路由各控件负责。
  */
 function FrozenField({ fieldKey, applicable, activeTab, children }: FrozenFieldProps) {
@@ -406,9 +406,6 @@ function FrozenField({ fieldKey, applicable, activeTab, children }: FrozenFieldP
       title={reason}
       className={cn('min-w-0', !applicable && 'opacity-55')}
     >
-      {!applicable ? (
-        <Lock className="mb-1 h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
-      ) : null}
       {children}
       {/* 原因用 aria-describedby 关联，不放进可访问名（避免与控件名重复造成歧义） */}
       {reason ? <span id={reasonId} className="sr-only">{reason}</span> : null}
