@@ -387,7 +387,9 @@ export function SearchableSelect({
           </div>
         </PopoverContent>
       </Popover>
-      {showSelectedChips && multiple && value.length > 0 ? (
+      {/* 打开期间不渲染 chip：已选行出现会让字段块变高、把触发框顶上去，
+          弹层锚点随之上移（市场选 HK 后列表向上跳就是这种情况） */}
+      {showSelectedChips && multiple && !open && value.length > 0 ? (
         <div className="flex max-w-full flex-wrap gap-1">
           {value.slice(0, MAX_VISIBLE_CHIPS).map((item) => (
             <Badge key={item} variant="secondary" className="gap-1 pr-1 text-[10px]">

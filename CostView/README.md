@@ -133,7 +133,7 @@ python main.py
 | --- | --- | --- |
 | `components/SegmentedField.tsx` | 2–6 个短枚举（方向 / 排序 / 导出格式等） | 平铺按钮，点击即切换；多选模式再点取消，`clearValue` 提供「全部」 |
 | `components/DateRangeField.tsx` | 日期区间（Brief / Report 的「自定义」可编辑，其余页签按能力冻结） | 起止成对输入，起始 ≤ 截止由 min/max 互相约束，未来日期不可选，倒置以刚改动的一端为准 |
-| `components/SearchableSelect.tsx` | 选项 > 6 或多选（交易员 / 标的 / Broker / 算法 / 市场），以及时间范围 / 聚合粒度（单选） | 输入即过滤（多关键词 AND）、↑↓/Enter/Esc、已选/最近/全部分组、已选 chip 可直接移除、`allowCustom` 支持自由输入；弹层固定向下展开（`side="bottom"`，不覆盖字段），打开期间冻结分组顺序，勾选只更新标记、列表不重排 |
+| `components/SearchableSelect.tsx` | 选项 > 6 或多选（交易员 / 标的 / Broker / 算法 / 市场），以及时间范围 / 聚合粒度（单选） | 输入即过滤（多关键词 AND）、↑↓/Enter/Esc、已选/最近/全部分组、已选 chip 可直接移除、`allowCustom` 支持自由输入；弹层固定向下展开（`side="bottom"`，不覆盖触发框），打开期间冻结分组顺序且隐藏已选 chip，勾选只更新标记、列表与弹层不位移 |
 | `components/SavedViewBar.tsx` | 高频复用的整组筛选 | 命名保存 / 一键套用 / 删除；按 scope 存 localStorage（`lib/saved-views.ts`，带 schema 版本） |
 
 约定：

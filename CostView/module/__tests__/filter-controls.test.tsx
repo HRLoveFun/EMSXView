@@ -86,6 +86,21 @@ describe('SearchableSelect', () => {
     expect(screen.getByRole('option', { name: 'Bob Li' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('打开期间隐藏已选 chip（已选行出现会顶动触发框与弹层）', async () => {
+    const user = userEvent.setup();
+    render(
+      <SearchableSelect label="市场" options={['HK', 'US']} value={['HK']} onChange={vi.fn()} />,
+    );
+
+    expect(screen.getByRole('button', { name: '移除 HK' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '市场' }));
+    expect(screen.queryByRole('button', { name: '移除 HK' })).not.toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: '移除 HK' })).toBeInTheDocument();
+  });
+
   it('多选不关闭，已选 chip 可单独移除', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

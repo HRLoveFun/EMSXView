@@ -259,7 +259,8 @@ export function UnifiedFilterPanel({
         </div>
 
         {/* ── 维度筛选（同一字段跨子模块逻辑与可选值统一） ── */}
-        <div className="grid grid-cols-2 items-end gap-3 border-t border-muted pt-3 md:grid-cols-4 xl:grid-cols-7">
+        {/* items-start：字段块变高（如已选 chip）时向下生长，触发框位置不动 */}
+        <div className="grid grid-cols-2 items-start gap-3 border-t border-muted pt-3 md:grid-cols-4 xl:grid-cols-7">
           <FrozenField fieldKey="exchanges" applicable={applicable.exchanges} activeTab={activeTab}>
             <SearchableSelect
               label="市场"
