@@ -17,6 +17,7 @@ from typing import Any
 
 from data_access.config import Config, intraday_db_path
 from platform_data.contracts import (
+    BAR_STATE_FINAL,
     INTRADAY_MANIFEST_FILE_NAME,
     TABLE_COLUMNS,
     DataFreshness,
@@ -27,6 +28,20 @@ from platform_data.contracts import (
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _dataset_status(entry: dict[str, Any]) -> IntradayDatasetStatus:
+    """解析 manifest 单条数据集，兼容旧 manifest 缺少 v3 维度。"""
+    return IntradayDatasetStatus(
+        dataset=str(entry.get("dataset", "")),
+        as_of=str(entry.get("as_of", "")),
+        watermark=str(entry.get("watermark", "")),
+        row_count=int(entry.get("row_count") or 0),
+        status=str(entry.get("status", "unknown")),
+        last_error=entry.get("last_error"),
+        market=str(entry.get("market") or ""),
+        trade_date=str(entry.get("trade_date") or ""),
+    )
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -119,6 +134,10 @@ class IntradayStoreReader:
         """订单级快照（v2，CostView 当日临时简报）；文件/表缺失返回空。"""
         return self._rows("intraday_order_snapshots", "sequence")
 
+    def read_raw_fills(self) -> list[dict[str, Any]]:
+        """J1 原始成交载荷（v3）；只提供只读投影，promote 由管道负责。"""
+        return self._rows("intraday_raw_fills", "source_date, OrderId, RouteId, FillId")
+
     def read_bars_window(
         self, equ_ticker: str, start: str, end: str
     ) -> list[dict[str, Any]]:
@@ -134,8 +153,9 @@ class IntradayStoreReader:
                 "SELECT equ_ticker, mkt_timestamp, open, high, low, close, volume "
                 "FROM bars_10s_t0 "
                 "WHERE equ_ticker = ? AND mkt_timestamp >= ? AND mkt_timestamp < ? "
+                "AND (bar_state IS NULL OR bar_state = ?) "
                 "ORDER BY mkt_timestamp",
-                (equ_ticker, start, end),
+                (equ_ticker, start, end, BAR_STATE_FINAL),
             ).fetchall()
             return [dict(r) for r in rows]
         except sqlite3.Error:
@@ -149,17 +169,7 @@ class IntradayStoreReader:
             payload = json.loads(self.manifest_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return None
-        datasets = [
-            IntradayDatasetStatus(
-                dataset=str(entry.get("dataset", "")),
-                as_of=str(entry.get("as_of", "")),
-                watermark=str(entry.get("watermark", "")),
-                row_count=int(entry.get("row_count") or 0),
-                status=str(entry.get("status", "unknown")),
-                last_error=entry.get("last_error"),
-            )
-            for entry in payload.get("datasets") or []
-        ]
+        datasets = [_dataset_status(entry) for entry in payload.get("datasets") or []]
         return IntradayManifest(
             manifest_version=str(payload.get("manifest_version", "")),
             generated_at=str(payload.get("generated_at", "")),
@@ -177,7 +187,10 @@ class IntradayStoreReader:
         for entry in manifest.datasets:
             as_of = _parse_iso(entry.as_of)
             lag = round((reference - as_of).total_seconds() / 60.0, 1) if as_of else -1.0
-            out.append(DataFreshness(dataset=entry.dataset, as_of=entry.as_of, lag_minutes=lag))
+            out.append(DataFreshness(
+                dataset=entry.dataset, as_of=entry.as_of, lag_minutes=lag,
+                market=entry.market, trade_date=entry.trade_date,
+            ))
         return out
 
 
