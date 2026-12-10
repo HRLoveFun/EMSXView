@@ -235,6 +235,9 @@ from .broker_param_fields import (
 
 # Intraday store contracts（057 DL-06：盘中库契约，勿与 intraday_contracts 日内特征混淆）
 from .intraday_store_contracts import (
+    BAR_PROMOTE_SOURCE,
+    BAR_STATE_FINAL,
+    BAR_STATE_FORMING,
     CONSERVATION_AUDIT_RULE,
     INTRADAY_DB_FILE_TEMPLATE,
     INTRADAY_DIR_NAME,
@@ -242,6 +245,7 @@ from .intraday_store_contracts import (
     INTRADAY_RETENTION_DAYS,
     INTRADAY_STORE_VERSION,
     INTRADAY_TABLES,
+    RAW_FILL_PROMOTE_SOURCE,
     READ_ROUTE_RULE,
     TABLE_COLUMNS,
     DataFreshness,

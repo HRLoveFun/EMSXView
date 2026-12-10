@@ -165,7 +165,8 @@ REFDATA_TTL_SECONDS: dict[str, int] = {
 # ── 限额 ──────────────────────────────────────────────────────────────────────
 
 #: 订阅总上限（上游估值，M2 压测后可能回调；回调不改报文结构）。
-MAX_SUBSCRIPTIONS = 300
+#: 2026-12-03 按用户指令由 300 提到 2000，与 gateway_schema.json 镜像同步。
+MAX_SUBSCRIPTIONS = 2000
 
 #: 退订宽限期（秒）：引用归零后延迟退订，避免前端切换股票池抖动。
 SUBSCRIPTION_GRACE_SECONDS = 60
