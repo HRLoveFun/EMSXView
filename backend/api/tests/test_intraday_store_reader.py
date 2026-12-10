@@ -156,3 +156,40 @@ class TestFreshness:
         now = datetime(2026, 10, 27, 1, 15, tzinfo=timezone.utc)
         [entry] = IntradayStoreReader(TRADE_DATE, data_dir=tmp_path).freshness(now=now)
         assert entry.lag_minutes == 15.0
+
+    def test_freshness_keeps_v3_dimensions(self, tmp_path):
+        _make_db(tmp_path)
+        _write_manifest(
+            tmp_path,
+            [{"dataset": "bars_10s_t0", "as_of": "2026-10-27T01:00:00+00:00",
+              "watermark": "2026-10-27T01:00:00+00:00", "row_count": 1,
+              "status": "ok", "last_error": None, "market": "US", "trade_date": TRADE_DATE}],
+        )
+        [entry] = IntradayStoreReader(TRADE_DATE, data_dir=tmp_path).freshness(
+            now=datetime(2026, 10, 27, 1, 5, tzinfo=timezone.utc)
+        )
+        assert entry.market == "US"
+        assert entry.trade_date == TRADE_DATE
+
+
+class TestBarState:
+    def test_bars_window_excludes_forming_and_keeps_legacy_null(self, tmp_path):
+        _make_db(tmp_path, tables=("bars_10s_t0",))
+        db = tmp_path / "intraday" / f"intraday_{TRADE_DATE}.db"
+        conn = sqlite3.connect(db)
+        try:
+            for ts, state in (("09:30:00", "final"), ("09:30:10", "forming"),
+                              ("09:30:20", None)):
+                conn.execute(
+                    "INSERT INTO bars_10s_t0 "
+                    "(equ_ticker, order_as_of_date, mkt_timestamp, bar_state) "
+                    "VALUES (?, ?, ?, ?)",
+                    ("AAPL US Equity", TRADE_DATE, ts, state),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        rows = IntradayStoreReader(TRADE_DATE, data_dir=tmp_path).read_bars_window(
+            "AAPL US Equity", "09:30:00", "09:31:00"
+        )
+        assert [row["mkt_timestamp"] for row in rows] == ["09:30:00", "09:30:20"]

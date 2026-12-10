@@ -743,6 +743,8 @@ def _intraday_freshness() -> dict:
             "trade_date": trade_date,
             "as_of": (entry.as_of or None) if entry is not None else None,
             "stale_minutes": stale,
+            "data_status": "provisional",
+            "market": (entry.market or None) if entry is not None else None,
         }
     except Exception:  # noqa: BLE001 - 盘中探测失败不得影响正式新鲜度
         return {

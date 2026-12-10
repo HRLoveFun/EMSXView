@@ -44,6 +44,7 @@ class IntervalSeries:
     end: str
     bucket_minutes: int
     source: str  # intraday | formal | none
+    data_status: str  # formal | provisional | stale
     points: tuple[IntervalPoint, ...]
     interval_vwap: Optional[float]
     total_volume: float
@@ -238,6 +239,7 @@ def load_interval_series(
         end=end_fmt,
         bucket_minutes=bucket_minutes,
         source=source,
+        data_status="provisional" if source == "intraday" else ("formal" if source == "formal" else "stale"),
         points=tuple(points),
         interval_vwap=interval_vwap,
         total_volume=sum(p.volume for p in points),
