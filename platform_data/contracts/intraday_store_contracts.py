@@ -16,8 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 # 契约版本：表结构/规则变更时升版（两仓同步）
-# v2（2026-12-07）：新增 intraday_order_snapshots，支撑 CostView 当日临时简报
-INTRADAY_STORE_VERSION = "intraday-store-v2"
+# v3（2026-12-10）：新增 intraday_raw_fills 与 10 秒 bar 状态列，支撑盘后 promote
+INTRADAY_STORE_VERSION = "intraday-store-v3"
 
 # ── 库文件与清单（父计划 §4.0 冻结条款） ──────────────────────────────────────
 INTRADAY_DIR_NAME = "intraday"
@@ -31,7 +31,14 @@ INTRADAY_RETENTION_DAYS = 30
 READ_ROUTE_RULE = "formal-first"  # 正式库已有该日就用正式数据，否则用盘中库
 CONSERVATION_AUDIT_RULE = "diff-to-audit"  # 临时与正式差异进守恒审计（沿用已解释缺口机制）
 
-# 7 张表名（v1 六张 + v2 订单级快照；管道侧 DDL 逐字一致）
+# 10 秒 bar 状态：当前桶仍可更新，窗口结束加宽限后转 final，仅 final 可 promote
+BAR_STATE_FORMING = "forming"
+BAR_STATE_FINAL = "final"
+# promote 写入正式库时标注的审计来源，禁止与批量拉取来源混淆
+BAR_PROMOTE_SOURCE = "intraday-bar-request-v1"
+RAW_FILL_PROMOTE_SOURCE = "intraday-getfills-v1"
+
+# 8 张表名（v1 六张 + v2 订单级快照 + v3 原始成交；管道侧 DDL 逐字一致）
 INTRADAY_TABLES: tuple[str, ...] = (
     "intraday_fills",
     "blotter_snapshots",
@@ -40,6 +47,7 @@ INTRADAY_TABLES: tuple[str, ...] = (
     "bars_10s_t0",
     "snapshot_t0",
     "intraday_order_snapshots",
+    "intraday_raw_fills",
 )
 
 # 每张表的列名清单（管道侧 DDL 与之对齐；SchemaDriftGuard 校验基准）
@@ -70,11 +78,11 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "order_id", "route_id", "sequence",
         "broker", "strategy_type", "algo", "param_json", "as_of",
     ),
-    # J2：收盘后 bar（该市场当日 10 秒 bar，临时）
+    # J2/J3：同源 10 秒 bar（forming 可更新，final 才可 promote 到 raw_bdib）
     "bars_10s_t0": (
         "equ_ticker", "order_as_of_date", "mkt_timestamp",
         "open", "high", "low", "close", "volume", "num_trds", "value",
-        "source",
+        "source", "bar_state", "as_of", "watermark",
     ),
     # J2：当日快照（与 DL-09 bdib_market_snapshot 同函数产出，临时）
     "snapshot_t0": (
@@ -93,6 +101,17 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "broker", "strategy_type", "adv_5d",
         "route_count", "updated_at", "collected_at",
     ),
+    # J1（v3）：GetFills 原始载荷 + 审计字段；盘后按 FillFetch 既有顺序 promote 到 raw_fills。
+    # 33 列与正式 raw_fills 对齐，另加批次哈希、运行 id 与隔离原因，避免把清洗投影当原始层。
+    "intraday_raw_fills": (
+        "OrderId", "Account", "SecurityName", "Ticker", "Exchange", "Currency", "Side",
+        "Amount", "NyOrderCreateAsOfDateTime", "Type", "LimitPrice", "Broker", "StopPrice",
+        "StrategyType", "TraderName", "TraderUuid", "RouteId", "NyTranCreateAsOfDateTime",
+        "RouteShares", "FillId", "ExecType", "DateTimeOfFill", "FillPrice", "FillShares",
+        "LastCapacity", "LastMarket", "Liquidity", "LocalExchangeSymbol",
+        "source_date", "fetched_at", "ingested_at", "order_as_of_date", "exchange_exec_time",
+        "data_hash", "source_run_id", "quarantine_reason",
+    ),
 }
 
 
@@ -106,6 +125,8 @@ class IntradayDatasetStatus:
     row_count: int
     status: str
     last_error: str | None = None
+    market: str = ""
+    trade_date: str = ""
 
 
 @dataclass(frozen=True)
@@ -125,3 +146,5 @@ class DataFreshness:
     dataset: str
     as_of: str
     lag_minutes: float
+    market: str = ""
+    trade_date: str = ""

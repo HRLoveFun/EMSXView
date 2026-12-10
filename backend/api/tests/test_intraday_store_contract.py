@@ -1,7 +1,7 @@
 """057 DL-06 — 盘中库契约测试（镜像与父计划 §4.0 冻结条款互锁）。
 
 锁死行为：
-1. INTRADAY_TABLES 与 §4.0 冻结条款逐字一致（v2：7 张）；
+1. INTRADAY_TABLES 与 v3 冻结条款逐字一致（8 张）；
 2. TABLE_COLUMNS 覆盖全部表、列名非空无重复；
 3. intraday_db_path 行为（目录/模板/日期原样）；
 4. manifest 条目字段与「as_of/水位/行数/状态/last_error」一致；
@@ -25,6 +25,9 @@ if str(REPO_ROOT) not in sys.path:
 
 from data_access.config import Config, intraday_db_path  # noqa: E402
 from platform_data.contracts import (  # noqa: E402
+    BAR_PROMOTE_SOURCE,
+    BAR_STATE_FINAL,
+    BAR_STATE_FORMING,
     CONSERVATION_AUDIT_RULE,
     INTRADAY_DB_FILE_TEMPLATE,
     INTRADAY_DIR_NAME,
@@ -32,6 +35,7 @@ from platform_data.contracts import (  # noqa: E402
     INTRADAY_RETENTION_DAYS,
     INTRADAY_STORE_VERSION,
     INTRADAY_TABLES,
+    RAW_FILL_PROMOTE_SOURCE,
     READ_ROUTE_RULE,
     TABLE_COLUMNS,
     DataFreshness,
@@ -40,7 +44,7 @@ from platform_data.contracts import (  # noqa: E402
 )
 from platform_data.contracts import OrderIntent  # noqa: E402
 
-# 父计划 §4.0 冻结条款（v1 六张 + v2 新增 intraday_order_snapshots）
+# 父计划 §4.0 冻结条款（v1 六张 + v2 订单快照 + v3 原始成交）
 FROZEN_TABLES = {
     "intraday_fills",
     "blotter_snapshots",
@@ -49,6 +53,7 @@ FROZEN_TABLES = {
     "bars_10s_t0",
     "snapshot_t0",
     "intraday_order_snapshots",
+    "intraday_raw_fills",
 }
 
 
@@ -57,7 +62,7 @@ class TestFrozenTables:
 
     def test_tables_match_frozen_clause(self):
         assert set(INTRADAY_TABLES) == FROZEN_TABLES
-        assert len(INTRADAY_TABLES) == 7
+        assert len(INTRADAY_TABLES) == 8
 
     def test_table_columns_cover_all_tables(self):
         assert set(TABLE_COLUMNS) == FROZEN_TABLES
@@ -71,11 +76,16 @@ class TestFrozenTables:
         assert "order_as_of_date" in TABLE_COLUMNS["intraday_fills"]
         assert "order_key" in TABLE_COLUMNS["order_intent"]
         assert "equ_ticker" in TABLE_COLUMNS["bars_10s_t0"]
+        assert "bar_state" in TABLE_COLUMNS["bars_10s_t0"]
+        assert "watermark" in TABLE_COLUMNS["bars_10s_t0"]
         assert "equ_ticker" in TABLE_COLUMNS["snapshot_t0"]
         assert "export_ts" in TABLE_COLUMNS["blotter_snapshots"]
         assert "sequence" in TABLE_COLUMNS["intraday_order_snapshots"]
         assert "trade_date" in TABLE_COLUMNS["intraday_order_snapshots"]
         assert "arrival_price" in TABLE_COLUMNS["intraday_order_snapshots"]
+        assert "FillId" in TABLE_COLUMNS["intraday_raw_fills"]
+        assert "source_date" in TABLE_COLUMNS["intraday_raw_fills"]
+        assert "data_hash" in TABLE_COLUMNS["intraday_raw_fills"]
 
 
 class TestDbPath:
@@ -99,7 +109,10 @@ class TestManifest:
 
     def test_dataset_status_fields(self):
         names = {f.name for f in fields(IntradayDatasetStatus)}
-        assert names == {"dataset", "as_of", "watermark", "row_count", "status", "last_error"}
+        assert names == {
+            "dataset", "as_of", "watermark", "row_count", "status",
+            "last_error", "market", "trade_date",
+        }
 
     def test_manifest_fields(self):
         names = {f.name for f in fields(IntradayManifest)}
@@ -107,7 +120,7 @@ class TestManifest:
 
     def test_data_freshness_fields(self):
         names = {f.name for f in fields(DataFreshness)}
-        assert names == {"dataset", "as_of", "lag_minutes"}
+        assert names == {"dataset", "as_of", "lag_minutes", "market", "trade_date"}
 
 
 class TestSemantics:
@@ -121,7 +134,13 @@ class TestSemantics:
         assert INTRADAY_RETENTION_DAYS == 30
 
     def test_version(self):
-        assert INTRADAY_STORE_VERSION == "intraday-store-v2"
+        assert INTRADAY_STORE_VERSION == "intraday-store-v3"
+
+    def test_promote_constants(self):
+        assert BAR_STATE_FORMING == "forming"
+        assert BAR_STATE_FINAL == "final"
+        assert BAR_PROMOTE_SOURCE == "intraday-bar-request-v1"
+        assert RAW_FILL_PROMOTE_SOURCE == "intraday-getfills-v1"
 
 
 class TestCrossContractAlignment:

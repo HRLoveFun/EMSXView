@@ -104,12 +104,12 @@
     }
   ],
   "limits": {
-    "maxSubscriptions": 300,
+    "maxSubscriptions": 2000,
     "subscriptionGraceSeconds": 60,
     "heartbeatSeconds": 15,
     "requestTimeoutSeconds": 5,
     "wsSendQueueMax": 1000,
-    "note": "maxSubscriptions 为估值，M2 压测后以实测上限回调，回调时 contractVersion 保持 v1（仅数值变化，报文结构不变）。"
+    "note": "maxSubscriptions 为估值，M2 压测后以实测上限回调，回调时 contractVersion 保持 v1（仅数值变化，报文结构不变）；2026-12-03 按用户指令由 300 提到 2000。"
   },
   "endpoints": [
     {

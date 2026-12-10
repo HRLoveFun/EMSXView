@@ -10,6 +10,7 @@
 | contract id | class | 本仓库状态 | 接入 commit | 消费者门禁证据 |
 |---|---|---|---|---|
 | `sqlite.tca_route_summary` | A | `adopted`（2026-11-13） | `db5baf21` + `b4cbafaa` | `pytest CostView/tests -q` → `517 passed`；`pytest backend/api/tests -k contract -q` → `37 passed, 1 skipped, 667 deselected` |
+| `intraday.store` | A | `adopted`（2026-12-10，v3） | 233 本批 | `pytest backend/api/tests/test_intraday_store_contract.py backend/api/tests/test_intraday_store_reader.py -q` 退出 0；`python scripts/doc_check.py` 退出 0；`cross_repo_contract_check.ps1 -RunTests` 退出 0 |
 
 ## `sqlite.tca_route_summary` — adv_20d / daily_volatility
 
