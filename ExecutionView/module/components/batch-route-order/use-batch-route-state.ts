@@ -14,6 +14,7 @@ import type {
   ParamsBuilder,
   ParamsSnapshot,
   FieldSetter,
+  IdleShortfall,
   UseBatchRouteStateInput,
   UseBatchRouteStateReturn,
 } from './types';
@@ -152,29 +153,55 @@ export function useBatchRouteState(input: UseBatchRouteStateInput): UseBatchRout
   });
 
   // ── Validation gate ─────────────────────────────────────────────────────
+  // 只做「硬约束」校验：至少一个目的地、币种/市场单一、整手、不超额度。
+  // **不要求每单都分配满 idle**：未分配满的订单改为软提示（idleShortfalls），
+  // 校验与提交都照常放行；未分配部分继续留在父单 idle 上。
   const canValidate = useMemo(() => {
     if (selectedOrders.length === 0) return false;
     if (prefillUsed && !rewriteReason) return false;
     if (selectedBrokers.length === 0) return false;
     if (orderMarkets.length > 1) return false;
+    // 至少一个正数目的地。未分配的行（含整行 0）只进软提示，不在这里拦截。
+    if (totalDestinations === 0) return false;
     for (const o of selectedOrders) {
       const r = rows[o.id];
       if (!r) return false;
       const lot = lotSizeOf(o);
       let total = 0;
-      let anyPositive = false;
       for (const b of selectedBrokers) {
         const q = computeAllocQty(r.allocations[b]);
         if (q <= 0) continue;
         if (lot > 1 && q % lot !== 0) return false;
-        anyPositive = true;
         total += q;
       }
-      if (!anyPositive) return false;
       if (total > effectiveRemainingOf(o)) return false;
     }
     return true;
-  }, [selectedOrders, selectedBrokers, rows, effectiveRemainingOf, orderMarkets, prefillUsed, rewriteReason]);
+  }, [selectedOrders, selectedBrokers, rows, effectiveRemainingOf, orderMarkets, prefillUsed, rewriteReason, totalDestinations]);
+
+  // ── Idle shortfall (soft notice) ───────────────────────────────────────
+  // 「没有选择全部 idle quantity」时只提示、不阻断：列出本次分配量 < 冻结 idle
+  // 的选中订单（含 0 分配的行），由交易员自行决定是否补足或继续。
+  const idleShortfalls = useMemo<IdleShortfall[]>(() => {
+    const out: IdleShortfall[] = [];
+    for (const o of selectedOrders) {
+      const r = rows[o.id];
+      if (!r) continue;
+      const idle = effectiveRemainingOf(o);
+      if (idle <= 0) continue;
+      let allocated = 0;
+      for (const b of selectedBrokers) allocated += computeAllocQty(r.allocations[b]);
+      if (allocated >= idle) continue;
+      out.push({
+        orderId: o.id,
+        symbol: o.symbol,
+        allocated,
+        idle,
+        remaining: idle - allocated,
+      });
+    }
+    return out;
+  }, [selectedOrders, selectedBrokers, rows, effectiveRemainingOf]);
 
   // ── Request building / validation / submit / result details ─────────────
   const {
@@ -319,7 +346,7 @@ export function useBatchRouteState(input: UseBatchRouteStateInput): UseBatchRout
     // Derived / computed
     routedAmountByOrder, routedAmountOf, effectiveRemainingOf, allBrokers, visibleBrokers,
     strategiesFor, isBrokerAllowedFor, selectedOrders, orderMarkets,
-    totalDestinations, canValidate, blockedDetails, failedDetails, warnDetails,
+    totalDestinations, canValidate, idleShortfalls, blockedDetails, failedDetails, warnDetails,
     // Computed helpers
     computeAllocQty, rowTotalQty,
     // Mutations

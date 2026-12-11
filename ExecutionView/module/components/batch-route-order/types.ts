@@ -34,6 +34,23 @@ export interface RowState {
   allocations: Record<string, AllocState>;
 }
 
+/**
+ * 已选中订单中「本次没有分配满 idle」的软提示条目。
+ *
+ * 只用于提示，不参与放行判定：部分分配（甚至某行 0 分配）仍可校验/提交，
+ * 未分配部分继续留在父单 idle 上，等待后续再路由。
+ */
+export interface IdleShortfall {
+  orderId: string;
+  symbol: string;
+  /** 本次在已选券商上分配的总量。 */
+  allocated: number;
+  /** 该单本次打开对话框时冻结的 idle 额度。 */
+  idle: number;
+  /** 未分配、仍将留在 idle 的数量。 */
+  remaining: number;
+}
+
 export interface BatchRouteOrderDialogProps {
   orders: Order[];
   routes?: Route[];
@@ -249,6 +266,8 @@ export interface UseBatchRouteStateReturn {
   orderMarkets: string[];
   totalDestinations: number;
   canValidate: boolean;
+  /** 未分配满 idle 的选中订单（软提示用；不阻断校验/提交）。 */
+  idleShortfalls: IdleShortfall[];
   blockedDetails: { orderId: string; symbol: string; broker: string; violations: Violation[] }[];
   failedDetails: { orderId: string; symbol: string; broker: string; message: string }[];
   warnDetails: { orderId: string; symbol: string; broker: string; violations: Violation[] }[];

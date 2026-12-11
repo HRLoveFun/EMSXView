@@ -171,3 +171,49 @@ describe('useBatchRouteState —— 行状态对账', () => {
     expect(result.current.rows['o2'].selected).toBe(false);
   });
 });
+
+describe('useBatchRouteState —— 未分配满 idle：软提示不阻断', () => {
+  it('部分分配：可校验，并产生 idle 差额软提示；补满后提示消失', () => {
+    const { result } = renderState([makeOrder('o1', 1000)], true);
+    const broker = result.current.allBrokers[0];
+
+    act(() => result.current.toggleBroker(broker));
+    act(() => result.current.patchAlloc('o1', broker, { qty: '400' }));
+
+    expect(result.current.canValidate).toBe(true);
+    expect(result.current.idleShortfalls).toEqual([
+      { orderId: 'o1', symbol: 'TEST', allocated: 400, idle: 1000, remaining: 600 },
+    ]);
+
+    act(() => result.current.patchAlloc('o1', broker, { qty: '1000' }));
+    expect(result.current.idleShortfalls).toEqual([]);
+  });
+
+  it('某行 0 分配不再硬阻断整批校验；全无分配仍不可校验', () => {
+    const { result } = renderState([makeOrder('o1', 1000), makeOrder('o2', 1000)], true);
+    const broker = result.current.allBrokers[0];
+
+    act(() => result.current.toggleBroker(broker));
+    act(() => result.current.patchAlloc('o1', broker, { qty: '1000' }));
+
+    // o2 未分配属于「没选满 idle」的软提示范围，不阻断 o1 的校验
+    expect(result.current.canValidate).toBe(true);
+    expect(result.current.idleShortfalls).toEqual([
+      { orderId: 'o2', symbol: 'TEST', allocated: 0, idle: 1000, remaining: 1000 },
+    ]);
+
+    // 全部没分配 → 没有目的地，仍不可校验
+    act(() => result.current.patchAlloc('o1', broker, { qty: '0' }));
+    expect(result.current.canValidate).toBe(false);
+  });
+
+  it('超出 idle 仍为硬约束（不可校验）', () => {
+    const { result } = renderState([makeOrder('o1', 1000)], true);
+    const broker = result.current.allBrokers[0];
+
+    act(() => result.current.toggleBroker(broker));
+    act(() => result.current.patchAlloc('o1', broker, { qty: '1200' }));
+
+    expect(result.current.canValidate).toBe(false);
+  });
+});

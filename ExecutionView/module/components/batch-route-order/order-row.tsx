@@ -143,8 +143,15 @@ export function OrderRow(p: OrderRowProps) {
         {!aggregateStatus && overAlloc && (
           <span className="text-red-600 text-[11px]">Over-allocated</span>
         )}
+        {!aggregateStatus && !overAlloc && anyAlloc && total < effectiveRemaining && (
+          <span className="text-amber-600 text-[11px]">
+            {(effectiveRemaining - total).toLocaleString()} idle left
+          </span>
+        )}
         {!aggregateStatus && !overAlloc && !anyAlloc && selectedBrokers.length > 0 && (
-          <span className="text-muted-foreground text-[11px]">No qty allocated</span>
+          <span className="text-muted-foreground text-[11px]">
+            No qty allocated{effectiveRemaining > 0 ? ` — ${effectiveRemaining.toLocaleString()} idle left` : ''}
+          </span>
         )}
       </td>
     </tr>
