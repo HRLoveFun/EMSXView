@@ -157,10 +157,14 @@ export function BatchRouteOrderDialog({
           applyRatios={s.applyRatios}
         />
 
-        {/* ── Soft notice: not all idle quantity allocated ──────── */}
+        {/* ── 软提示：未分配满 idle ─────────────────────────────── */}
         {/* 交易员可以只路由 idle 的一部分；这里只提示剩余量，不阻断。 */}
-        {s.phase !== 'result' && s.idleShortfalls.length > 0 && s.totalDestinations > 0 && (
-          <Alert className="py-2 text-xs border-amber-500/50 bg-amber-500/10">
+        {s.editable && s.canValidate && s.idleShortfalls.length > 0 && s.totalDestinations > 0 && (
+          <Alert
+            role="status"
+            aria-live="polite"
+            className="py-2 text-xs border-amber-500/50 bg-amber-500/10"
+          >
             <AlertTriangle className="h-3 w-3 text-amber-600" />
             <AlertDescription className="text-amber-800 dark:text-amber-300">
               <div className="font-medium">
@@ -232,7 +236,7 @@ export function BatchRouteOrderDialog({
           {s.phase === 'review' && (
             <>
               <Button variant="outline" onClick={() => s.setPhase('configure')}>Back</Button>
-              <Button onClick={s.runSubmit} disabled={s.selectedOrders.length === 0}>
+              <Button onClick={s.runSubmit} disabled={!s.canValidate}>
                 Confirm &amp; Route {s.totalDestinations} destination{s.totalDestinations === 1 ? '' : 's'}
               </Button>
             </>

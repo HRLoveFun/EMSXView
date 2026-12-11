@@ -4,12 +4,16 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ViolationList } from '@execution/components/compliance-violation';
 import type { Violation } from '@execution/types';
+import { floorToLot } from './utils';
 import type { AllocStatus, OrderRowProps } from './types';
 
 export function OrderRow(p: OrderRowProps) {
   const { order: o, row: r, lot, total, effectiveRemaining, orderRemaining,
     routedAmount, overAlloc, anyAlloc, selectedBrokers, isBrokerAllowedFor,
     onPatchRow, onPatchAlloc, editable, phase, ratios } = p;
+
+  // 整手订单只能按 lot 取整分配；碎股尾巴不可分配，不计入剩余提示。
+  const idleLeft = Math.max(0, floorToLot(effectiveRemaining, lot) - total);
 
   const aggregateStatus: AllocStatus | undefined = useMemo(() => {
     const statuses = Object.values(r.allocations).map(a => a.status).filter(Boolean) as AllocStatus[];
@@ -143,14 +147,14 @@ export function OrderRow(p: OrderRowProps) {
         {!aggregateStatus && overAlloc && (
           <span className="text-red-600 text-[11px]">Over-allocated</span>
         )}
-        {!aggregateStatus && !overAlloc && anyAlloc && total < effectiveRemaining && (
+        {!overAlloc && r.selected && idleLeft > 0 && anyAlloc && (
           <span className="text-amber-600 text-[11px]">
-            {(effectiveRemaining - total).toLocaleString()} idle left
+            {idleLeft.toLocaleString()} idle left
           </span>
         )}
-        {!aggregateStatus && !overAlloc && !anyAlloc && selectedBrokers.length > 0 && (
+        {!overAlloc && r.selected && idleLeft > 0 && !anyAlloc && selectedBrokers.length > 0 && (
           <span className="text-muted-foreground text-[11px]">
-            No qty allocated{effectiveRemaining > 0 ? ` — ${effectiveRemaining.toLocaleString()} idle left` : ''}
+            No qty allocated — {idleLeft.toLocaleString()} idle left
           </span>
         )}
       </td>

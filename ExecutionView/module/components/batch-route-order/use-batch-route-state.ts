@@ -18,7 +18,7 @@ import type {
   UseBatchRouteStateInput,
   UseBatchRouteStateReturn,
 } from './types';
-import { computeAllocQty, defaultStrategyFor, lotSizeOf } from './utils';
+import { computeAllocQty, defaultStrategyFor, floorToLot, lotSizeOf } from './utils';
 import { useBatchRouteInputs } from './use-batch-route-inputs';
 import { useBatchRouteCatalog } from './use-batch-route-catalog';
 import { useBatchRouteRows } from './use-batch-route-rows';
@@ -145,6 +145,7 @@ export function useBatchRouteState(input: UseBatchRouteStateInput): UseBatchRout
     rewriteReason,
     setRewriteReason,
     prefillFromShadow,
+    resetPrefill,
   } = useBatchRoutePrefill({
     selectedOrders,
     setSelectedBrokers,
@@ -188,16 +189,23 @@ export function useBatchRouteState(input: UseBatchRouteStateInput): UseBatchRout
       const r = rows[o.id];
       if (!r) continue;
       const idle = effectiveRemainingOf(o);
-      if (idle <= 0) continue;
+      // 整手订单只能按 lot 取整分配，非整手尾巴不属于「可补足」的差额。
+      const routable = floorToLot(idle, lotSizeOf(o));
+      if (routable <= 0) continue;
       let allocated = 0;
-      for (const b of selectedBrokers) allocated += computeAllocQty(r.allocations[b]);
-      if (allocated >= idle) continue;
+      for (const b of selectedBrokers) {
+        const a = r.allocations[b];
+        // 与 runSubmit 的 buildRequest(false) 同口径：BLOCKED 目的地会被跳过。
+        if (a?.status === 'BLOCKED') continue;
+        allocated += computeAllocQty(a);
+      }
+      if (allocated >= routable) continue;
       out.push({
         orderId: o.id,
         symbol: o.symbol,
         allocated,
-        idle,
-        remaining: idle - allocated,
+        idle: routable,
+        remaining: routable - allocated,
       });
     }
     return out;
@@ -285,6 +293,7 @@ export function useBatchRouteState(input: UseBatchRouteStateInput): UseBatchRout
       setReleaseTime('');
       paramsBuildersRef.current.clear();
       paramsCacheRef.current.clear();
+      resetPrefill();
       resetRows(orders);
     }
     prevOpenRef.current = open;

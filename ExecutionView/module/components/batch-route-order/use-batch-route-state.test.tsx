@@ -216,4 +216,31 @@ describe('useBatchRouteState —— 未分配满 idle：软提示不阻断', () 
 
     expect(result.current.canValidate).toBe(false);
   });
+
+  it('BLOCKED 目的地会在提交时跳过，软提示按同一口径不计入', () => {
+    const { result } = renderState([makeOrder('o1', 1000)], true);
+    const broker = result.current.allBrokers[0];
+
+    act(() => result.current.toggleBroker(broker));
+    act(() => result.current.patchAlloc('o1', broker, { qty: '1000' }));
+    expect(result.current.idleShortfalls).toEqual([]);
+
+    act(() => result.current.patchAlloc('o1', broker, { status: 'BLOCKED' }));
+    expect(result.current.idleShortfalls).toEqual([
+      { orderId: 'o1', symbol: 'TEST', allocated: 0, idle: 1000, remaining: 1000 },
+    ]);
+  });
+
+  it('整手订单按 lot 取整比较：碎股尾巴不算可补足差额', () => {
+    const order = { ...makeOrder('o1', 1050), roundLotSize: 100 };
+    const { result } = renderState([order], true);
+    const broker = result.current.allBrokers[0];
+
+    act(() => result.current.toggleBroker(broker));
+    act(() => result.current.patchAlloc('o1', broker, { qty: '1000' }));
+
+    // 1050 里只能合法分配 1000，剩 50 是碎股尾巴，不产生软提示
+    expect(result.current.idleShortfalls).toEqual([]);
+    expect(result.current.canValidate).toBe(true);
+  });
 });

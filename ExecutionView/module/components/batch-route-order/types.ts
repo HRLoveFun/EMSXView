@@ -43,9 +43,9 @@ export interface RowState {
 export interface IdleShortfall {
   orderId: string;
   symbol: string;
-  /** 本次在已选券商上分配的总量。 */
+  /** 本次在已选券商上分配的总量（不含会被提交跳过的 BLOCKED 目的地）。 */
   allocated: number;
-  /** 该单本次打开对话框时冻结的 idle 额度。 */
+  /** 本次可分配上限 = 冻结 idle 按整手向下取整（整手订单的碎股尾巴不可分配）。 */
   idle: number;
   /** 未分配、仍将留在 idle 的数量。 */
   remaining: number;

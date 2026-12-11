@@ -6,7 +6,7 @@
  * loadBrokerScoreHints + prefillFromShadow。行为与原 hook 一致。
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { Order } from '@execution/types';
 import type { ShadowDecisionRecord } from '@execution/types';
 import { apiService } from '@execution/services/execution-api';
@@ -78,9 +78,23 @@ export function useBatchRoutePrefill({
   const [prefillParams, setPrefillParams] = useState<Record<string, Record<string, unknown>>>({});
   const [shadowDecisionIds, setShadowDecisionIds] = useState<Record<string, string>>({});
   const [rewriteReason, setRewriteReason] = useState('');
+  // 预填请求代次：关闭/重开对话框时自增，较旧的异步结果不得回写到新一轮。
+  const prefillSeqRef = useRef(0);
+
+  /** 清空预填与改写原因（对话框每次打开时调用，避免跨批次归因串味）。 */
+  const resetPrefill = useCallback(() => {
+    prefillSeqRef.current += 1;
+    setPrefillUsed(false);
+    setPrefillLoading(false);
+    setPrefillMessage('');
+    setPrefillParams({});
+    setShadowDecisionIds({});
+    setRewriteReason('');
+  }, []);
 
   const prefillFromShadow = useCallback(async () => {
     if (selectedOrders.length === 0) return;
+    const seq = ++prefillSeqRef.current;
     setPrefillLoading(true);
     setPrefillMessage('');
     try {
@@ -92,6 +106,7 @@ export function useBatchRoutePrefill({
           : null;
       }
       const { hints: scoreHints, note: scoreNote } = await loadBrokerScoreHints();
+      if (seq !== prefillSeqRef.current) return;   // 已关闭/重开，丢弃旧结果
       const derived = derivePrefill(records, scoreHints);
       if (derived.brokers.length === 0) {
         setPrefillMessage('No shadow decision for the selected orders; configuration unchanged.');
@@ -116,9 +131,11 @@ export function useBatchRoutePrefill({
         `Prefilled ${derived.brokers.length} broker(s) from ${derived.ordersWithDecision} order(s). Review and confirm.${scoreSummary}`,
       );
     } catch {
-      setPrefillMessage('Prefill failed; existing configuration unchanged.');
+      if (seq === prefillSeqRef.current) {
+        setPrefillMessage('Prefill failed; existing configuration unchanged.');
+      }
     } finally {
-      setPrefillLoading(false);
+      if (seq === prefillSeqRef.current) setPrefillLoading(false);
     }
   }, [selectedOrders, setSelectedBrokers, setRatios, setBrokerStrategies]);
 
@@ -131,5 +148,6 @@ export function useBatchRoutePrefill({
     rewriteReason,
     setRewriteReason,
     prefillFromShadow,
+    resetPrefill,
   };
 }
