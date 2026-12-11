@@ -31,6 +31,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 from fastapi import HTTPException
 
 from config import settings
+from services.route_strategy_persist import persist_route_strategy
 from schemas import (
     BatchModifyRouteItem,
     BatchModifyRouteRequest,
@@ -542,6 +543,7 @@ async def _submit_route(
     order_id: Optional[str] = None,
     decision_id: Optional[str] = None,
     rewrite_reason: Optional[str] = None,
+    repo_provider: Any = None,
 ) -> BatchOperationItemResult:
     """Submit a single validated route under the semaphore; log RTT."""
     async with sem:
@@ -553,6 +555,15 @@ async def _submit_route(
             logger.info(
                 "batch-route item key=%s status=SUCCESS rtt_ms=%.1f routeId=%s",
                 rkey, rtt_ms, route_id,
+            )
+            # 232：保存策略参数快照（失败不阻断已提交路由）。
+            await persist_route_strategy(
+                repo_provider,
+                order_id=order_id or validated_req.orderId,
+                route_id=route_id,
+                broker=validated_req.broker,
+                strategy_params=validated_req.strategyParams,
+                source="batch_route",
             )
             # DL-25/219：提交成功后回写 decision_id / 交易员改写原因（失败不阻断）
             if order_id or decision_id:
@@ -599,11 +610,22 @@ async def _submit_modify(
     mkey: str,
     validated_req: ModifyRouteRequest,
     violations: Optional[List[Violation]] = None,
+    *,
+    repo_provider: Any = None,
 ) -> BatchOperationItemResult:
     async with sem:
         t0 = time.monotonic()
         try:
             await bloomberg.modify_route(validated_req)
+            # 232：改单提交了新策略参数时覆盖快照（失败不阻断）。
+            await persist_route_strategy(
+                repo_provider,
+                order_id=validated_req.sequence,
+                route_id=validated_req.routeId,
+                broker=validated_req.broker or "",
+                strategy_params=validated_req.strategyParams,
+                source="batch_modify_route",
+            )
             rtt_ms = (time.monotonic() - t0) * 1000.0
             logger.info(
                 "batch-modify item key=%s status=SUCCESS rtt_ms=%.1f",
@@ -637,6 +659,7 @@ async def stream_batch_route(
     request: BatchRouteOrderRequest,
     *,
     terminal_trader: Optional[str],
+    repo_provider: Any = None,
 ) -> AsyncIterator[bytes]:
     """Yield NDJSON lines: one per item, plus one final summary line.
 
@@ -671,6 +694,7 @@ async def stream_batch_route(
                 order_id=item.orderId,
                 decision_id=getattr(item, "decisionId", None),
                 rewrite_reason=getattr(item, "rewriteReason", None),
+                repo_provider=repo_provider,
             )
         ))
 
@@ -691,6 +715,8 @@ async def stream_batch_route(
 async def stream_batch_modify(
     bloomberg: Any,
     request: BatchModifyRouteRequest,
+    *,
+    repo_provider: Any = None,
 ) -> AsyncIterator[bytes]:
     """Yield NDJSON lines: one per item, plus one final summary line."""
     t_batch = time.monotonic()
@@ -710,7 +736,10 @@ async def stream_batch_modify(
             yield _to_ndjson_line(result)
             continue
         pending.append(asyncio.create_task(
-            _submit_modify(bloomberg, sem, result.key, validated_req, result.violations)
+            _submit_modify(
+                bloomberg, sem, result.key, validated_req, result.violations,
+                repo_provider=repo_provider,
+            )
         ))
 
     for coro in asyncio.as_completed(pending):

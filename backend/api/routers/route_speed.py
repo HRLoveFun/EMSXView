@@ -11,7 +11,7 @@ import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from deps import get_bloomberg_service, verify_token
+from deps import get_bloomberg_service, get_repo_provider, verify_token
 from platform_data.contracts.algo_taxonomy import ALGO_FAMILIES
 from schemas import ApiResponse
 from services import route_speed_service as svc
@@ -36,11 +36,23 @@ async def get_route_speed(
             status_code=400,
             detail=f"unsupported family {family!r}; expected one of {', '.join(ALGO_FAMILIES)}",
         )
+    # 232：下单时持久化的策略参数只作券商字段缺失时的兜底；DB 不可用即空。
+    persisted_params: dict[str, dict] = {}
+    provider = get_repo_provider()
+    if provider is not None and getattr(provider, "is_active", False):
+        rows = await provider.load_route_strategy_params()
+        for row in rows:
+            order_id, route_id = row.get("order_id"), row.get("route_id")
+            if order_id is None or route_id is None:
+                continue
+            persisted_params[f"{order_id}.{route_id}"] = row
+
     snapshot = await asyncio.to_thread(
         svc.compute_snapshot,
         bloomberg,
         family=normalized,
         include_all=include_all,
+        persisted_params=persisted_params,
     )
     summary = snapshot["summary"]
     return ApiResponse(

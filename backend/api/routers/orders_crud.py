@@ -22,6 +22,7 @@ from deps import verify_token, require_permission, audit_log, audit_result, get_
 from services import batch_route_service
 from services.pre_trade_checks import pre_trade_checks, split_by_severity
 from services.authorization_service import enforce_for_order
+from services.route_strategy_persist import persist_route_strategy
 from fastapi.responses import StreamingResponse
 
 logger = logging.getLogger(__name__)
@@ -197,6 +198,17 @@ async def route_order(
         audit_result(correlation_id, "fail")
         raise
     audit_result(correlation_id, "ok")
+    # 232：保存下单时提交的策略参数，供 route-speed 在券商未推送 PartRate/窗口时兜底。
+    if isinstance(result, dict):
+        await persist_route_strategy(
+            get_repo_provider(),
+            order_id=request.orderId,
+            route_id=result.get("routeId"),
+            broker=request.broker,
+            strategy_type=getattr(parent_order, "strategyType", "") or "",
+            strategy_params=request.strategyParams,
+            source="route_order",
+        )
     return ApiResponse(success=True, data=result, message=f"Route created for order {request.orderId}")
 
 
@@ -287,6 +299,7 @@ async def batch_route(
         import json as _json
         async for line in batch_route_service.stream_batch_route(
             bloomberg, request, terminal_trader=terminal_trader,
+            repo_provider=get_repo_provider(),
         ):
             yield line
             try:

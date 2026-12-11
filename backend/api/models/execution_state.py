@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy import JSON
 
 # 048：JSONB → 跨方言 JSON——SQLite 演练环境可用；PostgreSQL 上 JSON 类型
@@ -48,6 +48,39 @@ class RouteProjection(Base):
     broker: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     payload: Mapped[dict] = mapped_column(JSONPayload, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class RouteStrategyParam(Base):
+    """下单/改单时提交的策略参数快照（232）。
+
+    实时路由订阅不保证每个券商都推送 ``strategyPartRate1/2`` 与策略窗口；
+    这里保留下单时实际提交的 ``strategyParams`` 原样载荷，并用保守规则提取
+    cap/窗口，供 route-speed 在券商字段缺失时兜底。券商实时值始终优先。
+    """
+
+    __tablename__ = "route_strategy_params"
+    __table_args__ = (
+        UniqueConstraint("order_id", "route_id", name="uq_route_strategy_params_order_route"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    order_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    route_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    broker: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    strategy_name: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    strategy_type: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    param_json: Mapped[dict] = mapped_column(JSONPayload, nullable=False, default=dict)
+    part_rate1: Mapped[float | None] = mapped_column(Float, nullable=True)
+    part_rate2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    start_time: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    end_time: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    source: Mapped[str] = mapped_column(String(24), nullable=False, default="route_order")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
 
 
 class AuditEvent(Base):

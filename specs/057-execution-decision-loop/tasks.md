@@ -93,7 +93,9 @@
 >
 > 状态（2026-12-11）：**面板与口径已完成**；活跃状态判定改为「排除终态」，补上 `SENT` / `A-SENT` / `OA-SENT` / `HOLD` / `CXLREQ` / `CXLREJ` / `CXLREP` / `CXLRPRQ` / `CXLRPRJ` / `REPPEN` / `OMS-PEND` 等写法，未识别状态按活跃处理，避免漏路由。`Ivl Fill%` / `Ivl Vol` / `Vol Cap` / `Ivl VWAP` 的实时覆盖率与 `raw_bdib` 边界已实测并登记在 [`docs/report-route-speed-data-availability.md`](../../docs/report-route-speed-data-availability.md)。
 >
-> **17:07 HKT 行情通道恢复**（启动上游 `emsx-gateway`，未改 `.env`、未重启后端）：15 条活跃 PW 路由 `quote=ok` 15/15、`Ivl Vol` 15/15、`Ivl Fill%` 15/15、`Ivl VWAP` 15/15；`Vol Cap`/`Plan` 仍 0/15（券商未推送），与恢复无关。恢复前 17 条 VWAP 路由全部 `no_quote` 的证据保留在报告 §1/§9，恢复后复测见 §10。待决调整为：Vol Cap 下单时持久化（实施中）、临时库跨文件/去重收口（实施中）、实时 bar 通道独立设计（实施中）。
+> **17:07 HKT 行情通道恢复**（启动上游 `emsx-gateway`，未改 `.env`、未重启后端）：15 条活跃 PW 路由 `quote=ok` 15/15、`Ivl Vol` 15/15、`Ivl Fill%` 15/15、`Ivl VWAP` 15/15；`Vol Cap`/`Plan` 仍 0/15（券商未推送），与恢复无关。恢复前 17 条 VWAP 路由全部 `no_quote` 的证据保留在报告 §1/§9，恢复后复测见 §10。
+>
+> **Vol Cap 下单时持久化已实施**（报告 §11）：运营库新增 `route_strategy_params`，单笔/批量下单与改单写入 `strategyParams` 原样载荷及保守提取的 `part_rate1/2`、`start/end_time`；route-speed 在券商实时字段缺失时兜底，来源标 `persisted_part_rate1/2`，实时值优先、写入失败不阻断交易。只覆盖实施后的新单/改单，历史路由不追溯。待决余项：临时库跨文件/去重收口（实施中）、实时 bar 通道独立设计（实施中）。
 
 ## 审计整改（2026-10-25 全项目审计）
 

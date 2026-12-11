@@ -164,8 +164,16 @@ def _created_at(route: Mapping[str, Any], now_local: datetime) -> Optional[datet
     return _at_seconds(now_local, seconds) if seconds is not None else None
 
 
+def _strategy_text(route: Mapping[str, Any], live_key: str, persisted_key: str) -> str:
+    """策略字段取值：券商实时值优先，下单快照兜底；空串视为缺失。"""
+    text = str(route.get(live_key) or "").strip()
+    if text:
+        return text
+    return str(route.get(persisted_key) or "").strip()
+
+
 def _strategy_start_at(route: Mapping[str, Any], now_local: datetime) -> Optional[datetime]:
-    seconds = _hms_seconds(route.get("strategyStartTime"))
+    seconds = _hms_seconds(_strategy_text(route, "strategyStartTime", "_persisted_start_time"))
     if seconds is None:
         return None
     candidate = _at_seconds(now_local, seconds)
@@ -189,8 +197,8 @@ def parse_route_start(route: Mapping[str, Any], now_local: datetime) -> Optional
 
 def planned_minutes(route: Mapping[str, Any]) -> Optional[float]:
     """策略计划时长（分钟）；窗口缺失或 end ≤ start → None。"""
-    start = _hms_seconds(route.get("strategyStartTime"))
-    end = _hms_seconds(route.get("strategyEndTime"))
+    start = _hms_seconds(_strategy_text(route, "strategyStartTime", "_persisted_start_time"))
+    end = _hms_seconds(_strategy_text(route, "strategyEndTime", "_persisted_end_time"))
     if start is None or end is None or end <= start:
         return None
     return (end - start) / 60.0
@@ -239,9 +247,17 @@ def _identity(route: Mapping[str, Any]) -> dict:
 
 
 def _vol_cap(route: Mapping[str, Any]) -> tuple[Optional[float], str]:
-    """vol cap（小数）与来源：优先 PartRate1，其次 PartRate2，缺失即 None。"""
-    for field, source in (("strategyPartRate1", "route_part_rate1"),
-                          ("strategyPartRate2", "route_part_rate2")):
+    """vol cap（小数）与来源。
+
+    券商实时 ``strategyPartRate1/2`` 优先；缺失时回落到下单时持久化的
+    ``_persisted_part_rate1/2``（来源显式标 ``persisted_``，不冒充实时）。
+    """
+    for field, source in (
+        ("strategyPartRate1", "route_part_rate1"),
+        ("strategyPartRate2", "route_part_rate2"),
+        ("_persisted_part_rate1", "persisted_part_rate1"),
+        ("_persisted_part_rate2", "persisted_part_rate2"),
+    ):
         rate = to_number(route.get(field))
         if rate is not None and rate > 0:
             return rate / 100.0, source

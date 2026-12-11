@@ -41,6 +41,7 @@ try:
     from repositories.proposal import SubOrderProposalRepository
     from repositories.parent_child_repository import ParentChildRepository
     from repositories.authorization import AuthorizationRepository
+    from repositories.route_strategy_params import RouteStrategyParamRepository
     from repositories.route_plan import RoutePlanRepository
     from repositories.watermark import WatermarkRepository
     _DB_AVAILABLE = True
@@ -627,6 +628,69 @@ class RepositoryProvider:
                 "load_order_payloads_by_ids failed, falling back to empty: %s", exc,
             )
             return {}
+
+    async def persist_route_strategy_params(
+        self,
+        *,
+        order_id: str,
+        route_id: int,
+        broker: str = "",
+        strategy_name: str = "",
+        strategy_type: str = "",
+        param_json: Optional[dict] = None,
+        part_rate1: Optional[float] = None,
+        part_rate2: Optional[float] = None,
+        start_time: str = "",
+        end_time: str = "",
+        source: str = "route_order",
+    ) -> bool:
+        """保存下单/改单时的策略参数快照（232，失败不阻断交易）。"""
+        if not self._allow_write():
+            return False
+        try:
+            async with get_db_session() as session:
+                repo = RouteStrategyParamRepository(session)
+                await repo.upsert(
+                    order_id=order_id,
+                    route_id=route_id,
+                    broker=broker,
+                    strategy_name=strategy_name,
+                    strategy_type=strategy_type,
+                    param_json=param_json,
+                    part_rate1=part_rate1,
+                    part_rate2=part_rate2,
+                    start_time=start_time,
+                    end_time=end_time,
+                    source=source,
+                )
+                await session.commit()
+            self._record_success()
+            return True
+        except Exception as exc:
+            self._record_failure("persist_route_strategy_params", exc)
+            return False
+
+    async def load_route_strategy_params(
+        self,
+        order_ids: Optional[List[str]] = None,
+        limit: int = 5000,
+    ) -> List[Dict[str, Any]]:
+        """读取策略参数快照；缺库/禁用时返回空列表（route-speed 不猜）。"""
+        if not self.is_active:
+            return []
+        try:
+            async with get_db_session() as session:
+                repo = RouteStrategyParamRepository(session)
+                rows = (
+                    await repo.list_by_order_ids(order_ids, limit=limit)
+                    if order_ids
+                    else await repo.list_recent(limit=limit)
+                )
+                return [repo.to_dict(row) for row in rows]
+        except Exception as exc:
+            logger.warning("load_route_strategy_params failed, falling back to empty: %s", exc)
+            return []
+
 
     async def load_routes(self, limit: int = 10000) -> List[Dict[str, Any]]:
         """Return route payloads from DB (newest first)."""

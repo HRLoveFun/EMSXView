@@ -534,6 +534,62 @@ def test_compute_snapshot_keeps_fully_filled_working_route():
     assert snapshot["routes"][0]["fill_pct"] == pytest.approx(100.0)
 
 
+def test_persisted_cap_and_window_fill_missing_live_fields():
+    """券商未推送 PartRate/窗口时，用下单快照兜底并标注来源。"""
+    route = _route(
+        strategyPartRate1=None,
+        strategyPartRate2=None,
+        strategyStartTime="",
+        strategyEndTime="",
+        _persisted_part_rate1=10.0,
+        _persisted_start_time="10:00",
+        _persisted_end_time="12:00",
+    )
+    row = _row(route=route)
+    assert row["vol_cap"] == pytest.approx(0.10)
+    assert row["data_status"]["cap"] == "persisted_part_rate1"
+    assert row["planned_minutes"] == pytest.approx(120.0)
+    assert row["data_status"]["schedule"] == "ok"
+
+
+def test_live_cap_wins_over_persisted():
+    route = _route(strategyPartRate1=5.0, _persisted_part_rate1=10.0)
+    row = _row(route=route)
+    assert row["vol_cap"] == pytest.approx(0.05)
+    assert row["data_status"]["cap"] == "route_part_rate1"
+
+
+def test_compute_snapshot_uses_persisted_strategy_params():
+    svc.reset_state()
+    at_10_30 = _utc(15, 30)
+    fake = FakeBloomberg(
+        [_route(
+            strategyPartRate1=None, strategyPartRate2=None,
+            strategyStartTime="", strategyEndTime="",
+        )],
+        {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30))},
+        {"AAPL US Equity": 100.0},
+    )
+    snapshot = svc.compute_snapshot(
+        fake,
+        now=at_10_30,
+        now_epoch=at_10_30.timestamp(),
+        persisted_params={
+            "100.1": {
+                "part_rate1": 10.0,
+                "part_rate2": None,
+                "start_time": "10:00",
+                "end_time": "12:00",
+            }
+        },
+    )
+    row = snapshot["routes"][0]
+    assert row["vol_cap"] == pytest.approx(0.10)
+    assert row["data_status"]["cap"] == "persisted_part_rate1"
+    assert row["planned_minutes"] == pytest.approx(120.0)
+    assert row["data_status"]["schedule"] == "ok"
+
+
 # ---------------------------------------------------------------------------
 # 路由端点
 # ---------------------------------------------------------------------------
