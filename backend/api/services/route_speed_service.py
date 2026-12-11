@@ -140,20 +140,38 @@ def _quote_age_seconds(updated_at: Any, now_local: datetime) -> Optional[float]:
 
 def _read_sample(bloomberg: Any, ticker: str, now_epoch: float,
                  now_local: datetime) -> tuple[Optional[calc.QuoteSample], str]:
-    """读单票当前累计量/VWAP；返回 (样本, 状态 ok | no_quote | stale)。"""
+    """读单票当前累计量/VWAP；返回 (样本, 状态)。
+
+    状态：``ok`` / ``no_quote`` / ``stale``（整条行情过期）/
+    ``stale_volume``（VOLUME 字段过期，但其它字段在更新）/
+    ``stale_vwap``（VWAP 字段过期）。
+    """
     quotes = _cache(bloomberg, "intraday_quotes", "_intraday_quotes")
     quote = quotes.get(ticker)
     if not quote:
         return None, "no_quote"
-    age = _quote_age_seconds(quote.get("updated_at"), now_local)
+    updated_at = quote.get("updated_at")
+    age = _quote_age_seconds(updated_at, now_local)
     if age is not None and age > QUOTE_STALE_SECONDS:
         return None, "stale"
+    volume_ts = quote.get("volume_updated_at") or updated_at
+    vwap_ts = _cache(bloomberg, "mkt_vwap_ts", "_mkt_vwap_ts").get(ticker) or updated_at
+    volume_age = _quote_age_seconds(volume_ts, now_local)
+    vwap_age = _quote_age_seconds(vwap_ts, now_local)
+    volume_stale = volume_age is not None and volume_age > QUOTE_STALE_SECONDS
+    vwap_stale = vwap_age is not None and vwap_age > QUOTE_STALE_SECONDS
     vwap = _cache(bloomberg, "mkt_vwap", "_mkt_vwap").get(ticker)
     sample = calc.QuoteSample(
         epoch=now_epoch,
         cum_volume=calc.to_number(quote.get("VOLUME")),
         cum_vwap=calc.to_number(vwap),
     )
+    if volume_stale and vwap_stale:
+        return sample, "stale"
+    if volume_stale:
+        return sample, "stale_volume"
+    if vwap_stale:
+        return sample, "stale_vwap"
     return sample, "ok"
 
 
@@ -274,6 +292,11 @@ def _route_key(route: Mapping[str, Any]) -> str:
     return f"{route.get('sequence')}.{route.get('routeId')}"
 
 
+def _has_baseline(route: Mapping[str, Any]) -> bool:
+    with _LOCK:
+        return _route_key(route) in _BASELINES
+
+
 def _interval_for(route: Mapping[str, Any], statuses: dict[str, str],
                   now_epoch: float, now_utc: datetime,
                   server_tz: Optional[tzinfo] = None,
@@ -285,8 +308,11 @@ def _interval_for(route: Mapping[str, Any], statuses: dict[str, str],
     with _LOCK:
         series = _SAMPLES.get(ticker)
         samples = list(series) if series else []
-    if status != "ok" or not samples:
-        return calc.IntervalMarket(None, None, status if status != "ok" else "no_quote"), None, None
+    if status in ("no_quote", "stale") or not samples:
+        return calc.IntervalMarket(None, None, status), None, None
+    # 没有历史基线时，不用 stale VOLUME 新建基线；等字段恢复后再起算。
+    if status == "stale_volume" and not _has_baseline(route):
+        return calc.IntervalMarket(None, None, "stale_volume"), None, None
 
     current = samples[-1]
     start_epoch = calc.parse_route_start_epoch(route, now_utc, server_tz=server_tz)
@@ -294,6 +320,11 @@ def _interval_for(route: Mapping[str, Any], statuses: dict[str, str],
     baseline = _baseline_for(_route_key(route), samples, start_epoch, current, filled, now_epoch)
     base_sample = calc.QuoteSample(baseline.epoch, baseline.cum_volume, baseline.cum_vwap)
     interval = calc.derive_interval_market(base_sample, current)
+    if status == "stale_vwap":
+        interval = calc.IntervalMarket(interval.volume, None, "stale_vwap")
+    elif status == "stale_volume":
+        # 保留最后一次可用的累计量/VWAP 供展示，但标 stale，且不评估参与率告警。
+        interval = calc.IntervalMarket(interval.volume, interval.vwap, "stale_volume")
     observed_min = max(0.0, (now_epoch - baseline.epoch) / 60.0)
     return interval, baseline, observed_min
 
@@ -320,7 +351,10 @@ def _summary(rows: list[dict], active_count: int) -> dict:
         "warning": sum(1 for row in rows if row.get("severity") == "warning"),
         "unavailable": sum(
             1 for row in rows
-            if row["data_status"]["window"] != "ok" or row["data_status"]["quote"] != "ok"
+            if row["data_status"]["window"] != "ok"
+            or row["data_status"]["quote"] != "ok"
+            or row["data_status"].get("volume") == "stale"
+            or row["data_status"].get("vwap") == "stale"
         ),
     }
 

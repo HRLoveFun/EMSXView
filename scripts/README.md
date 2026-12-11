@@ -46,6 +46,7 @@ scripts/
 | Clean log files                   | `ops\cleanup-logs.ps1`                       |
 | Create desktop shortcuts          | `deploy\create-desktop-shortcut.ps1`          |
 | Check startup status              | `diagnose\check-startup-status.ps1`          |
+| J3 bar 量 vs 网关 VOLUME 对账     | `python diagnose/reconcile_j3_bar_volume.py --tickers "ZAB PW Equity" --seconds 60` |
 | 质量门禁（全量 + 债务报告）        | `python quality_gate.py --report`            |
 | 文档地图对账（改文档后）           | `python doc_check.py`（`--strict` 让 WARN 也失败） |
 | 清理门禁（冗余 / 性能热点）        | `python cleanup.py --report`                 |

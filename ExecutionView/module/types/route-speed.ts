@@ -17,8 +17,8 @@ export interface RouteSpeedDataStatus {
   /** since_route_start = 起始前已有行情样本；since_first_sample = 首次观测起算；none = 无基线 */
   baseline: 'since_route_start' | 'since_first_sample' | 'none';
   quote: 'ok' | 'no_quote' | 'stale';
-  vwap: 'ok' | 'missing';
-  volume: 'ok' | 'missing';
+  vwap: 'ok' | 'missing' | 'stale';
+  volume: 'ok' | 'missing' | 'stale';
   cap:
     | 'route_part_rate1'
     | 'route_part_rate2'
@@ -84,6 +84,7 @@ export interface RouteSpeedThresholds {
   vwap_dev_warn_bps: number;
   vwap_dev_critical_bps: number;
   min_elapsed_minutes: number;
+  cap_missing_review_ratio: number;
 }
 
 export interface RouteSpeedSummary {

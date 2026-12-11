@@ -147,5 +147,8 @@ describe('route-speed helpers', () => {
       cap: 'missing',
       window: 'warming_up',
     })).toBe('stale quote · warming up · no vwap · no cap');
+    expect(dataStatusText({ ...STATUS, volume: 'stale', vwap: 'stale' })).toBe(
+      'stale vwap · stale volume',
+    );
   });
 });

@@ -392,17 +392,21 @@ def _updated(now_utc: datetime) -> str:
 class FakeBloomberg:
     """只读门面替身：路由快照 + 行情缓存。"""
 
-    def __init__(self, routes, quotes=None, vwap=None):
+    def __init__(self, routes, quotes=None, vwap=None, vwap_ts=None):
         self._routes = routes
         self.intraday_quotes = quotes or {}
         self.mkt_vwap = vwap or {}
+        self.mkt_vwap_ts = vwap_ts or {}
 
     def get_cached_routes(self):
         return list(self._routes)
 
 
-def _quote(volume, updated_at):
-    return {"VOLUME": volume, "updated_at": updated_at}
+def _quote(volume, updated_at, volume_updated_at=None):
+    quote = {"VOLUME": volume, "updated_at": updated_at}
+    if volume_updated_at is not None:
+        quote["volume_updated_at"] = volume_updated_at
+    return quote
 
 
 def test_compute_snapshot_builds_interval_participation():
@@ -687,6 +691,81 @@ def test_restored_baseline_used_after_restart_semantics():
     exported = svc.export_baselines(now_epoch=at_10_30.timestamp(), min_interval=0)
     assert exported is not None
     assert any(item["route_key"] == "100.1" for item in exported)
+
+
+def test_stale_volume_marks_field_but_keeps_numbers():
+    """VOLUME 字段 stale：保留最后一次累计量，但标 stale 且不评估参与率告警。"""
+    svc.reset_state()
+    at_10 = _utc(15, 0)
+    at_10_30 = _utc(15, 30)
+    svc.restore_baselines(
+        [{"route_key": "100.1", "epoch": at_10.timestamp(), "cum_volume": 1_000_000.0,
+          "cum_vwap": 100.0, "filled": 0.0, "basis": "since_first_sample"}],
+        now_epoch=at_10.timestamp(),
+    )
+    fake = FakeBloomberg(
+        [_route(strategyPartRate1=None, strategyPartRate2=None)],
+        {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30), _updated(at_10))},
+        {"AAPL US Equity": 100.0},
+        {"AAPL US Equity": _updated(at_10_30)},
+    )
+    snapshot = svc.compute_snapshot(
+        fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC,
+    )
+    row = snapshot["routes"][0]
+    assert row["data_status"]["volume"] == "stale"
+    # 区间 VWAP 依赖 stale VOLUME，同样标 stale；数值仍保留可展示。
+    assert row["data_status"]["vwap"] == "stale"
+    assert row["data_status"]["quote"] == "ok"
+    assert row["interval_volume"] == 50_000
+    assert row["interval_participation"] == pytest.approx(0.04)
+    assert all(flag["code"] != "CAP_MISSING" for flag in row["flags"])
+
+
+def test_stale_vwap_marks_field_and_drops_vwap_value():
+    svc.reset_state()
+    at_10 = _utc(15, 0)
+    at_10_30 = _utc(15, 30)
+    svc.restore_baselines(
+        [{"route_key": "100.1", "epoch": at_10.timestamp(), "cum_volume": 1_000_000.0,
+          "cum_vwap": 100.0, "filled": 0.0, "basis": "since_first_sample"}],
+        now_epoch=at_10.timestamp(),
+    )
+    fake = FakeBloomberg(
+        [_route()],
+        {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30), _updated(at_10_30))},
+        {"AAPL US Equity": 100.0},
+        {"AAPL US Equity": _updated(at_10)},
+    )
+    snapshot = svc.compute_snapshot(
+        fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC,
+    )
+    row = snapshot["routes"][0]
+    assert row["data_status"]["volume"] == "ok"
+    assert row["data_status"]["vwap"] == "stale"
+    assert row["interval_volume"] == 50_000
+    assert row["interval_vwap"] is None
+    assert row["vwap_dev_bps"] is None
+    assert all(flag["code"] != "VWAP_DEVIATION" for flag in row["flags"])
+
+
+def test_cap_missing_info_flag_when_participation_high():
+    row = _row(
+        route=_route(strategyPartRate1=None, strategyPartRate2=None),
+        interval=_interval(volume=10_000),
+    )
+    assert row["vol_cap"] is None
+    flag = next(flag for flag in row["flags"] if flag["code"] == "CAP_MISSING")
+    assert flag["severity"] == "info"
+    assert row["severity"] == "info"
+
+
+def test_cap_missing_quiet_when_participation_low():
+    row = _row(
+        route=_route(strategyPartRate1=None, strategyPartRate2=None),
+        interval=_interval(volume=100_000),
+    )
+    assert all(flag["code"] != "CAP_MISSING" for flag in row["flags"])
 
 
 # ---------------------------------------------------------------------------
