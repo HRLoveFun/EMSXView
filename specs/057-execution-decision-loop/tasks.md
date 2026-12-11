@@ -102,6 +102,8 @@
 > **实时 bar 通道已另立设计**（未实施）：[`specs/241-realtime-bar-channel/plan.md`](../241-realtime-bar-channel/plan.md)。推荐「订阅采样为主 + bar 对照/兜底」的分阶段路径（off → compare → fallback），默认关闭；不改管道写侧、正式库与 `raw_bdib`。P0–P3 每阶段独立 PR。
 >
 > **路由时间解析修正（2026-12-11 复核）**：实盘 `EMSX_ROUTE_CREATE_TIME` 是**服务器本地当日秒数**（`60617` = 16:50:17，`44113` = 12:15:13，723 条路由一致），旧代码按 HHMMSS 解析导致 `Elapsed` 系统性偏早（ZAB 471.7 → 264.6 min）。已修正为「route 创建秒数（服务器本地）+ 策略窗口（交易所本地）先换算 epoch 再比较」。同时 API 增加 `baseline_at` / `baseline_volume` / `baseline_vwap` / `baseline_filled`，明确 `since_first_sample` 的基线是首次采样时刻、不是 route 起点。详见报告 §13。
+>
+> **基线持久化与 Dev 降级（2026-12-11）**：运营库新增 `route_speed_baselines`，基线建立后 30s 节流 upsert，后端重启后首个请求恢复；`data_status.deviation` 新增 `ok|partial|missing`，仅 `ok` 时产出 `VWAP_DEVIATION`，`since_first_sample` 保留数值但置灰不告警。PW 的 bar 覆盖已作为 handoff 写入 `specs/241-realtime-bar-channel/plan.md` §16（管道侧实施，本仓只读）。
 
 ## 审计整改（2026-10-25 全项目审计）
 

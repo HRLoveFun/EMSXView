@@ -66,7 +66,11 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 | Flags | — | 规则码：`PARTICIPATION_OVER_CAP`、`FILL_SPEED_HIGH`、`FILL_AHEAD_OF_SCHEDULE`、`VWAP_DEVIATION`（悬停看证据） | 观测窗口未满 1 分钟时整体不评估 |
 | Data | — | 不可得原因清单；全部可得显示 `ok` | — |
 
-**基线口径**：路由起始前有行情样本时按起始时刻回查（`since_route_start`）；否则从首次采样起算（`since_first_sample`），此时 `Ivl Fill%` / `Speed` 只覆盖采样后的窗口，Data 列显式标注 `since first sample (partial window)`。API 同时返回 `baseline_at`（ISO UTC）、`baseline_volume`、`baseline_vwap`、`baseline_filled`，可直接核对区间实际起点；`since_first_sample` 的 `baseline_at` 是**服务首次采样时刻，不是路由创建时刻**。进程重启后进程内样本与基线清零，不可得指标留空，不插值。
+**基线口径**：路由起始前有行情样本时按起始时刻回查（`since_route_start`）；否则从首次采样起算（`since_first_sample`），此时 `Ivl Fill%` / `Speed` 只覆盖采样后的窗口，Data 列显式标注 `since first sample (partial window)`。API 同时返回 `baseline_at`（ISO UTC）、`baseline_volume`、`baseline_vwap`、`baseline_filled`，可直接核对区间实际起点；`since_first_sample` 的 `baseline_at` 是**服务首次采样时刻，不是路由创建时刻**。
+
+基线会写入运营库 `route_speed_baselines`，后端重启后首个 route-speed 请求自动恢复；因此重启不会再把已有基线重置为新的首次采样。若运营库不可用，仍回退为进程内基线并在重启后清零。样本序列本身不持久化，恢复后只保留基线绝对快照。
+
+**Dev bps 告警口径**：只有区间起点是 route 起点（`deviation=ok`）时才产出 `VWAP_DEVIATION`；`since_first_sample` 时 `Avg Px`（route 全生命周期）与 `Ivl VWAP`（采样后窗口）不同源，`Dev bps` 仍展示数值但置灰、不告警。API 的 `data_status.deviation` 取 `ok | partial | missing`。
 
 **Vol Cap / 策略窗口来源**：券商实时值优先；实时字段缺失时，`/api/execution/route-speed` 读取下单/改单时持久化的 `strategyParams` 快照（运营库 `route_strategy_params`），按字段名保守提取 `Max % Volume` / `Rate1` / `AuctPartRate` / `StartTime` / `EndTime` 等。`data_status.cap` 会标为 `persisted_part_rate1/2`，不会伪装成实时字段；识别不了的字段保持 `no cap` / `no schedule`。
 

@@ -439,6 +439,12 @@ def _data_status(interval: IntervalMarket, baseline: Optional[Baseline],
         "cap": cap_source,
         "schedule": "ok" if plan_min is not None else "missing",
         "window": window,
+        # Dev bps 只有在「区间起点=route 起点」时才与 Avg Px 同窗口；
+        # since_first_sample 时只展示数值，不触发告警。
+        "deviation": (
+            "partial" if baseline is not None and baseline.basis == "since_first_sample"
+            else ("ok" if baseline is not None else "missing")
+        ),
     }
 
 
@@ -585,12 +591,16 @@ def evaluate_route_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]
     """按阈值产出规则标记；warming_up / 无基线时整体不评估。"""
     if row["data_status"]["window"] != "ok":
         return []
-    return [
+    flags = [
         *_participation_flags(row, thresholds),
         *_speed_flags(row, thresholds),
         *_schedule_flags(row, thresholds),
-        *_deviation_flags(row, thresholds),
     ]
+    # since_first_sample 时 Avg Px（全 route）与 Ivl VWAP（采样后窗口）不同源，
+    # 保留 Dev bps 数值但不产出 VWAP_DEVIATION 告警，避免误导交易动作。
+    if row["data_status"].get("deviation") == "ok":
+        flags.extend(_deviation_flags(row, thresholds))
+    return flags
 
 
 def worst_severity(flags: list[dict]) -> str:

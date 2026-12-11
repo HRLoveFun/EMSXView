@@ -19,6 +19,7 @@ const STATUS: RouteSpeedDataStatus = {
   cap: 'route_part_rate1',
   schedule: 'ok',
   window: 'ok',
+  deviation: 'ok',
 };
 
 function row(overrides: Partial<RouteSpeedRow> = {}): RouteSpeedRow {
