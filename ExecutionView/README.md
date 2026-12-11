@@ -64,8 +64,8 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 | Ivl VWAP | 价格 / 4 位 | (VWAPₙ·VOLₙ − VWAPᵦ·VOLᵦ) ÷ ΔVOL | 实时 `VWAP` 缺失（部分市场不推送） |
 | Avg Px | 价格 / 4 位 | 路由 `avgPrice`（缺失回落 `dayAvgPrice`） | 尚无成交 |
 | Dev bps | bps / 1 位 | 不利方向 (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4：BUY 买高为正、SELL 卖低为正 | Avg Px 或 Ivl VWAP 缺失 |
-| Flags | — | 规则码：`PARTICIPATION_OVER_CAP`、`FILL_SPEED_HIGH`、`FILL_AHEAD_OF_SCHEDULE`、`VWAP_DEVIATION`（悬停看证据） | 观测窗口未满 1 分钟时整体不评估 |
-| Data | — | 不可得原因清单；全部可得显示 `ok` | — |
+| Flags | — | 规则码：`PARTICIPATION_OVER_CAP`、`FILL_SPEED_HIGH`、`FILL_AHEAD_OF_SCHEDULE`、`VWAP_DEVIATION`；`CAP_MISSING` 为 info（cap 不可得且参与率 ≥ 10% review 阈值，不进入告警计数） | 观测窗口未满 1 分钟时整体不评估 |
+| Data | — | 不可得原因清单：`no quote` / `stale quote` / `stale volume` / `stale vwap` / `no baseline` / `since first sample (partial window)` / `no vwap` / `no interval volume` / `no cap` / `no schedule`；全部可得显示 `ok` | — |
 
 **基线口径**：路由起始前有行情样本时按起始时刻回查（`since_route_start`）；否则从首次采样起算（`since_first_sample`），此时 `Ivl Fill%` / `Speed` 只覆盖采样后的窗口，Data 列显式标注 `since first sample (partial window)`。API 同时返回 `baseline_at`（ISO UTC）、`baseline_volume`、`baseline_vwap`、`baseline_filled`，可直接核对区间实际起点；`since_first_sample` 的 `baseline_at` 是**服务首次采样时刻，不是路由创建时刻**。
 

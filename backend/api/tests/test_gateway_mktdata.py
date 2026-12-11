@@ -305,6 +305,7 @@ def test_apply_gateway_quotes_matches_direct_write_rules(monkeypatch) -> None:
     assert service.intraday_quotes["AAPL US Equity"]["BID"] == 10.1
     assert service.intraday_quotes["AAPL US Equity"]["VOLUME"] == 1234
     assert service.intraday_quotes["AAPL US Equity"]["updated_at"] == ts
+    assert service.intraday_quotes["AAPL US Equity"]["volume_updated_at"] == ts
 
     newer_ts = "2026-11-14T10:00:01.456+08:00"
     service.apply_gateway_quotes(
@@ -316,6 +317,16 @@ def test_apply_gateway_quotes_matches_direct_write_rules(monkeypatch) -> None:
     assert merged["BID"] == 10.1, "增量帧必须合并而非覆盖整条"
     assert merged["ASK"] == 10.25
     assert merged["updated_at"] == newer_ts
+    assert merged["volume_updated_at"] == ts, "ASK tick 不得刷新 VOLUME 字段时间"
+
+    vwap_ts = "2026-11-14T10:00:02.789+08:00"
+    service.apply_gateway_quotes(
+        {"AAPL US Equity": _quote(VWAP=10.35)},
+        vwap_ts,
+        "snapshot",
+    )
+    assert service.mkt_vwap["AAPL US Equity"] == 10.35
+    assert service.mkt_vwap_ts["AAPL US Equity"] == vwap_ts
 
 
 def test_intraday_disabled_does_not_write_quotes(monkeypatch) -> None:

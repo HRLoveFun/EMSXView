@@ -207,6 +207,16 @@ class BloombergEMSXService:
         """下划线别名（兼容既有调用方/测试替身）。"""
         return self._enrich.mkt_vwap
 
+    @property
+    def mkt_vwap_ts(self) -> Dict[str, str]:
+        """逐票 VWAP 字段最后更新时间（字段级新鲜度用）。"""
+        return self._enrich.mkt_vwap_ts
+
+    @property
+    def _mkt_vwap_ts(self) -> Dict[str, str]:
+        """下划线别名（兼容既有调用方/测试替身）。"""
+        return self._enrich.mkt_vwap_ts
+
     def add_mktdata_tickers(self, tickers, **kwargs):
         """代理到 MarketDataEnrichmentService（057 DL-29：池内标的实时价订阅）。"""
         return self._enrich.add_mktdata_tickers(tickers, **kwargs)

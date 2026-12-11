@@ -303,4 +303,6 @@ PY
 1. **基线持久化**：运营库新增 `route_speed_baselines`，首次采样建立基线后批量 upsert（30s 节流）；后端重启后首个 route-speed 请求自动恢复，不再把基线重置为新的首次采样。运营库不可用时回退进程内基线并在重启后清零。
 2. **Dev bps 告警降级**：`data_status.deviation` 新增 `ok | partial | missing`；只有 `ok`（区间起点=route 起点）才产出 `VWAP_DEVIATION`。`since_first_sample` 时保留 `Dev bps` 数值但置灰、不告警，避免「全 route 均价 vs 采样后 VWAP」的窗口错配误导。
 3. **PW 的 bar 覆盖**：已联动上游落地（PR #77/#78/#79）——J3 universe 改为运营库全部活跃订单/路由 ticker（含 PW），`IntradayTickRequest` TRADE 聚合 10 秒 bar，GMT 转交易所本地。生产重启后池 **639**、PW **15** 只、J3 10 秒行 **2,442/493 ticker**、未响应 0；下游 `IntradayStoreReader` 已读到 `ACP PW Equity` 10 秒 bar。ZAB 在无成交窗口可能为空（无成交，不是覆盖缺失）。上游设计见 `docs/spec/019-j3-full-universe.md`，本仓 handoff 验收口径见 [`specs/241-realtime-bar-channel/plan.md`](../specs/241-realtime-bar-channel/plan.md) §16。
+4. **J3 bar 量对账工具**：新增 `scripts/diagnose/reconcile_j3_bar_volume.py`，在同一短窗口内取网关 `VOLUME` 增量与 J3 final bar 量，输出 `ok / ok_no_trades / gateway_stale / bar_gt_gateway / bar_lt_gateway`；退出码 1 表示疑似字段停滞。ZAB 的 2026-12-11 案例（网关 `VOLUME` 停滞、J3 仍有成交）即由该口径发现。
+5. **ZAB baseline 回填**：用 Bloomberg 历史 TRADE tick 取到 route 起点（16:50:17 HKT）前累计量 **83,560**、route 区间量 **347,149**，回填 `route_speed_baselines` 后 `Ivl Fill%` = 68,037 ÷ 343,824 ≈ **19.79%**（与用户核对值 19%+ 一致），`Ivl VWAP` 约 31.6748、`Dev bps` 约 **-5.6（有利）**，不再是之前的 44% / +13.8。
 4. **历史 route 的 Vol Cap 回填**：仍不在本次范围；当前只覆盖实施后的新单/改单。

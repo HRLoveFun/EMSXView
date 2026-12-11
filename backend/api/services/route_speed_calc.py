@@ -36,6 +36,8 @@ ROUTE_SPEED_THRESHOLDS: dict[str, float] = {
     "vwap_dev_warn_bps": 10.0,
     "vwap_dev_critical_bps": 25.0,
     "min_elapsed_minutes": 1.0,
+    # cap 缺失时，参与率达到该值只给 info 提示（不是 cap，不进入告警计数）
+    "cap_missing_review_ratio": 0.10,
 }
 
 #: 终态路由状态：已分配/已取消/已成交/被拒等，不再纳入监控。
@@ -424,27 +426,37 @@ def _price_deviation(qty: dict, side: str, interval: IntervalMarket) -> Optional
 def _data_status(interval: IntervalMarket, baseline: Optional[Baseline],
                  observed_min: Optional[float], cap_source: str,
                  plan_min: Optional[float], limits: Mapping[str, float]) -> dict:
-    quote = interval.status if interval.status in ("no_quote", "stale") else "ok"
+    status = interval.status
+    quote = status if status in ("no_quote", "stale") else "ok"
+    volume = (
+        "stale" if status in ("stale_volume", "stale")
+        else ("ok" if interval.volume is not None else "missing")
+    )
+    vwap = (
+        "stale" if status in ("stale_vwap", "stale_volume", "stale")
+        else ("ok" if interval.vwap is not None else "missing")
+    )
     if baseline is None or observed_min is None:
         window = "no_baseline"
     elif observed_min < limits["min_elapsed_minutes"]:
         window = "warming_up"
     else:
         window = "ok"
+    # Dev bps 只有「区间起点=route 起点」且 VWAP 未过期时才与 Avg Px 同窗口；
+    # since_first_sample / stale VWAP 时只展示数值，不触发告警。
+    deviation = (
+        "missing" if baseline is None
+        else ("partial" if baseline.basis == "since_first_sample" or vwap == "stale" else "ok")
+    )
     return {
         "baseline": baseline.basis if baseline is not None else "none",
         "quote": quote,
-        "vwap": "ok" if interval.vwap is not None else "missing",
-        "volume": "ok" if interval.volume is not None else "missing",
+        "vwap": vwap,
+        "volume": volume,
         "cap": cap_source,
         "schedule": "ok" if plan_min is not None else "missing",
         "window": window,
-        # Dev bps 只有在「区间起点=route 起点」时才与 Avg Px 同窗口；
-        # since_first_sample 时只展示数值，不触发告警。
-        "deviation": (
-            "partial" if baseline is not None and baseline.basis == "since_first_sample"
-            else ("ok" if baseline is not None else "missing")
-        ),
+        "deviation": deviation,
     }
 
 
@@ -535,6 +547,7 @@ def _lower_bound_flag(row: Mapping[str, Any], cap: Optional[float]) -> Optional[
 
 def _participation_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]) -> list[dict]:
     cap, ratio = row.get("vol_cap"), row.get("cap_ratio")
+    participation = row.get("interval_participation")
     flags: list[dict] = []
     if cap is not None and ratio is not None:
         flag = _ratio_flag(
@@ -548,6 +561,18 @@ def _participation_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]
         )
         if flag:
             flags.append(flag)
+    elif (
+        cap is None
+        and participation is not None
+        and participation >= thresholds["cap_missing_review_ratio"]
+    ):
+        # 不猜 cap；只在参与率已进入 review 区间时提示「该比例未被评估」。
+        review = thresholds["cap_missing_review_ratio"] * 100.0
+        flags.append(_flag(
+            "CAP_MISSING", "info",
+            f"cap unavailable; interval participation {participation * 100:.2f}% "
+            f"≥ review {review:.2f}% (not evaluated)",
+        ))
     if not flags:
         lower_flag = _lower_bound_flag(row, cap)
         if lower_flag:
@@ -592,13 +617,16 @@ def evaluate_route_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]
     if row["data_status"]["window"] != "ok":
         return []
     flags = [
-        *_participation_flags(row, thresholds),
         *_speed_flags(row, thresholds),
         *_schedule_flags(row, thresholds),
     ]
-    # since_first_sample 时 Avg Px（全 route）与 Ivl VWAP（采样后窗口）不同源，
+    # 参与率依赖区间量；VOLUME 字段 stale 时不评估，避免用旧分母告警。
+    # volume=missing 时仍保留日累计下界兜底（不依赖区间量）。
+    if row["data_status"].get("volume") != "stale":
+        flags.extend(_participation_flags(row, thresholds))
+    # since_first_sample / stale VWAP 时 Avg Px 与 Ivl VWAP 不同源，
     # 保留 Dev bps 数值但不产出 VWAP_DEVIATION 告警，避免误导交易动作。
-    if row["data_status"].get("deviation") == "ok":
+    if row["data_status"].get("deviation") == "ok" and row["data_status"].get("vwap") == "ok":
         flags.extend(_deviation_flags(row, thresholds))
     return flags
 

@@ -75,6 +75,7 @@ function snapshot(rows: RouteSpeedRow[], asOf = '2026-12-11T15:21:21+00:00'): Ro
       vwap_dev_warn_bps: 10,
       vwap_dev_critical_bps: 25,
       min_elapsed_minutes: 1,
+      cap_missing_review_ratio: 0.1,
     },
     summary: {
       routes: rows.length,

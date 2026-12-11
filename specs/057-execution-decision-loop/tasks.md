@@ -106,6 +106,8 @@
 > **基线持久化与 Dev 降级（2026-12-11）**：运营库新增 `route_speed_baselines`，基线建立后 30s 节流 upsert，后端重启后首个请求恢复；`data_status.deviation` 新增 `ok|partial|missing`，仅 `ok` 时产出 `VWAP_DEVIATION`，`since_first_sample` 保留数值但置灰不告警。
 >
 > **PW / 全量 ticker bar 覆盖已联动上游落地（2026-12-11）**：上游 PR #77（动态 universe）、#78（GMT→交易所本地）、#79（TRADE tick 10 秒聚合）。生产重启后池 639、PW 15 只、J3 10 秒行 2,442/493 ticker、未响应 0；下游 `IntradayStoreReader` 已读到 PW 10 秒 bar。见 `specs/241-realtime-bar-channel/plan.md` §16 与上游 `docs/spec/019-j3-full-universe.md`。
+>
+> **字段级新鲜度 / CAP_MISSING / 对账（2026-12-11）**：行情缓存新增 `volume_updated_at` 与 `mkt_vwap_ts`，Route Speed 按实际使用字段标 `stale volume` / `stale vwap`；VOLUME stale 时不评估参与率告警。cap 缺失且参与率 ≥10%（`cap_missing_review_ratio`）时给 `CAP_MISSING` info（不猜 cap、不计入 flagged）。新增 `scripts/diagnose/reconcile_j3_bar_volume.py` 对账 J3 bar 量与网关 `VOLUME` 增量。ZAB 用 Bloomberg 历史 TRADE tick 回填 route 起点基线（83,560）后，`Ivl Fill%` 恢复为约 **19.8%**、`Ivl VWAP` 31.6748、`Dev bps` 约 -5.6（有利），修正了此前 21:38 局部窗口的 44% / +13.8。
 
 ## 审计整改（2026-10-25 全项目审计）
 

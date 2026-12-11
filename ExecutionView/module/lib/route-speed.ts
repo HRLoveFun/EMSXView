@@ -114,7 +114,9 @@ export function dataStatusText(status: RouteSpeedDataStatus): string {
   if (status.quote === 'ok' && status.baseline !== 'none' && status.volume === 'missing') {
     reasons.push('no interval volume');
   }
+  if (status.vwap === 'stale') reasons.push('stale vwap');
   if (status.vwap === 'missing') reasons.push('no vwap');
+  if (status.volume === 'stale') reasons.push('stale volume');
   if (status.cap === 'missing') reasons.push('no cap');
   if (status.schedule === 'missing') reasons.push('no schedule');
   return reasons.length ? reasons.join(' · ') : 'ok';

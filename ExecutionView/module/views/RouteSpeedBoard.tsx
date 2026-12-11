@@ -96,7 +96,9 @@ function Row({ row, asOf, nowMs }: { row: RouteSpeedRow; asOf: string; nowMs: nu
               className={`inline-block rounded px-1.5 py-0 text-[10px] leading-4 font-medium ${
                 flag.severity === 'critical'
                   ? 'bg-red-500/15 text-red-700 border border-red-500/40'
-                  : 'bg-amber-500/15 text-amber-700 border border-amber-500/40'
+                  : flag.severity === 'warning'
+                    ? 'bg-amber-500/15 text-amber-700 border border-amber-500/40'
+                    : 'bg-sky-500/10 text-sky-700 border border-sky-500/30'
               }`}
             >
               {flag.code}

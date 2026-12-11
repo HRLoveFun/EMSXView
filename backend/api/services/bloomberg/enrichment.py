@@ -239,6 +239,11 @@ class MarketDataEnrichmentService:
         return self._mkt_vwap
 
     @property
+    def mkt_vwap_ts(self) -> Dict[str, str]:
+        """逐票 VWAP 字段最后更新时间（字段级新鲜度用）。"""
+        return self._mkt_vwap_ts
+
+    @property
     def fx_rates(self) -> Dict[str, float]:
         return self._fx_rates
 
@@ -468,6 +473,7 @@ class MarketDataEnrichmentService:
         value = self._gateway_float(fields, "VWAP")
         if value is not None:
             self._mkt_vwap[ticker] = value
+            self._mkt_vwap_ts[ticker] = ts or datetime.now().isoformat(timespec="seconds")
         round_lot = self._gateway_int(fields, "PX_ROUND_LOT_SIZE")
         if round_lot is not None:
             self._round_lot_sizes[ticker] = round_lot
@@ -482,6 +488,8 @@ class MarketDataEnrichmentService:
         volume = self._gateway_int(fields, "VOLUME")
         if volume is not None:
             intraday["VOLUME"] = volume
+            # 字段级新鲜度：VOLUME 只在本帧真正带量时刷新；BID/ASK tick 不得抬高它。
+            intraday["volume_updated_at"] = ts or datetime.now().isoformat(timespec="seconds")
         if intraday:
             intraday["updated_at"] = ts or datetime.now().isoformat(timespec="seconds")
             self._intraday_quotes[ticker] = {
@@ -1384,7 +1392,10 @@ class MarketDataEnrichmentService:
             if self._settings.EMSXVIEW_INTRADAY_STATE_ENABLED:
                 quote = parse_intraday_quote(msg)
                 if quote:
-                    quote["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                    now_iso = datetime.now().isoformat(timespec="seconds")
+                    quote["updated_at"] = now_iso
+                    if "VOLUME" in quote:
+                        quote["volume_updated_at"] = now_iso
                     self._intraday_quotes[ticker] = {
                         **self._intraday_quotes.get(ticker, {}),
                         **quote,
