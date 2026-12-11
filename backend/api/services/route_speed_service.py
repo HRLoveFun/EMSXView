@@ -205,8 +205,10 @@ def _is_active(route: Mapping[str, Any]) -> bool:
 
     不再用 ``amount > filled`` 兜底：路由已全成但状态仍为 WORKING/PARTFILL 时
     （券商确认延迟），按剩余量过滤会让它在面板上提前消失。
+    状态判定用 :func:`route_speed_calc.is_active_status` 的排除法，覆盖
+    SENT / HOLD / CXLREQ 等写法，避免因状态差异漏路由。
     """
-    return str(route.get("status") or "").upper() in calc.ACTIVE_STATUSES
+    return calc.is_active_status(route.get("status"))
 
 
 def _select_routes(routes: list[dict], family: str, include_all: bool) -> list[dict]:

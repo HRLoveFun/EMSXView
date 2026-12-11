@@ -87,6 +87,12 @@
 >
 > **节点一（MarketView 监控台）已于 2026-11-26 用户复核通过并关闭**：8 个验证 ticker（dev-validation）、监控表 15 列（含 Exchange）、三联图抽屉居中、缺数据显式标注；指数全集待管道 `index_constituent` 表（不阻塞节点关闭）。
 
+## 独立优化项：232 Route 级实时执行速度监控
+
+> 非 DL 编号项，不占 DL 顺序。初版与后续修复已合并：232（初版端点/面板）、233（补 PARTFILL/QUEUED）、234（不再按剩余量过滤）、235（原生滚动容器/自适应高度）、236（按交易所分组/严重度排序）、237（明确区间填充率与分母）、238（移除 Last Fill% 列）。注意：这些子编号早于 R5 盘中库占用的 233–240，查提交用 `git log --oneline --grep "(23[2-8])"` 并结合 PR 标题区分。
+>
+> 状态（2026-12-11）：**面板与口径已完成**；活跃状态判定改为「排除终态」，补上 `SENT` / `A-SENT` / `OA-SENT` / `HOLD` / `CXLREQ` / `CXLREJ` / `CXLREP` / `CXLRPRQ` / `CXLRPRJ` / `REPPEN` / `OMS-PEND` 等写法，未识别状态按活跃处理，避免漏路由。`Ivl Fill%` / `Ivl Vol` / `Vol Cap` / `Ivl VWAP` 的实时覆盖率与 `raw_bdib` 边界已实测并登记在 [`docs/report-route-speed-data-availability.md`](../../docs/report-route-speed-data-availability.md)。当前实测 17 条活跃 VWAP 路由全部 `no_quote`（行情通道/订阅未供数），`Vol Cap` 实时 5/17、盘中库 88/752，策略窗口 0/752；这些不是公式缺陷，面板按「不可得留空 + Data 原因」披露。待决：Vol Cap 是否下单时持久化、临时库跨文件/去重收口、行情通道恢复方式、实时 bar 通道另立设计。
+
 ## 审计整改（2026-10-25 全项目审计）
 
 > 2026-10-25 全项目审计的整改项已全部闭环；逐项验收记录已随 2026-12-01 文档清理移出工作树（git 历史可查）。
