@@ -72,6 +72,21 @@ export function groupByExchange(rows: RouteSpeedRow[]): RouteSpeedGroup[] {
   );
 }
 
+/**
+ * 计划窗口剩余分钟：planned − elapsed − 快照后的时间漂移；无窗口/起始 → null。
+ * 结果下限 0（已超计划不显示负数）。
+ */
+export function remainingMinutes(
+  row: RouteSpeedRow,
+  asOf: string,
+  nowMs: number,
+): number | null {
+  if (row.planned_minutes == null || row.route_elapsed_min == null) return null;
+  const asOfMs = Date.parse(asOf);
+  const drift = Number.isFinite(asOfMs) ? Math.max(0, (nowMs - asOfMs) / 60_000) : 0;
+  return Math.max(0, row.planned_minutes - row.route_elapsed_min - drift);
+}
+
 /** 小数（0.052）→ 百分比文本（5.20%）。 */
 export function formatPct(value: number | null, digits = 2): string {
   return value == null ? '—' : `${(value * 100).toFixed(digits)}%`;

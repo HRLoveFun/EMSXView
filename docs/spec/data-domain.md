@@ -284,6 +284,28 @@ ends at clean, well-structured data delivery.
 - **永不写入**：数据更新与维护由独立仓库 EMSXDataPipeline 独占（触发链见 [`docs/schema-contract.md`](../schema-contract.md) §3.2）；本仓库禁止 `import DataPipeline.*`。
 - 降级语义（缺库 → 空结果而非静默补数）见 [`docs/ops/service-management.md`](../ops/service-management.md)「降级路径」；库文件实测规模见本文「Storage scale & selection」。
 
+### 时区口径（跨模块统一）
+
+**唯一映射源**：上游 `EMSXDataPipeline/DataPipeline/common/exchange_tz.py`
+（静态 `EXCHANGE_TIMEZONE` + 运行时覆盖文件）；本仓
+`data_access/common/exchange_tz.py` 是只读镜像。两者由
+`backend/api/tests/test_exchange_tz_mirror.py` 锁定一致；交易所会话注册表
+`platform_data/contracts/exchange_session_contracts.py` 的 `timezone` 必须与
+同一映射一致（`test_exchange_session_registry.py`）。新增模块一律用
+`get_exchange_timezone()` 或会话注册表，不得硬编码偏移量。
+
+| 时间字段 | 口径 | 处理 |
+| --- | --- | --- |
+| EMSX `routeCreateTime` / 订单 `createdAt` / `timeStamp` / `lastFillTime` | **终端/服务器本地**（当前 HKT）**当日秒数** | Route Speed 按服务器本地时区构造 epoch；不得当交易所本地 HHMMSS |
+| `strategyStartTime` / `strategyEndTime` | **交易所本地** `HH:MM` | 用 `get_exchange_timezone(exchange)` 换成 epoch 后与 route 创建比较 |
+| `bars_10s_t0.mkt_timestamp` / `snapshot_t0` / BDIB bar | **交易所本地** `HH:MM:SS` | J2 本身为交易所本地；J3 `IntradayBarRequest` 返回 GMT，写入前按 ticker 后缀映射交易所本地（上游 019） |
+| EMSX `DateTimeOfFill` | **纽约时间** | 上游按 `exchange_tz` 转交易所本地后写入 raw/processed fills |
+| 每日确认「当日」 | `Asia/Hong_Kong` | A09 业务决策，不是交易所时区；与市场时间无关 |
+| `tca_cache` 的 NY 时区 | 特定 NY 时间源 | 不是通用市场时区；新代码不要复用 |
+
+> 跨仓变更顺序：先改上游静态映射/覆盖机制 → 下游镜像同步 → 跑
+> `test_exchange_tz_mirror.py` 与会话注册表测试；禁止只在单侧加映射。
+
 ### 盘中库（intraday store）读写归属与消费方
 
 盘中库 `intraday_YYYYMMDD.db` 由 EMSXDataPipeline 唯一写入，本仓经

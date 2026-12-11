@@ -7,6 +7,7 @@ import {
   formatRatio,
   formatSigned,
   groupByExchange,
+  remainingMinutes,
   sortRows,
 } from './route-speed';
 import type { RouteSpeedDataStatus, RouteSpeedRow } from '../types/route-speed';
@@ -120,6 +121,17 @@ describe('route-speed helpers', () => {
     expect(formatRatio(1.234)).toBe('1.23×');
     expect(formatSigned(12.34)).toBe('+12.3');
     expect(formatSigned(-3)).toBe('-3.0');
+  });
+
+  it('counts down remaining plan minutes', () => {
+    const asOf = '2026-12-09T15:00:00+00:00';
+    const at = Date.parse(asOf);
+    const base = row({ planned_minutes: 120, route_elapsed_min: 30 });
+    expect(remainingMinutes(base, asOf, at)).toBe(90);
+    expect(remainingMinutes(base, asOf, at + 10 * 60_000)).toBe(80);
+    expect(remainingMinutes(base, asOf, at + 200 * 60_000)).toBe(0);
+    expect(remainingMinutes(row({ planned_minutes: null }), asOf, at)).toBeNull();
+    expect(remainingMinutes(row({ route_elapsed_min: null }), asOf, at)).toBeNull();
   });
 
   it('summarises unavailable reasons', () => {

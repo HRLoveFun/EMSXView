@@ -71,6 +71,9 @@ EXCHANGE_TIMEZONE: dict[str, str] = {
     "SJ": "Africa/Johannesburg",
     "IT": "Asia/Jerusalem",         # Tel Aviv
     # ── Americas ────────────────────────────────────────────────────────────
+    # 2026-10-29 事故：2026-10-27 出现 Exchange="AB"（ARAMCO / 2222 / SAR，沙特
+    # Tadawul）；上游已纳入静态表，下游镜像必须同步，否则拼接/转换会缺时区。
+    "AB": "Asia/Riyadh",
     "US": "America/New_York",
     "UQ": "America/New_York",       # NASDAQ
     "UA": "America/New_York",       # AMEX

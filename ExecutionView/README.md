@@ -52,12 +52,13 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 | Qty / Filled | shares / 千分位 | 路由数量 / 累计成交（缺失回落 `dayFill`） | 无 |
 | Fill% | 百分比 / 1 位 | Filled ÷ Qty × 100 | Qty ≤ 0 |
 | Elapsed | 分钟 / 1 位 | 当前时刻 − 路由起始。`routeCreateTime` 是 EMSX **当日秒数（服务器本地）**，`strategyStartTime` 是交易所本地；两者换算 epoch 后取较晚者 | 起始时间缺失、跨日或时区未知（策略时间） |
+| Remaining | 分钟 / 1 位 | 策略窗口剩余：`planned_minutes − route_elapsed_min − 快照后漂移`，下限 0；前端每秒刷新 | 无策略窗口或起始时间 |
 | Speed | shares/min / 0 位 | 观测窗口内 Δfilled ÷ 观测分钟 | 无基线、观测窗口不足 |
 | Plan | shares/min / 0 位 | Qty ÷ 策略窗口时长（`strategyStartTime`→`strategyEndTime`） | 策略窗口缺失或 end ≤ start |
 | Speed× | 倍 / 2 位 | Speed ÷ Plan | Plan 不可得 |
 | Ahead pp | 百分点 / 1 位 | Fill% − 已过计划窗口占比 | 策略窗口或起始时间缺失 |
-| Ivl Fill% | 百分比 / 2 位 | 路由 Δfilled ÷ Ivl Vol | 无行情、行情过期、无基线、无区间量 |
 | Ivl Vol | shares / 千分位 | 当前累计市场量 − 基线累计市场量（实时订阅 `VOLUME`） | 无行情、行情过期、ΔVOL ≤ 0 |
+| Ivl Fill% | 百分比 / 2 位 | 路由 Δfilled ÷ Ivl Vol | 无行情、行情过期、无基线、无区间量 |
 | Vol Cap | 百分比 / 2 位 | 券商实时 `strategyPartRate1`，缺失回落 `strategyPartRate2`；再缺失用下单时持久化的 `strategyParams` 提取值（`persisted_part_rate1/2`），÷100 | 券商未推送且下单未提交可识别字段 |
 | Cap× | 倍 / 2 位 | Ivl Fill% ÷ Vol Cap | Ivl Fill% 或 Vol Cap 不可得 |
 | Ivl VWAP | 价格 / 4 位 | (VWAPₙ·VOLₙ − VWAPᵦ·VOLᵦ) ÷ ΔVOL | 实时 `VWAP` 缺失（部分市场不推送） |

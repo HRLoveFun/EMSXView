@@ -181,7 +181,9 @@ route_speed_service.compute_snapshot()
 
 ## 16. 市场覆盖 handoff：PW（Warsaw）
 
-2026-12-11 实测：`bars_10s_t0` 当日覆盖 617 只标的，**不含任何 PW 标的**；同日的 ZAB PW 活跃路由无法从 bar 还原 16:50:17 的市场累计量，只能依赖订阅采样，而订阅采样在进程重启后基线会重置。为让 bar 兜底覆盖 WS 的实际路由市场，向上游管道提出以下 handoff：
+> **状态（2026-12-11）**：已实施并生产验证。上游 PR #77（动态 universe：活跃订单/路由 → 全部 ticker）、#78（GMT → 交易所本地）、#79（`IntradayTickRequest` TRADE 聚合 10 秒 bar）。生产重启后池 **639** 只、PW **15** 只、J3 10 秒行 **2,442/493 ticker**、未响应 0；下游 `IntradayStoreReader` 已能读到 `ACP PW Equity` 的 10 秒 bar。ZAB 在无成交的窗口可能没有 bar，这是「无成交」而不是覆盖缺失。
+
+2026-12-11 实测（handoff 前）：`bars_10s_t0` 当日覆盖 617 只标的，**不含任何 PW 标的**；同日的 ZAB PW 活跃路由无法从 bar 还原 16:50:17 的市场累计量，只能依赖订阅采样，而订阅采样在进程重启后基线会重置。以下请求保留为验收口径（已完成）：
 
 **请求（EMSXDataPipeline，管道仓库实施）**
 
