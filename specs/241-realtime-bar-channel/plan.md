@@ -178,3 +178,25 @@ route_speed_service.compute_snapshot()
 - `docs/`（本设计、数据可得性报告、README）
 
 不改：`data_access` 读适配器（232 已完成）、管道写侧、正式库、`raw_bdib`、下单路径。
+
+## 16. 市场覆盖 handoff：PW（Warsaw）
+
+2026-12-11 实测：`bars_10s_t0` 当日覆盖 617 只标的，**不含任何 PW 标的**；同日的 ZAB PW 活跃路由无法从 bar 还原 16:50:17 的市场累计量，只能依赖订阅采样，而订阅采样在进程重启后基线会重置。为让 bar 兜底覆盖 WS 的实际路由市场，向上游管道提出以下 handoff：
+
+**请求（EMSXDataPipeline，管道仓库实施）**
+
+1. 把活跃路由涉及的 PW 标的纳入 J3 10 秒 bar 采集范围（至少包含 `ZAB PW Equity`、`KGH PW Equity`、`PGE PW Equity` 等当日活跃标的；以路由/订单订阅集合为准，不写死名单）。
+2. 写入 `bars_10s_t0` 时保持 `order_as_of_date` 为**交易日期**，`mkt_timestamp` 为交易所本地 `HH:MM:SS`，窗口结束后置 `bar_state='final'`。
+3. 保留期与现有盘中库一致（30 天整文件清理）；不写入正式库，不改变 T-1 promote 边界。
+
+**验收**
+
+- 同一交易日 PW 标的在 `bars_10s_t0` 有 final bar；
+- `Σbar.volume`（按 ticker + `order_as_of_date` + 时间窗）与网关 `VOLUME` 增量对账，差异中位数 ≤ 5%（排除网关丢更新/时点差，逐条解释）；
+- `Σbar.value ÷ Σbar.volume` 与订阅采样的区间 VWAP 差异 ≤ 5bps；
+- 本仓 `IntradayStoreReader.read_bars_window` 能读到 PW（D/D+1 合并、final 过滤已就绪）。
+
+**边界**
+
+- 本仓不修改管道；handoff 完成前，PW 继续使用订阅采样，`Ivl Vol`/`Ivl Fill%` 在 `since_first_sample` 时按 232 的基线口径披露。
+- 不因该 handoff 改变 232 的默认行为；bar 源仍按本设计 §5 的 `off → compare → fallback` 分阶段接入。

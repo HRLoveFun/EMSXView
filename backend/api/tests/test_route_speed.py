@@ -591,6 +591,28 @@ def test_persisted_cap_and_window_fill_missing_live_fields():
     assert row["data_status"]["schedule"] == "ok"
 
 
+def test_deviation_not_flagged_when_baseline_is_first_sample():
+    """since_first_sample 时 Avg Px 与 Ivl VWAP 窗口不对齐，只展示不告警。"""
+    row = _row(
+        route=_route(avgPrice=100.11),
+        interval=_interval(vwap=100.0),
+        baseline=_baseline(basis="since_first_sample"),
+    )
+    assert row["vwap_dev_bps"] == pytest.approx(11.0)  # BUY 买高 100.11 vs 100.00
+    assert row["data_status"]["deviation"] == "partial"
+    assert all(flag["code"] != "VWAP_DEVIATION" for flag in row["flags"])
+
+
+def test_deviation_flagged_when_baseline_is_route_start():
+    row = _row(
+        route=_route(avgPrice=100.11),
+        interval=_interval(vwap=100.0),
+        baseline=_baseline(basis="since_route_start"),
+    )
+    assert row["data_status"]["deviation"] == "ok"
+    assert any(flag["code"] == "VWAP_DEVIATION" for flag in row["flags"])
+
+
 def test_live_cap_wins_over_persisted():
     route = _route(strategyPartRate1=5.0, _persisted_part_rate1=10.0)
     row = _row(route=route)
@@ -628,6 +650,43 @@ def test_compute_snapshot_uses_persisted_strategy_params():
     assert row["data_status"]["cap"] == "persisted_part_rate1"
     assert row["planned_minutes"] == pytest.approx(120.0)
     assert row["data_status"]["schedule"] == "ok"
+
+
+def test_restored_baseline_used_after_restart_semantics():
+    """重启后恢复运营库基线：不必重新从首次采样起算。"""
+    svc.reset_state()
+    at_10 = _utc(15, 0)
+    at_10_30 = _utc(15, 30)
+    restored = svc.restore_baselines(
+        [{
+            "route_key": "100.1",
+            "epoch": at_10.timestamp(),
+            "cum_volume": 1_000_000.0,
+            "cum_vwap": 100.0,
+            "filled": 0.0,
+            "basis": "since_first_sample",
+        }],
+        now_epoch=at_10.timestamp(),
+    )
+    assert restored == 1
+    fake = FakeBloomberg(
+        [_route(filled=2_000, dayFill=2_000)],
+        {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30))},
+        {"AAPL US Equity": 105_002_500 / 1_050_000},
+    )
+    snapshot = svc.compute_snapshot(
+        fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC,
+    )
+    row = snapshot["routes"][0]
+    assert row["data_status"]["baseline"] == "since_first_sample"
+    assert row["baseline_at"] == at_10.isoformat()
+    assert row["baseline_volume"] == 1_000_000
+    assert row["interval_volume"] == 50_000
+    assert row["interval_vwap"] == pytest.approx(100.05)
+
+    exported = svc.export_baselines(now_epoch=at_10_30.timestamp(), min_interval=0)
+    assert exported is not None
+    assert any(item["route_key"] == "100.1" for item in exported)
 
 
 # ---------------------------------------------------------------------------

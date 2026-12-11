@@ -298,8 +298,9 @@ PY
 - `pytest tests/test_route_speed.py`：新增 `60617 = 16:50:17 HKT`、`75584` 秒数、6 位旧 HHMMSS 回退、跨时区策略时间等回归；全部通过。
 - 真实数据：`parse_route_start_epoch` 对 ZAB 返回 `2026-12-11 16:50:17+08:00`，`Elapsed` 264.6 min。
 
-### 13.5 仍待决策
+### 13.5 后续处理（已实施）
 
-1. 是否持久化 route baseline（ops DB/Redis），避免进程重启后 `since_first_sample` 丢失 route 起点；本次只做透明化，未持久化。
-2. `since_first_sample` 时是否继续展示 `Ivl Fill%` / `Dev bps` 告警：窗口不对齐，建议降级或抑制告警（保留数值 + `baseline_at` 说明）。
-3. 历史 route 的 `Vol Cap` 是否回填；当前只覆盖新单/改单。
+1. **基线持久化**：运营库新增 `route_speed_baselines`，首次采样建立基线后批量 upsert（30s 节流）；后端重启后首个 route-speed 请求自动恢复，不再把基线重置为新的首次采样。运营库不可用时回退进程内基线并在重启后清零。
+2. **Dev bps 告警降级**：`data_status.deviation` 新增 `ok | partial | missing`；只有 `ok`（区间起点=route 起点）才产出 `VWAP_DEVIATION`。`since_first_sample` 时保留 `Dev bps` 数值但置灰、不告警，避免「全 route 均价 vs 采样后 VWAP」的窗口错配误导。
+3. **PW 的 bar 覆盖**：PW 当前不在 `bars_10s_t0` 覆盖范围（20261211 的 617 只中没有 PW）。已在 [`specs/241-realtime-bar-channel/plan.md`](../specs/241-realtime-bar-channel/plan.md) 增加上游管道 handoff：把活跃 PW 标的纳入 J3 bar universe，并用 10s bar 量与网关 `VOLUME` 增量对账。本仓只读，不在本仓改管道。
+4. **历史 route 的 Vol Cap 回填**：仍不在本次范围；当前只覆盖实施后的新单/改单。

@@ -3,6 +3,7 @@ from .execution_state import (
     Base,
     OrderProjection,
     RouteProjection,
+    RouteSpeedBaseline,
     RouteStrategyParam,
     SubscriptionWatermark,
 )
@@ -12,6 +13,7 @@ __all__ = [
     "Base",
     "OrderProjection",
     "RouteProjection",
+    "RouteSpeedBaseline",
     "RouteStrategyParam",
     "AuditEvent",
     "SubscriptionWatermark",

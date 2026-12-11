@@ -27,6 +27,8 @@ export interface RouteSpeedDataStatus {
     | 'missing';
   schedule: 'ok' | 'missing';
   window: 'ok' | 'warming_up' | 'no_baseline';
+  /** ok = Avg Px 与 Ivl VWAP 同窗口；partial = since_first_sample，仅展示不告警 */
+  deviation: 'ok' | 'partial' | 'missing';
 }
 
 export interface RouteSpeedRow {

@@ -33,13 +33,83 @@ BASELINE_IDLE_SECONDS = 30 * 60
 _LOCK = threading.Lock()
 _SAMPLES: dict[str, deque[calc.QuoteSample]] = {}
 _BASELINES: dict[str, dict] = {}
+_STATE_LOADED = False
+_LAST_PERSIST_EPOCH = 0.0
 
 
 def reset_state() -> None:
     """清空进程内样本与基线（测试与运维重置用）。"""
+    global _STATE_LOADED, _LAST_PERSIST_EPOCH
     with _LOCK:
         _SAMPLES.clear()
         _BASELINES.clear()
+        _STATE_LOADED = False
+        _LAST_PERSIST_EPOCH = 0.0
+
+
+def state_loaded() -> bool:
+    """本进程是否已从运营库恢复过基线。"""
+    with _LOCK:
+        return _STATE_LOADED
+
+
+def mark_state_loaded() -> None:
+    global _STATE_LOADED
+    with _LOCK:
+        _STATE_LOADED = True
+
+
+def restore_baselines(
+    rows: list[Mapping[str, Any]], now_epoch: Optional[float] = None,
+) -> int:
+    """把运营库中的基线恢复到进程内；返回恢复条数。
+
+    ``last_seen`` 设为当前时刻，避免恢复后立刻被 ``_prune_state`` 清掉。
+    """
+    now = now_epoch if now_epoch is not None else datetime.now(timezone.utc).timestamp()
+    restored = 0
+    with _LOCK:
+        for row in rows or ():
+            key = str(row.get("route_key") or "").strip()
+            epoch = calc.to_number(row.get("epoch"))
+            if not key or epoch is None:
+                continue
+            baseline = calc.Baseline(
+                epoch=epoch,
+                cum_volume=calc.to_number(row.get("cum_volume")),
+                cum_vwap=calc.to_number(row.get("cum_vwap")),
+                filled=calc.to_number(row.get("filled")) or 0.0,
+                basis=str(row.get("basis") or "since_first_sample"),
+            )
+            _BASELINES[key] = {"baseline": baseline, "last_seen": now}
+            restored += 1
+    return restored
+
+
+def export_baselines(
+    now_epoch: Optional[float] = None, min_interval: float = 30.0,
+) -> Optional[list[dict[str, Any]]]:
+    """导出当前基线供持久化；``min_interval`` 内不重复导出（返回 None）。
+
+    基线在首次采样时建立，之后基本不变；30s 节流避免 5s 轮询每次都写库。
+    """
+    global _LAST_PERSIST_EPOCH
+    now = now_epoch if now_epoch is not None else datetime.now(timezone.utc).timestamp()
+    with _LOCK:
+        if now - _LAST_PERSIST_EPOCH < min_interval:
+            return None
+        _LAST_PERSIST_EPOCH = now
+        return [
+            {
+                "route_key": key,
+                "epoch": item["baseline"].epoch,
+                "cum_volume": item["baseline"].cum_volume,
+                "cum_vwap": item["baseline"].cum_vwap,
+                "filled": item["baseline"].filled,
+                "basis": item["baseline"].basis,
+            }
+            for key, item in _BASELINES.items()
+        ]
 
 
 # ---------------------------------------------------------------------------

@@ -83,6 +83,29 @@ class RouteStrategyParam(Base):
     )
 
 
+class RouteSpeedBaseline(Base):
+    """Route Speed 区间基线（232）。
+
+    首次采样建立；写入运营库后，后端重启可恢复，避免 ``since_first_sample``
+    在每次重启后重新起算。基线的 epoch/cum_volume/cum_vwap/filled 是行情与
+    路由成交的绝对快照，不随进程生命周期变化。
+    """
+
+    __tablename__ = "route_speed_baselines"
+
+    route_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    epoch: Mapped[float] = mapped_column(Float, nullable=False)
+    cum_volume: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cum_vwap: Mapped[float | None] = mapped_column(Float, nullable=True)
+    filled: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    basis: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="since_first_sample"
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+
 class AuditEvent(Base):
     __tablename__ = "audit_events"
 

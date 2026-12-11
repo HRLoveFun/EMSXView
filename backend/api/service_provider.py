@@ -41,6 +41,7 @@ try:
     from repositories.proposal import SubOrderProposalRepository
     from repositories.parent_child_repository import ParentChildRepository
     from repositories.authorization import AuthorizationRepository
+    from repositories.route_speed_baselines import RouteSpeedBaselineRepository
     from repositories.route_strategy_params import RouteStrategyParamRepository
     from repositories.route_plan import RoutePlanRepository
     from repositories.watermark import WatermarkRepository
@@ -628,6 +629,35 @@ class RepositoryProvider:
                 "load_order_payloads_by_ids failed, falling back to empty: %s", exc,
             )
             return {}
+
+    async def persist_route_speed_baselines(self, rows: List[Dict[str, Any]]) -> bool:
+        """批量保存 Route Speed 基线（232，失败不影响只读快照）。"""
+        if not rows or not self._allow_write():
+            return False
+        try:
+            async with get_db_session() as session:
+                repo = RouteSpeedBaselineRepository(session)
+                await repo.upsert_many(rows)
+                await session.commit()
+            self._record_success()
+            return True
+        except Exception as exc:
+            self._record_failure("persist_route_speed_baselines", exc)
+            return False
+
+    async def load_route_speed_baselines(self, limit: int = 10000) -> List[Dict[str, Any]]:
+        """读取已持久化的 Route Speed 基线；缺库/禁用时返回空列表。"""
+        if not self.is_active:
+            return []
+        try:
+            async with get_db_session() as session:
+                repo = RouteSpeedBaselineRepository(session)
+                rows = await repo.list_all(limit=limit)
+                return [repo.to_dict(row) for row in rows]
+        except Exception as exc:
+            logger.warning("load_route_speed_baselines failed, falling back to empty: %s", exc)
+            return []
+
 
     async def persist_route_strategy_params(
         self,

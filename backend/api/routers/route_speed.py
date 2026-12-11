@@ -40,6 +40,11 @@ async def get_route_speed(
     persisted_params: dict[str, dict] = {}
     provider = get_repo_provider()
     if provider is not None and getattr(provider, "is_active", False):
+        # 本进程首次请求时恢复基线，确保重启后仍从原 route 起点起算。
+        if not svc.state_loaded():
+            restored = await provider.load_route_speed_baselines()
+            svc.restore_baselines(restored)
+            svc.mark_state_loaded()
         rows = await provider.load_route_strategy_params()
         for row in rows:
             order_id, route_id = row.get("order_id"), row.get("route_id")
@@ -54,6 +59,10 @@ async def get_route_speed(
         include_all=include_all,
         persisted_params=persisted_params,
     )
+    if provider is not None and getattr(provider, "is_active", False):
+        batch = svc.export_baselines()
+        if batch:
+            await provider.persist_route_speed_baselines(batch)
     summary = snapshot["summary"]
     return ApiResponse(
         success=True,

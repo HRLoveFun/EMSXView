@@ -65,7 +65,20 @@ function Row({ row }: { row: RouteSpeedRow }) {
       <td className={`px-2 py-1.5 text-right font-mono ${tone(row.cap_ratio, 1, 1.25)}`}>{formatRatio(row.cap_ratio)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtNum(row.interval_vwap, 4)}</td>
       <td className="px-2 py-1.5 text-right font-mono">{fmtNum(row.avg_price, 4)}</td>
-      <td className={`px-2 py-1.5 text-right font-mono ${tone(row.vwap_dev_bps, 10, 25)}`}>{formatSigned(row.vwap_dev_bps)}</td>
+      <td
+        className={`px-2 py-1.5 text-right font-mono ${
+          row.data_status.deviation === 'ok'
+            ? tone(row.vwap_dev_bps, 10, 25)
+            : 'text-muted-foreground'
+        }`}
+        title={
+          row.data_status.deviation === 'partial'
+            ? 'Partial window: Avg Px covers the full route, Ivl VWAP only since first sample'
+            : undefined
+        }
+      >
+        {formatSigned(row.vwap_dev_bps)}
+      </td>
       <td className="px-2 py-1.5">
         <div className="flex flex-wrap gap-1">
           {row.flags.map(flag => (
@@ -258,6 +271,10 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
             Ivl Fill% = Δfilled ÷ Ivl Vol · Ivl Vol = Δ cumulative market volume since baseline · Vol Cap = strategy
             PartRate1/2 (live preferred; order-time snapshot fallback) · Cap× = Ivl Fill% ÷ Vol Cap · Dev bps =
             adverse (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4
+          </div>
+          <div>
+            Dev bps only flags when the interval starts at route start; "since first sample" is shown muted
+            because Avg Px and Ivl VWAP cover different windows.
           </div>
           <div>
             thresholds {snapshot.thresholds.version} · participation cap× ≥{' '}
