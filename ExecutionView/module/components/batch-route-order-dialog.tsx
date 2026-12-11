@@ -157,6 +157,44 @@ export function BatchRouteOrderDialog({
           applyRatios={s.applyRatios}
         />
 
+        {/* ── 软提示：未分配满 idle ─────────────────────────────── */}
+        {/* 交易员可以只路由 idle 的一部分；这里只提示剩余量，不阻断。 */}
+        {s.editable && s.canValidate && s.idleShortfalls.length > 0 && s.totalDestinations > 0 && (
+          <Alert
+            role="status"
+            aria-live="polite"
+            className="py-2 text-xs border-amber-500/50 bg-amber-500/10"
+          >
+            <AlertTriangle className="h-3 w-3 text-amber-600" />
+            <AlertDescription className="text-amber-800 dark:text-amber-300">
+              <div className="font-medium">
+                Soft notice — {s.idleShortfalls.length} selected order
+                {s.idleShortfalls.length === 1 ? '' : 's'} will not route the full idle
+                quantity. Validate and Submit still proceed with the allocated
+                quantities; the remainder stays idle.
+              </div>
+              <ul className="mt-1 space-y-0.5">
+                {s.idleShortfalls.slice(0, 6).map(d => (
+                  <li key={d.orderId} className="font-mono">
+                    {d.orderId} {d.symbol}:{' '}
+                    {d.allocated > 0
+                      ? `${d.allocated.toLocaleString()} of ${d.idle.toLocaleString()} allocated`
+                      : 'nothing allocated'}{' '}
+                    <span className="text-muted-foreground">
+                      ({d.remaining.toLocaleString()} left idle)
+                    </span>
+                  </li>
+                ))}
+                {s.idleShortfalls.length > 6 && (
+                  <li className="text-muted-foreground">
+                    …and {s.idleShortfalls.length - 6} more
+                  </li>
+                )}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        )}
+
         {/* ── Order allocation table ────────────────────────────── */}
         <OrderAllocationTable
           orders={orders}
@@ -198,7 +236,7 @@ export function BatchRouteOrderDialog({
           {s.phase === 'review' && (
             <>
               <Button variant="outline" onClick={() => s.setPhase('configure')}>Back</Button>
-              <Button onClick={s.runSubmit} disabled={s.selectedOrders.length === 0}>
+              <Button onClick={s.runSubmit} disabled={!s.canValidate}>
                 Confirm &amp; Route {s.totalDestinations} destination{s.totalDestinations === 1 ? '' : 's'}
               </Button>
             </>
