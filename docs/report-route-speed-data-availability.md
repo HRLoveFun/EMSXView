@@ -58,6 +58,7 @@
 - 同一交易日 `20261210` 的两部分 **ticker 交集为 0**：240 只亚洲标的在 12/10 文件，822 只美/欧标的在 12/11 文件。`IntradayStoreReader(trade_date)` 只打开一个文件，因此按 `trade_date=20261210` 读取会漏掉美/欧半天。
 - bar 仅 `bar_state='final'` 可用；10s 粒度 + final 语义与面板 5s 轮询不同步。
 - 若把 `Ivl Vol` 切到 bar 通道，需要同时设计：跨文件/滚动窗口解析、按 ticker+时间的索引前导列查询、final 前后状态、新鲜度/延迟披露、以及临时库到正式库的 promote 边界。这是**独立设计**，不夹带在 232 的修复里；232 继续使用订阅缓存样本，缺数时显式留空。
+- **独立设计已成稿**：[`specs/241-realtime-bar-channel/plan.md`](../specs/241-realtime-bar-channel/plan.md)（未实施）。推荐「订阅采样为主 + bar 对照/兜底」的分阶段路径（`off → compare → fallback`），默认关闭；不改管道写侧、正式库与 `raw_bdib`。
 
 ## 5. 临时库复用与浪费评估
 
@@ -98,7 +99,7 @@
 1. **`Vol Cap` 覆盖率提升**：已按建议实施——下单/改单时把 `strategyParams` 原样载荷与保守提取的 `part_rate1/2`、`start/end_time` 写入运营库 `route_strategy_params`；route-speed 在券商实时字段缺失时兜底，并以 `persisted_part_rate1/2` 标注来源。券商实时值始终优先；识别不了的字段仍显式 `no cap` / `no schedule`。实现与限制见 §11。
 2. **临时库复用不足的收口**：已按建议实施读侧方案——`IntradayStoreReader` 按交易日合并 D/D+1 文件、按业务键去重，并补齐各表消费方归属（§12）。管道写侧的「单文件按交易日落盘」不在本次范围；若后续采用，需与 `EMSXDataPipeline` 协同。
 3. **行情通道恢复方式**：已按路径①启动上游 `emsx-gateway`（17:07 HKT，`on` 模式自动重连），复测见 §10。若网关再次不可用，路径②仍作为回滚方案：改 `EMSXVIEW_GATEWAY_MODE=off` 并重启后端（直连，文档给出的回滚窗口 ≤10s）。恢复后每次按 §8 复测 `quote` / `VWAP` / `VOLUME` 覆盖率，再确认面板告警阈值是否需要按真实覆盖调整。
-4. **盘中实时 bar 通道**：按 §4 另立设计，不在 232 内推进。
+4. **盘中实时 bar 通道**：已按 §4 另立设计，见 [`specs/241-realtime-bar-channel/plan.md`](../specs/241-realtime-bar-channel/plan.md)；本次不实现取数。
 
 ## 7. 对面板口径的影响
 
