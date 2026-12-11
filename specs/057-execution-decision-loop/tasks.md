@@ -95,7 +95,9 @@
 >
 > **17:07 HKT 行情通道恢复**（启动上游 `emsx-gateway`，未改 `.env`、未重启后端）：15 条活跃 PW 路由 `quote=ok` 15/15、`Ivl Vol` 15/15、`Ivl Fill%` 15/15、`Ivl VWAP` 15/15；`Vol Cap`/`Plan` 仍 0/15（券商未推送），与恢复无关。恢复前 17 条 VWAP 路由全部 `no_quote` 的证据保留在报告 §1/§9，恢复后复测见 §10。
 >
-> **Vol Cap 下单时持久化已实施**（报告 §11）：运营库新增 `route_strategy_params`，单笔/批量下单与改单写入 `strategyParams` 原样载荷及保守提取的 `part_rate1/2`、`start/end_time`；route-speed 在券商实时字段缺失时兜底，来源标 `persisted_part_rate1/2`，实时值优先、写入失败不阻断交易。只覆盖实施后的新单/改单，历史路由不追溯。待决余项：临时库跨文件/去重收口（实施中）、实时 bar 通道独立设计（实施中）。
+> **Vol Cap 下单时持久化已实施**（报告 §11）：运营库新增 `route_strategy_params`，单笔/批量下单与改单写入 `strategyParams` 原样载荷及保守提取的 `part_rate1/2`、`start/end_time`；route-speed 在券商实时字段缺失时兜底，来源标 `persisted_part_rate1/2`，实时值优先、写入失败不阻断交易。只覆盖实施后的新单/改单，历史路由不追溯。
+>
+> **盘中库跨文件读取与去重已实施**（报告 §12）：`IntradayStoreReader` 按交易日合并 D/D+1 文件、显式过滤 `order_as_of_date`/`trade_date`，并按业务键去重成交/bar/快照；`read_intraday_fills()` 新增。各表消费方归属登记到 `docs/spec/data-domain.md`。管道写入方式未改。待决余项：实时 bar 通道独立设计（实施中）。
 
 ## 审计整改（2026-10-25 全项目审计）
 

@@ -284,6 +284,24 @@ ends at clean, well-structured data delivery.
 - **永不写入**：数据更新与维护由独立仓库 EMSXDataPipeline 独占（触发链见 [`docs/schema-contract.md`](../schema-contract.md) §3.2）；本仓库禁止 `import DataPipeline.*`。
 - 降级语义（缺库 → 空结果而非静默补数）见 [`docs/ops/service-management.md`](../ops/service-management.md)「降级路径」；库文件实测规模见本文「Storage scale & selection」。
 
+### 盘中库（intraday store）读写归属与消费方
+
+盘中库 `intraday_YYYYMMDD.db` 由 EMSXDataPipeline 唯一写入，本仓经
+`data_access/storage/intraday_store_reader.py` 只读。文件名按**写入日**生成，
+同一 `trade_date` 的数据可能分布在 D 与 D+1 两个文件（亚洲时段在 D、美/欧时段在
+D+1），读适配器已按交易日期合并两个文件并按业务键去重（232）。
+
+| 表 | 本仓消费方 | 归属/说明 |
+| --- | --- | --- |
+| `bars_10s_t0` | `backend/api/services/interval_series.py`（DL-30，仅 `final`） | 盘中 10 秒 bar；promote 到正式库由管道负责 |
+| `intraday_order_snapshots` | `CostView/src/execution_brief.py` | 运营库订单投影的当日快照 |
+| `order_intent` | `MarketView/routers/pretrade.py` | EMSX 导出意图入库 |
+| `snapshot_t0` | `MarketView/routers/pretrade.py` 仅做存在性判断 | 值读取暂无消费方，保留给 DL-09 对照 |
+| `intraday_fills` | 本仓无消费方 | 管道 J1 清洗投影/promote 内部使用；读适配器提供 `read_intraday_fills()` 供审计 |
+| `intraday_raw_fills` | 本仓无消费方 | 管道 v3 原始成交载荷，盘后 promote 到 `raw_fills`；读适配器提供 `read_raw_fills()` 供审计 |
+| `route_params_snapshot` | 本仓无消费方 | 管道采集的路由参数时点快照；Route Speed 的 cap/窗口兜底改用执行侧运营库 `route_strategy_params`（232），不依赖本表 |
+| `blotter_snapshots` | 本仓无消费方 | MarketView 导出解析仍走 Excel；待其改读表后再接线 |
+
 ### 实时通道（013 网关，默认关闭）
 
 `//blp/mktdata` 与 `//blp/refdata` 计划收编到上游网关（设计见上游 `EMSXDataPipeline/docs/spec/013-bloomberg-gateway.md`，`on` 接线见上游 `015-gateway-on-mode-wiring.md`）。**客户端、shadow 比对与 `on` 消费方均已就绪，默认仍 `off`（纯直连）**：
