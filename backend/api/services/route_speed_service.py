@@ -290,10 +290,55 @@ def _coerce_utc(now: Optional[datetime]) -> datetime:
     return now if now.tzinfo is not None else now.astimezone()
 
 
+def _positive(value: Any) -> Optional[float]:
+    number = calc.to_number(value)
+    return number if number is not None and number > 0 else None
+
+
+def _with_persisted_strategy(
+    route: Mapping[str, Any], stored: Optional[Mapping[str, Any]],
+) -> Mapping[str, Any]:
+    """券商实时字段缺失时，用下单时持久化的策略参数兜底。
+
+    - 实时 PartRate1/2 任一有效 → 不覆盖（实时优先）；
+    - 实时策略窗口为空 → 用持久化窗口；
+    兜底值放在 ``_persisted_*`` 键上，计算层据此标注来源，不伪装成实时字段。
+    """
+    if not stored:
+        return route
+    enriched = dict(route)
+    if _positive(enriched.get("strategyPartRate1")) is None and _positive(
+        enriched.get("strategyPartRate2")
+    ) is None:
+        if _positive(stored.get("part_rate1")) is not None:
+            enriched["_persisted_part_rate1"] = stored.get("part_rate1")
+        if _positive(stored.get("part_rate2")) is not None:
+            enriched["_persisted_part_rate2"] = stored.get("part_rate2")
+    if not str(enriched.get("strategyStartTime") or "").strip() and stored.get("start_time"):
+        enriched["_persisted_start_time"] = stored.get("start_time")
+    if not str(enriched.get("strategyEndTime") or "").strip() and stored.get("end_time"):
+        enriched["_persisted_end_time"] = stored.get("end_time")
+    return enriched
+
+
+def _persisted_for_route(
+    route: Mapping[str, Any],
+    persisted_params: Optional[Mapping[str, Mapping[str, Any]]],
+) -> Optional[Mapping[str, Any]]:
+    if not persisted_params:
+        return None
+    sequence, route_id = route.get("sequence"), route.get("routeId")
+    if sequence is None or route_id is None:
+        return None
+    return persisted_params.get(f"{sequence}.{route_id}")
+
+
 def _row_for_route(route: Mapping[str, Any], statuses: dict[str, str],
                    now_epoch: float, now_utc: datetime,
-                   quotes: dict) -> dict:
+                   quotes: dict,
+                   persisted_params: Optional[Mapping[str, Mapping[str, Any]]] = None) -> dict:
     """单条路由的完整指标行。"""
+    route = _with_persisted_strategy(route, _persisted_for_route(route, persisted_params))
     interval, baseline, observed_min = _interval_for(route, statuses, now_epoch, now_utc)
     ticker = route.get("ticker") or ""
     quote = quotes.get(ticker) or {}
@@ -324,7 +369,8 @@ def _snapshot_payload(rows: list[dict], active_count: int, family: str,
 
 def compute_snapshot(bloomberg: Any, *, family: str = "vwap", include_all: bool = False,
                      now: Optional[datetime] = None,
-                     now_epoch: Optional[float] = None) -> dict:
+                     now_epoch: Optional[float] = None,
+                     persisted_params: Optional[Mapping[str, Mapping[str, Any]]] = None) -> dict:
     """装配当前所有活跃路由的实时速度快照（只读，无副作用）。
 
     ``now`` 为带时区的 UTC 时刻（缺省取当前）；行情 ``updated_at`` 是服务器本地
@@ -342,7 +388,10 @@ def compute_snapshot(bloomberg: Any, *, family: str = "vwap", include_all: bool 
     )
 
     quotes = _cache(bloomberg, "intraday_quotes", "_intraday_quotes")
-    rows = [_row_for_route(route, statuses, current_epoch, now_utc, quotes) for route in active]
+    rows = [
+        _row_for_route(route, statuses, current_epoch, now_utc, quotes, persisted_params)
+        for route in active
+    ]
     rows.sort(key=lambda row: (-_severity_rank(row), -(row.get("cap_ratio") or 0.0)))
     _prune_state(current_epoch)
     return _snapshot_payload(rows, len(active), family, include_all, now_utc)

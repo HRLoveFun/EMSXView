@@ -13,8 +13,11 @@ from schemas import (
     CancelRouteRequest,
     ModifyRouteRequest,
 )
-from deps import verify_token, require_permission, audit_log, get_bloomberg_service
+from deps import (
+    verify_token, require_permission, audit_log, get_bloomberg_service, get_repo_provider,
+)
 from services import batch_route_service, compliance_service
+from services.route_strategy_persist import persist_route_strategy
 
 router = APIRouter(tags=["Routes"])
 
@@ -82,6 +85,16 @@ async def modify_route(
                 },
             )
     await bloomberg.modify_route(request)
+    # 232：改单提交了新策略参数时覆盖快照（未提交则保留首次下单快照）。
+    await persist_route_strategy(
+        get_repo_provider(),
+        order_id=request.sequence,
+        route_id=request.routeId,
+        broker=getattr(cached_route, "broker", "") if cached_route else "",
+        strategy_type=getattr(cached_route, "strategyType", "") if cached_route else "",
+        strategy_params=request.strategyParams,
+        source="modify_route",
+    )
     return ApiResponse(success=True, message=f"Route {request.routeId} modify request sent")
 
 
@@ -109,7 +122,9 @@ async def batch_modify_routes(
             message=f"Dry-run: {result.succeeded} ready, {result.blocked} blocked",
         )
     return StreamingResponse(
-        batch_route_service.stream_batch_modify(bloomberg, request),
+        batch_route_service.stream_batch_modify(
+            bloomberg, request, repo_provider=get_repo_provider(),
+        ),
         media_type="application/x-ndjson",
     )
 

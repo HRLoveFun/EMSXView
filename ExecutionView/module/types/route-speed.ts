@@ -19,7 +19,12 @@ export interface RouteSpeedDataStatus {
   quote: 'ok' | 'no_quote' | 'stale';
   vwap: 'ok' | 'missing';
   volume: 'ok' | 'missing';
-  cap: 'route_part_rate1' | 'route_part_rate2' | 'missing';
+  cap:
+    | 'route_part_rate1'
+    | 'route_part_rate2'
+    | 'persisted_part_rate1'
+    | 'persisted_part_rate2'
+    | 'missing';
   schedule: 'ok' | 'missing';
   window: 'ok' | 'warming_up' | 'no_baseline';
 }

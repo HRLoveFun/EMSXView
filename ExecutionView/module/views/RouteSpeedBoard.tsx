@@ -256,7 +256,8 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
           </div>
           <div>
             Ivl Fill% = Δfilled ÷ Ivl Vol · Ivl Vol = Δ cumulative market volume since baseline · Vol Cap = strategy
-            PartRate1/2 · Cap× = Ivl Fill% ÷ Vol Cap · Dev bps = adverse (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4
+            PartRate1/2 (live preferred; order-time snapshot fallback) · Cap× = Ivl Fill% ÷ Vol Cap · Dev bps =
+            adverse (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4
           </div>
           <div>
             thresholds {snapshot.thresholds.version} · participation cap× ≥{' '}

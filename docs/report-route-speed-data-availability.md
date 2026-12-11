@@ -21,8 +21,8 @@
 | `Ivl Vol` | mktdata `VOLUME`（当日累计成交量） | 进程内逐票样本，5s 轮询；`EMSXVIEW_INTRADAY_STATE_ENABLED` 默认开启；网关 `on` 模式依赖 `:8101` | 16:14 HKT：0/17（网关未运行，订阅缓存无该批 ticker） | `no_quote` / `stale` / 无基线 / ΔVOL ≤ 0 |
 | `Ivl Fill%` | 路由 `filled` 增量 ÷ `Ivl Vol` | 同上 | 0/17（分母不可得） | 同 `Ivl Vol`；另需路由基线 |
 | `Ivl VWAP` | mktdata `VWAP`（累计 VWAP） | 同上；由累计值差分还原区间 VWAP | 0/17；字段矩阵历史实测 20/33 触及、8 个市场有真值（[实时字段记录](report-marketview-live-fields.md) §2） | 无 `VWAP`、`VWAP=0` 占位、行情过期 |
-| `Vol Cap` | 路由 `strategyPartRate1` / `strategyPartRate2` | EMSX 路由订阅字段，随路由更新 | 实时 5/17（29.4%，均为 `PartRate2`）；盘中库 12/10 88/752（11.7%） | 券商未推送 |
-| `Plan` / `Speed×` / `Ahead pp` | 路由 `strategyStartTime` / `strategyEndTime` + 数量 | 路由订阅字段 | 实时 0/17；盘中库 12/10 0/752 | 券商未推送或字段为空串 |
+| `Vol Cap` | 路由 `strategyPartRate1` / `strategyPartRate2`；缺失时用下单时持久化的 `strategyParams` 快照提取 | EMSX 路由订阅字段；下单/改单时写运营库 `route_strategy_params` | 实时 5/17（29.4%，均为 `PartRate2`）；盘中库 12/10 88/752（11.7%）；新单可由下单快照兜底（§11） | 券商未推送且下单未提交可识别字段 |
+| `Plan` / `Speed×` / `Ahead pp` | 路由 `strategyStartTime` / `strategyEndTime` + 数量；缺失时用下单快照的 `StartTime` / `EndTime` | 路由订阅字段；下单/改单快照 | 实时 0/17；盘中库 12/10 0/752；新单可由下单快照兜底（§11） | 券商未推送、字段为空串且下单未提交窗口 |
 | `Elapsed` | `routeCreateTime`（与 `strategyStartTime` 取较晚者） | 路由订阅字段 + 交易所时区 | 实时 11/17 | 起始时间缺失或跨日 |
 | 基线 | 进程内 6h 滚动样本 | 首次观测建基线；起始前有样本则回查 | 16:14 HKT：0/17 | 行情不可得；进程重启清零 |
 
@@ -95,7 +95,7 @@
 
 ## 6. 待决事项（需用户裁决，本文不替用户定）
 
-1. **`Vol Cap` 覆盖率提升**：是否在下单时把 `strategyPartRate1/2` 持久化到执行侧（例如随 route plan / route params 快照），使新路由都有 cap？代价是新增写入路径与契约字段；收益是 `Cap×` 从当前 0–29% 提升到新单全覆盖。备选：要求券商配置、或维持现状并在面板显式 `no cap`。
+1. **`Vol Cap` 覆盖率提升**：已按建议实施——下单/改单时把 `strategyParams` 原样载荷与保守提取的 `part_rate1/2`、`start/end_time` 写入运营库 `route_strategy_params`；route-speed 在券商实时字段缺失时兜底，并以 `persisted_part_rate1/2` 标注来源。券商实时值始终优先；识别不了的字段仍显式 `no cap` / `no schedule`。实现与限制见 §11。
 2. **临时库复用不足的收口**：优先做「按交易日跨文件读取 + 合并 final bar」还是「改成单文件按交易日落盘」？前者改动读侧，后者改动管道写侧；需与 `EMSXDataPipeline` 协同。成交重复是否在临时库层去重，也需定。
 3. **行情通道恢复方式**：已按路径①启动上游 `emsx-gateway`（17:07 HKT，`on` 模式自动重连），复测见 §10。若网关再次不可用，路径②仍作为回滚方案：改 `EMSXVIEW_GATEWAY_MODE=off` 并重启后端（直连，文档给出的回滚窗口 ≤10s）。恢复后每次按 §8 复测 `quote` / `VWAP` / `VOLUME` 覆盖率，再确认面板告警阈值是否需要按真实覆盖调整。
 4. **盘中实时 bar 通道**：按 §4 另立设计，不在 232 内推进。
@@ -170,3 +170,49 @@ PY
 - `Vol Cap` 与 `Plan` 仍为 0/15，与 §2 的字段覆盖率结论一致；这两项要靠下单时持久化（§6 待决 1）解决，不是行情恢复能补的。
 
 **后续复测建议**：在 US 开盘（22:30 HKT）或欧股盘中再跑一次，确认跨市场 `VWAP` 覆盖与 `interval_vwap`；网关每日 06:50 例行重启后按 §8 重跑一次。
+
+## 11. 下单时持久化 Vol Cap 与策略窗口（已实施）
+
+### 11.1 写入
+
+- 运营库新表 `route_strategy_params`（`backend/api/models/execution_state.py`），按 `(order_id, route_id)` 唯一：
+  - `param_json`：下单/改单实际提交的 `strategyParams` 原样载荷；
+  - `part_rate1` / `part_rate2` / `start_time` / `end_time`：保守提取值（可空）；
+  - `broker` / `strategy_name` / `strategy_type` / `source` / `created_at` / `updated_at`。
+- 写入点（全部**失败不阻断交易**）：
+  - 单笔下路由 `POST /api/orders/route`；
+  - 批量路由 `POST /api/orders/batch-route`；
+  - 单笔改路由 `POST /api/routes/modify`；
+  - 批量改路由 `POST /api/routes/batch-modify`。
+- 改单提交新 `strategyParams` 时覆盖同一 `(order_id, route_id)` 行，不新增。
+
+### 11.2 提取规则（保守，不猜）
+
+`backend/api/services/strategy_params.py`：
+
+- 显式 `Rate1` / `Rate2` / `PartRate1` / `PartRate2` 优先；
+- 通用 cap：字段名含 `max` 且含 `vol`/`part`，或 `particp rate` / `volume limit` / `participation rate` 等；
+- 窗口：`StartTime` / `Start` / `EndTime` / `End` 等；
+- 明确排除 `min` / `target` / `tgt` / `would` / `floor` / `dark`；
+- 没有 `fieldName` 的位置字段不映射（原始载荷仍完整保存，供人工复核）。
+
+### 11.3 读取与优先级
+
+- `route-speed` 端点加载 `route_strategy_params`，按 `(sequence, routeId)` 匹配；
+- 券商实时 `strategyPartRate1/2` 任一有效 → 用实时值，忽略快照；
+- 实时缺失 → 用快照，`data_status.cap` 标 `persisted_part_rate1/2`，不冒充 `route_part_*`；
+- 实时策略窗口为空 → 用快照窗口，`data_status.schedule=ok`；
+- DB 不可用/未启用 → 空映射，行为与实施前一致（显式 `no cap` / `no schedule`）。
+
+### 11.4 覆盖边界
+
+- **只覆盖实施后的新单/改单**：历史路由没有下单快照，仍按券商实时字段；因此 `Vol Cap` 覆盖率不会追溯提升。
+- **提取是保守映射**：券商字段语义未完全标准化（`Max % Volume` / `AuctPartRate` / `Rate1` 等），无法识别的字段保持缺失；原始 `param_json` 可供后续人工/规则补充。
+- **不改变券商实时值优先级**：快照只填空，不会覆盖实时 cap/窗口。
+- **持久化不影响交易**：写入失败只记 warning，路由提交结果不变。
+
+### 11.5 测试
+
+- `pytest tests/test_strategy_param_extract.py`：字段名归一化、显式/通用 cap、窗口、禁用/空值、排除项、无 fieldName 不猜。
+- `pytest tests/test_route_speed.py`：快照 cap/窗口兜底、实时值优先、service 层 `persisted_params` 注入。
+- `pytest tests/test_route_strategy_params_repo.py`：`(order_id, route_id)` upsert 覆盖、按 order 读取。
