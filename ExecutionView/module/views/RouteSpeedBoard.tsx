@@ -4,7 +4,7 @@
  * 只消费后端快照；不可得指标显示 — 并在 Data 列标注原因。
  */
 
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { fmtInt, fmtNum } from '@shared/lib/format-utils';
@@ -16,11 +16,12 @@ import {
   formatRatio,
   formatSigned,
   groupByExchange,
+  remainingMinutes,
   sortRows,
 } from '@execution/lib/route-speed';
 import type { RouteSpeedRow, RouteSpeedSnapshot } from '@execution/types';
 
-const TOTAL_COLS = 25;
+const TOTAL_COLS = 26;
 
 interface RouteSpeedBoardProps {
   snapshot?: RouteSpeedSnapshot;
@@ -36,9 +37,10 @@ function tone(value: number | null, warn: number, critical: number): string {
   return '';
 }
 
-function Row({ row }: { row: RouteSpeedRow }) {
+function Row({ row, asOf, nowMs }: { row: RouteSpeedRow; asOf: string; nowMs: number }) {
   const palette = HEALTH_PALETTE[row.severity];
   const rowTint = HEALTH_RANK[row.severity] >= HEALTH_RANK.warning ? palette.rowClass : '';
+  const remaining = remainingMinutes(row, asOf, nowMs);
   return (
     <tr className={`border-b border-border/50 hover:bg-muted/30 transition-colors ${rowTint}`}>
       <td className="w-1 p-0">
@@ -55,12 +57,18 @@ function Row({ row }: { row: RouteSpeedRow }) {
       <td className="px-2 py-1.5 text-right font-mono">{fmtInt(row.filled)}</td>
       <td className="px-2 py-1.5 text-right font-mono">{row.fill_pct == null ? '—' : `${row.fill_pct.toFixed(1)}%`}</td>
       <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtNum(row.route_elapsed_min, 1)}</td>
+      <td
+        className="px-2 py-1.5 text-right font-mono text-muted-foreground"
+        title="Planned window − elapsed; 0 when over plan; — when no strategy window"
+      >
+        {remaining == null ? '—' : remaining.toFixed(1)}
+      </td>
       <td className="px-2 py-1.5 text-right font-mono">{fmtNum(row.speed_shares_per_min, 0)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtNum(row.planned_speed_shares_per_min, 0)}</td>
       <td className={`px-2 py-1.5 text-right font-mono ${tone(row.speed_ratio, 2, 3)}`}>{formatRatio(row.speed_ratio)}</td>
       <td className={`px-2 py-1.5 text-right font-mono ${tone(row.ahead_pp, 20, 35)}`}>{formatSigned(row.ahead_pp)}</td>
-      <td className="px-2 py-1.5 text-right font-mono">{formatPct(row.interval_participation)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtInt(row.interval_volume)}</td>
+      <td className="px-2 py-1.5 text-right font-mono">{formatPct(row.interval_participation)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{formatPct(row.vol_cap)}</td>
       <td className={`px-2 py-1.5 text-right font-mono ${tone(row.cap_ratio, 1, 1.25)}`}>{formatRatio(row.cap_ratio)}</td>
       <td className="px-2 py-1.5 text-right font-mono text-muted-foreground">{fmtNum(row.interval_vwap, 4)}</td>
@@ -116,12 +124,13 @@ const HEADERS: Array<[string, string, string]> = [
   ['Filled', 'text-right', 'Cumulative filled shares (dayFill fallback)'],
   ['Fill%', 'text-right', 'Filled ÷ Qty'],
   ['Elapsed', 'text-right', 'Minutes since route start (min)'],
+  ['Remaining', 'text-right', 'Planned window − elapsed minutes; — when no strategy window'],
   ['Speed', 'text-right', 'Δfilled ÷ observed minutes (shares/min)'],
   ['Plan', 'text-right', 'Qty ÷ strategy window (shares/min)'],
   ['Speed×', 'text-right', 'Speed ÷ Plan'],
   ['Ahead pp', 'text-right', 'Fill% − elapsed share of plan window (pp)'],
-  ['Ivl Fill%', 'text-right', 'Δfilled ÷ Ivl Vol'],
   ['Ivl Vol', 'text-right', 'Δ cumulative market volume since baseline (shares)'],
+  ['Ivl Fill%', 'text-right', 'Δfilled ÷ Ivl Vol'],
   ['Vol Cap', 'text-right', 'Strategy PartRate1/2 share of market volume'],
   ['Cap×', 'text-right', 'Ivl Fill% ÷ Vol Cap'],
   ['Ivl VWAP', 'text-right', 'Volume-weighted interval market VWAP'],
@@ -134,6 +143,13 @@ const HEADERS: Array<[string, string, string]> = [
 export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: RouteSpeedBoardProps) {
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [collapsedExchanges, setCollapsedExchanges] = useState<Set<string>>(new Set());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const hasPlan = snapshot?.routes.some(row => row.planned_minutes != null) ?? false;
+  useEffect(() => {
+    if (!hasPlan) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasPlan]);
   const rows = useMemo(() => {
     if (!snapshot) return [];
     return sortRows(filterRows(snapshot.routes, flaggedOnly));
@@ -253,7 +269,14 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
                       </div>
                     </td>
                   </tr>
-                  {!isCollapsed && group.rows.map(row => <Row key={row.route_key} row={row} />)}
+                  {!isCollapsed && group.rows.map(row => (
+                    <Row
+                      key={row.route_key}
+                      row={row}
+                      asOf={snapshot?.as_of ?? ''}
+                      nowMs={nowMs}
+                    />
+                  ))}
                 </Fragment>
               );
             })}
@@ -264,11 +287,11 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
       {snapshot && (
         <div className="space-y-0.5 border-t border-border px-3 py-1.5 text-[10px] text-muted-foreground">
           <div>
-            Speed = Δfilled ÷ observed minutes (shares/min) · Plan = Qty ÷ strategy window · Speed× = Speed ÷ Plan ·
-            Ahead pp = Fill% − elapsed share of plan window
+            Remaining = planned window − elapsed (min) · Speed = Δfilled ÷ observed minutes (shares/min) · Plan = Qty ÷
+            strategy window · Speed× = Speed ÷ Plan · Ahead pp = Fill% − elapsed share of plan window
           </div>
           <div>
-            Ivl Fill% = Δfilled ÷ Ivl Vol · Ivl Vol = Δ cumulative market volume since baseline · Vol Cap = strategy
+            Ivl Vol = Δ cumulative market volume since baseline · Ivl Fill% = Δfilled ÷ Ivl Vol · Vol Cap = strategy
             PartRate1/2 (live preferred; order-time snapshot fallback) · Cap× = Ivl Fill% ÷ Vol Cap · Dev bps =
             adverse (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4
           </div>

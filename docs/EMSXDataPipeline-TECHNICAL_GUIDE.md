@@ -6,7 +6,7 @@
 >
 > - 本文件是独立私有仓库 **EMSXDataPipeline** 的技术说明 `docs/TECHNICAL_GUIDE.md` 的**同步副本**，保留于本仓库（EMSXView），供仅有本仓库访问权限的外部 Agent 了解该数据管道仓库。
 > - **真相源**：EMSXDataPipeline 仓库内同名文档；其 §13 维护机制（每周例行核对 + 触发式不定期更新）在该仓库执行。本仓库副本为最近同步快照——真相源更新后应**整体覆盖同步**本文件（除本说明块外正文与真相源逐字一致），并更新下方同步状态。
-> - 同步状态：真相源 `v1.3（2026-12-10）`，本副本同步于 `2026-12-10`。
+> - 同步状态：真相源 `v1.5（2026-12-11）`，本副本同步于 `2026-12-11`。
 > - **占位符语义**：文中 `<REPO_ROOT>` / `<DATA_DIR>` / `<LOG_DIR>` 均为 **EMSXDataPipeline 仓库语境**的占位符（定义见该仓库 README），**不是**本仓库 `docs/index.md` §7 的占位符；其中 `<DATA_DIR>` 与本仓库 `${EMSXVIEW_DATA_DIR}` 指向同一数据根——读写两侧数据根同源是两仓间的硬约束（§1.2 / §1.3）。
 > - 本副本不改变两仓边界：EMSXView 仍是只读消费方，禁止 `import DataPipeline.*`；两仓交互方式见本文 §1.3 与本仓库 `docs/spec/data-domain.md`。
 
@@ -17,14 +17,14 @@
 > **路径占位符**（与仓库 README 约定一致，禁止写死机器路径）：
 > `<REPO_ROOT>` = 仓库根目录；`<DATA_DIR>` = 数据根目录（环境变量 `EMSXVIEW_DATA_DIR`，未设置时取 `Config.DEFAULT_DATA_DIR`，为用户主目录下的 `emsx_data` 占位目录）；`<LOG_DIR>` = `<REPO_ROOT>/logs`。
 >
-> **真相源关系**：本文是「导览与整合层」文档。代码级单一事实源：路径/表名/开关 → `DataPipeline/config.py`；通道阈值 → `DataPipeline/access_guide.py`；阶段语义 → `DataPipeline/BUSINESS_FLOW.md`；表结构 → `docs/DATABASE_MANUAL.md`。本文与其冲突时，以真相源为准并按 §13 维护机制修订本文。
+> **真相源关系**：本文是「导览与整合层」文档。代码级单一事实源：路径/表名/开关 → `DataPipeline/config.py`；通道阈值 → `DataPipeline/access_guide.py`；阶段语义 → `DataPipeline/BUSINESS_FLOW.md`；表结构 → `docs/DATABASE_MANUAL.md`。本文与其冲突时，以真相源为准，并按 `AGENTS.md` 的改动协议修订本文。
 
 | 项 | 值 |
 |---|---|
 | 文档版本 | 1.3（2026-10-20 首版；2026-12-10 J1/J3/promote 实现） |
 | 对应项目版本 | `1.1.0`（`pyproject.toml`） |
 | 读者 | 无源码访问权限的外部 Agent / 协作者 |
-| 更新机制 | 见 §13（每周例行 + 触发式不定期） |
+| 更新机制 | 见 `AGENTS.md` 文档地图与 `docs/CONVENTIONS.md` §1.2 写入时机表 |
 
 ---
 
@@ -68,6 +68,7 @@ CLI 入口：`python -m DataPipeline --once`（console script `emsx-pipeline`）
 ### 1.5 已知边界与退役组件（主动披露）
 
 - **依赖本机 Bloomberg Terminal**（Windows）：`blpapi`/`xbbg` 需本机终端才能实际拉取；无终端环境仅能静态分析与跑 `pytest`。
+- **实时订阅已实现（M2 网关）**：历史成交走 `//blp/emsx.history`，10 秒 BDIB/FX 走 `//blp/refdata`；`//blp/mktdata` 订阅与 `ProviderSession` 在 `runner/gateway/`（`mktdata.py` / `subscriptions.py`），经 WS 对外推送。字段依据见 `report-marketview-live-fields.md`，模块层调用见 `BLPAPI_GUIDE.md` §15.7。
 - **默认 `--once` 只跑 S2→S3→S4→S6**；S5/S7/S8/S9/S10 属全量模式（§5、§9.3）。
 - **已退役**：S1（Excel 摄入）永不执行；`processed_raw_bdib.db` 默认禁用（衍生列改内存即时计算，`PROCESSED_RAW_BDIB_ENABLED=1` 才启用）；历史一次性回填脚本已按 ADR-0014 清理（git 历史可恢复）。
 - **诊断端点不是取数接口**：`/api/db/*/sample` 单次硬上限 200 行且只返回最新行（§9.2）。
@@ -140,7 +141,7 @@ regime.db            （旁路产出：<DATA_DIR>/market_fetch_manifest.json）
 |---|---|---|---|
 | 单次管道 | `emsx-pipeline --once` | S2→S3→S4→S6 | 默认 `skip_ingest=True`、`skip_bdib=True` |
 | 常驻服务 | `.\start-data.ps1` | — | Runner API `:8100` + 前端 `:5183`；`POST /run` 子进程跑管道 |
-| 日更调度 | `python scripts/daily_update.py` | 全量阶段链 | 每日 10:00 触发（schedule 库循环 + Windows 计划任务双形态），含拉取→全量阶段→manifest→归档→WAL checkpoint→维护同步→新鲜度 SLA→审计→报告钩子 |
+| 日更调度 | `python scripts/daily_update.py` | 全量阶段链 | 每日 07:00 触发（schedule 库循环 + Windows 计划任务双形态），含拉取→全量阶段→manifest→归档→WAL checkpoint→维护同步→新鲜度 SLA→审计→报告钩子 |
 
 ---
 
@@ -156,7 +157,7 @@ regime.db            （旁路产出：<DATA_DIR>/market_fetch_manifest.json）
 |---|---|---|---|
 | 拉取范围 | `FIRST_RUN_LOOKBACK_DAYS` | 60 | 首跑回溯天数 |
 | BDIB 白名单 | `BDIB_EXCHANGE` | 26 个交易所代码 | 拉取/分析范围白名单；2026-07-16 业务收缩至 25 个（保留 HK），2026-08-03 新增 `C1`（沪港通，行情代码映射 `CH`） |
-| BDIB 时窗 | `BDIB_LATEST_READY_HOUR_LOCAL` | 8 | 当日 BDIB 安全就绪小时（本地时） |
+| BDIB 时窗 | `BDIB_LATEST_READY_HOUR_LOCAL` | 7 | 当日 BDIB 安全就绪小时（本地时，与 07:00 日更触发对齐） |
 | BDIB 保留窗 | `BDIB_API_RETENTION_DAYS` | 180 | Bloomberg 历史可拉窗口的保守取值（实测下界 ≥196 天；**影响不可逆决策**，注释含实测状态标注，勿凭印象改） |
 | Parquet | `BDIB_PARQUET_ENABLED` | 0 | BDIB Parquet 双写开关（默认关，影响批量通道可用性 §7.5） |
 | Parquet 目录 | `BDIB_PARQUET_DIR` | `<DATA_DIR>/market/bdib_10s` | Hive 分区布局 |
@@ -193,7 +194,7 @@ regime.db            （旁路产出：<DATA_DIR>/market_fetch_manifest.json）
 
 **接入方式**：经 `blpapi` 直连 EMSX 服务。`BloombergFillFetcher._fetch_fills_once` 构造请求：`FromDateTime` / `ToDateTime`（格式 `%Y-%m-%dT%H:%M:%S.000+00:00`，单日全窗口 00:00:00–23:59:59）+ Scope 元素 `setChoice("TradingSystem")`。
 
-**字段契约**：29 个 EMSX 提取字段（`OrderId` … `LocalExchangeSymbol`，含各字段 getter 类型，定义于 `acquisition/_constants.py::FILL_FIELD_EXTRACTORS`）；全宽 67 项期望列 `EXPECTED_FILL_COLUMNS`。`LimitPrice`/`StopPrice` 缺失/无效解析为 NULL（列类型 `REAL`）；`StrategyType` 为空属正常业务现象（部分 broker 本就不提供），后续统一归 `algo="other"`。
+**字段契约**：28 个 EMSX 提取字段（`OrderId` … `LocalExchangeSymbol`，含各字段 getter 类型，定义于 `acquisition/_constants.py::FILL_FIELD_EXTRACTORS`）；全宽 67 项期望列 `EXPECTED_FILL_COLUMNS`。`LimitPrice`/`StopPrice` 缺失/无效解析为 NULL（列类型 `REAL`）；`StrategyType` 为空属正常业务现象（部分 broker 本就不提供），后续统一归 `algo="other"`。模块层调用形态与 blpapi 版本差异见 `BLPAPI_GUIDE.md` §15；官方接口原文见 `api/bloomberg-emsx-reference.md` 的 `### EMSXHistory`。
 
 **会话与超时**：
 - 事件超时 30s（`nextEvent(event_timeout_ms=30000)`，环境变量 `BLOOMBERG_TIMEOUT` 可覆盖）；
@@ -203,13 +204,13 @@ regime.db            （旁路产出：<DATA_DIR>/market_fetch_manifest.json）
 
 ### 4.2 数据源 ②：BDIB 10 秒行情
 
-**接入方式**：经 `xbbg` 封装调用（统一经 `common/bloomberg_compat.py::import_blp()` 入口导入——为 blpapi 3.26 与 xbbg 0.10.3 的会话句柄不兼容注入兼容层，否则单次查询会新建 20+ 会话占满 control channel）。
+**接入方式**：经 `xbbg` 封装调用（统一经 `common/bloomberg_compat.py::import_blp()` 入口导入——为 blpapi 3.26 与 xbbg 0.10.3 的会话句柄不兼容注入兼容层，否则单次查询会新建 20+ 会话占满 control channel）。兼容层根因、版本差异与排错速查见 `BLPAPI_GUIDE.md` §15.4。
 
 **并行与分块**：`fetch_bdib_for_fills` 逐 `(ticker, date)` 提交线程池，`max_workers=4`；S5 上游再按每批 50 个 ticker 分块调用。
 
 **安全日期三规则**（`bdib_fetcher`）：
 1. `_is_trading_day`：拒绝未来日期与周六日（节假日集合当前为空常量，依赖 `permanent_gap_dates.json` 补充）；
-2. `_is_safe_bdib_query_date`：目标日期 ≤ 上一工作日；且若「昨日为工作日但当前本地时间 < `BDIB_LATEST_READY_HOUR_LOCAL`(=8)」则再退一天（当日 bars 未就绪）；
+2. `_is_safe_bdib_query_date`：目标日期 ≤ 上一工作日；且若「昨日为工作日但当前本地时间 < `BDIB_LATEST_READY_HOUR_LOCAL`(=7)」则再退一天（当日 bars 未就绪）；
 3. 配额暂停置位时整体短路（§8）。
 
 **数据形态**：原始 bar 10 列 `RAW_BDIB_COLUMNS`：`equ_ticker, order_as_of_date, mkt_timestamp, open, high, low, close, volume, num_trds, value`（`raw_bdib` 表另加审计列 `fetched_at`、`source`，共 12 列）。`mkt_timestamp` 由 bar 索引 floor 到 10s 区间起点，格式 `HH:MM:SS`（**不含日期**，完整时点须与 `order_as_of_date` 拼接）。
@@ -229,7 +230,7 @@ regime.db            （旁路产出：<DATA_DIR>/market_fetch_manifest.json）
 
 ### 4.4 采集策略与去重/审计（FillFetch）
 
-`ingestion/fill_fetch.py::FillFetch` 是成交采集的统一入口，`fetch_day` 单日流程：
+`ingestion/fill_fetch.py::FillFetch` 是成交采集的统一入口，`fetch_range_aggregated` 单日（start=end）/区间流程：
 
 ```
 拉取 → compute_data_hash → 双层去重 → validate_fill_data
@@ -288,6 +289,7 @@ regime.db            （旁路产出：<DATA_DIR>/market_fetch_manifest.json）
 | S5.5 Route Metrics | `ComputeRouteMetricsStage` | `fill_bdib` + `processed_fills` | `tca_route_summary` | 否 |
 | S6 Write Manifest | `WriteManifestStage` | ticker registry | `market_fetch_manifest.json` | 是 |
 | S7 Daily Metrics | `CalculateDailyMetricsStage` | `raw_bdib` + BBG bdh | `bdib_daily_summary` | 否 |
+| S7.5 Market Snapshot | `MarketSnapshotStage` | `raw_bdib` 当日 | `bdib_market_snapshot`、`bdib_volume_profile` | 否 |
 | S8 Regime Daily | `RegimeDailyFeaturesStage` | 指数/BDIB 聚合 | `daily_{vol,liquidity,trend}_regime` | 否 |
 | S9 Fill Tagger | `RegimeFillTaggerStage` | `processed_fills` × regime | `fill_regime_labels` | 否 |
 | S10 Attribution | `AttributionMetricsStage` | `processed_fills` + `raw_bdib` | `fill_attribution_metrics` | 否 |
@@ -304,7 +306,7 @@ regime.db            （旁路产出：<DATA_DIR>/market_fetch_manifest.json）
 
 1. **algo 分类**（`add_algo_column`）：`Broker × StrategyType` 匹配 `common/mapping.py` 的 vwap/twap/pov/close 四组映射（如 EQ-HSBC `VWAP.`、EQ-CLSA `VWAP_ADP`）；未命中 → `other`。
 2. **币种推导**（`add_currency_columns`）：`ccy_ticker = "USD"+ccy+" Curncy"`；USD → `USD Curncy`。
-3. **equ_ticker 生成**（`add_equity_ticker`）：`(Ticker + " " + Exchange + " Equity").strip()`；KRW ticker 自动 `zfill(6)`；`C1`（沪港通）→ 代码映射 `CH`；空 Ticker/Exchange → NULL + ERROR（`STRICT_MISSING_TICKER_VALIDATION=1` 时直接抛错阻止入库）。**EUR 复合 ticker** 走缓存优先四步：① 读 `eur_composite_ticker_cache` 全量 → ② 拆命中/未命中 → ③ 未命中查 Bloomberg `EU_COMPOSITE_TICKER`（每 chunk 100 个、独立线程 + `BBG_COMPOSITE_QUERY_TIMEOUT_SEC=45s` 超时、配额暂停短路）并回写缓存 → ④ 仍未命中保留原始拼接值（fallback）+ warning。
+3. **equ_ticker 生成**（`add_equity_ticker`）：`(Ticker + " " + Exchange + " Equity").strip()`；拼接前 Exchange 归一（`NaN/None/""` → 空串，其余 `strip().upper()`，**字面量 `"NA"`（荷兰）保留**）与 Ticker `strip()`，拼接后断言非空行必须是三段式（否则抛错）；KRW ticker 自动 `zfill(6)`；`C1`（沪港通）→ 代码映射 `CH`；空 Ticker/Exchange → NULL + ERROR（`STRICT_MISSING_TICKER_VALIDATION=1` 时直接抛错阻止入库）。**EUR 复合 ticker** 走缓存优先四步：① 读 `eur_composite_ticker_cache` 全量 → ② 拆命中/未命中 → ③ 未命中查 Bloomberg `EU_COMPOSITE_TICKER`（每 chunk 100 个、独立线程 + `BBG_COMPOSITE_QUERY_TIMEOUT_SEC=45s` 超时、配额暂停短路）并回写缓存 → ④ 仍未命中保留原始拼接值（fallback）+ warning。
 4. **10 秒钟时间戳**（`add_mkt_timestamp_columns`）：`exchange_exec_time` 解析后 floor 到 10s。
 5. **路由级时间戳**（`add_route_mkt_timestamp_columns`）：整秒取整。
 
@@ -514,6 +516,7 @@ S0 预检：`SchemaDriftGuard` 在管道启动前静态扫描 DDL 与代码写�
 
 - 版本记录在每库 `PRAGMA user_version`；期望值 `EXPECTED_VERSIONS = {raw_fills: 5, processed_fills: 1, raw_bdib: 2, processed_raw_bdib: 1, fill_bdib: 1, regime: 3}`。
 - 显式迁移链（forward-only，`storage/schema/migrations/`）：regime 主链 `v0→v3` + 子目录 `raw_fills/`（v0→v5）、`raw_bdib/`、`fill_bdib/`、`processed_fills/`、`processed_raw_bdib/`。`MigrationRunner` 校验 vN→vN+1 连续性，逐文件 `executescript` 并推进 user_version，原子性靠 SQL 文件内 `BEGIN/COMMIT` + admin 连接。
+- 子目录链的运维入口是 `python scripts/ops/migrate_schemas.py`：默认应用，`--check` 只读门禁（落后/超前/常量与链不一致→退出码 1），`--dry-run` 只读预览，`--db <key>` 限定库。**日更启动不自动应用迁移**——重建类迁移（如 `raw_fills v4→v5`）需要维护窗口；`EXPECTED_VERSIONS` 由 CI 用例与迁移链最大版本对齐（见 `docs/spec/016-raw-fills-v5-backfill.md` §4.7）。
 - 其余库走 `inline_ddl`（首次启动幂等建表/自动迁移，如 raw_fills 列类型升级 CREATE NEW + COPY + DROP + RENAME 单事务模式）。
 
 ### 7.3 关键表结构与索引（下游高频消费对象）
@@ -580,7 +583,7 @@ S0 预检：`SchemaDriftGuard` 在管道启动前静态扫描 DDL 与代码写�
 
 ### 9.3 日更编排（`scripts/daily_update.py`）
 
-调度：`--time` 默认 `10:00`，`schedule.every().day.at()` 循环；另有 `scripts/install_scheduler.py` 注册 Windows 计划任务（历史任务名保留）。三处默认时间必须一致（启动脚本/调度器/修复脚本）。
+调度：`--time` 默认 `07:00`，`schedule.every().day.at()` 循环；另有 `scripts/install_scheduler.py` 注册 Windows 计划任务（历史任务名保留）。三处默认时间必须一致（启动脚本/调度器/修复脚本）。
 
 `run_daily_pipeline` 步骤顺序（严格）：
 
@@ -665,7 +668,7 @@ Stage B  run_incremental（skip_bdib=False，全量阶段链 S2..S10）
 | 查询 | `raw_bdib` 查询必须带前导列（`equ_ticker` 或 `order_as_of_date`），否则全表扫描 |
 | 脏数据 | Bloomberg 偶发 `close IS NULL`，消费方需自行过滤 |
 | 衍生列 | `raw_bdib` 无 `vwap`/`log_chg_pct_10s`；需要时用内存计算或改读 `fill_bdib` |
-| 新鲜度 | 日更 10:00 后更新；freshness SLA WARN 1 / FAIL 2 交易日；通道可用性以 `access-guide` 运行时探测为准 |
+| 新鲜度 | 日更 07:00 后更新；freshness SLA WARN 1 / FAIL 2 交易日；通道可用性以 `access-guide` 运行时探测为准 |
 | 退役 | `processed_raw_bdib.db` 勿依赖 |
 
 ### 10.4 功能入口汇总（模块 × 入口）
@@ -694,7 +697,7 @@ Stage B  run_incremental（skip_bdib=False，全量阶段链 S2..S10）
 | S3 | `BDIB_QUERY_ENGINE` 开关声明+校验但无消费点，属「幽灵开关」 | 全仓无代码读取该值做分支 |
 | S4 | 采集并发保守（dates/tickers 均 =1），BDIB 全量回补吞吐受限 | `MAX_PARALLEL_DATES/TICKERS=1`（防 OOM 取值） |
 | S5 | 节假日判据为空常量，仅靠周末过滤 + `permanent_gap_dates` 人工登记 | `_is_trading_day` 的节假日集合为空 |
-| S6 | 交易前消费方缺少「一张表看全市场当日快照」的聚合视图（需自行扫 raw_bdib） | 无预计算快照表 |
+| S6 | ~~交易前消费方缺少「一张表看全市场当日快照」的聚合视图~~ **已解决**：S7.5 `MarketSnapshotStage` 写 `bdib_market_snapshot` / `bdib_volume_profile` | 见 `processing/market_snapshot.py` |
 
 ### 11.2 优化项（按优先级；每项含模块/入口/步骤/风险/验证）
 
@@ -710,7 +713,8 @@ Stage B  run_incremental（skip_bdib=False，全量阶段链 S2..S10）
 - 风险：新增 BBG 字段消耗配额（注意配额暂停联动）。
 - 验证：抽样新写日期两列非 NULL 率；与 Bloomberg 终端抽查比对。
 
-**P1-C：预计算「全市场当日快照」表（交易前聚合视图）**
+**P1-C：预计算「全市场当日快照」表（交易前聚合视图，已交付）**
+- 已交付：`processing/market_snapshot.py::MarketSnapshotStage`（S7.5）写 `bdib_market_snapshot` / `bdib_volume_profile`；以下为原始设计记录。
 - 模块/入口：新表落 `raw_bdib.db`（如 `bdib_market_snapshot`），生产入口建议挂在 S7 后（日更 Stage B 内），读侧走 `facade.market_data_read`。
 - 步骤：① 定义快照列（每 ticker：首末 bar 时间、当日 OHLC/VWAP、量额、缺口、与 ADV 比）；② S7 末尾增量写；③ DATA_ACCESS.md 表级建议补行；④ 下游 MarketView 由扫明细改读快照。
 - 风险：需新增 schema（走 inline DDL + 迁移链规范，user_version+1）。
@@ -752,62 +756,18 @@ P1-A（零代码、立刻可做）→ P1-B（小改 S5 传参）→ P1-C（新�
 
 ---
 
-## 13. 文档维护机制
+## 13. 文档版本史
 
-### 13.1 文档定位
-
-本文是整合层导览，**不是**任何代码事实的真相源。维护原则：真相源变化 → 本文在时效内同步 → 冲突时以真相源为准。修改本文前先核对 §13.2 清单中对应的真相源。
-
-> **副本同步提示（EMSXView 侧）**：真相源更新后，须将真相源全文（除其头部外）整体覆盖同步到本仓库副本 `docs/EMSXDataPipeline-TECHNICAL_GUIDE.md`，并更新该副本头部的「同步状态」行。本节 §13.2/§13.3 的每周核对与触发式更新在 EMSXDataPipeline 仓库执行；同步动作随其自然发生，无需在本仓库重复核对。
-
-### 13.2 每周例行更新（固定核对清单）
-
-**节奏**：每周第一个工作日执行一次全量核对（建议周一，可在仓库变更记录中按团队节奏调整）。核对 = 逐项比对「本文描述 ↔ 真相源当前值」，漂移即修。
-
-| 核对项 | 本文章节 | 真相源 | 核对方法 |
-|---|---|---|---|
-| 阶段链与默认开关语义 | §2.3 / §5.0 | `orchestration/core.py::create_daily_e2e_pipeline`、`__main__.py` | 读组装代码；跑 `--once` 看阶段日志 |
-| 配置常量/开关/阈值 | §3.2 | `DataPipeline/config.py`（含各常量注释） | diff 常量表；注意新增常量是否补入 |
-| 公开 API 符号 | §1.4 | `DataPipeline/__init__.py` | 比对导出清单 |
-| 库/表清单与关键索引 | §2.2 / §7.3 | `docs/DATABASE_MANUAL.md`、`storage/schema/`（EXPECTED_VERSIONS、migrations） | 比对迁移目录与 user_version 期望值 |
-| Runner 端点与行为 | §9.2 / 附录 B | `runner/app.py`、`runner/db_routes.py` | 比对路由表；`GET /status`、`/api/db/access-guide` 实测 |
-| 取数通道阈值 | §12 | `DataPipeline/access_guide.py` | 比对阈值常量 |
-| 衍生指标口径 | §5.4 / §5.10 | `fill_bdib_integrated.py`、`analysis/attribution/` | 比对列清单与公式 |
-| 守卫阈值 | §6.4 | `config.py` 守卫段 + `pipeline_guards/` | 比对默认值 |
-| 维护数据集清单 | §9.5 | `maintenance/registry.py` | 比对 7 项及策略 |
-| 日更步骤顺序 | §9.3 | `scripts/daily_update.py::run_daily_pipeline` | 比对步骤序列 |
-| 交易前优化项状态 | §11 | 对应入口代码 | 已落地的项移入正文并标注版本 |
-
-每周核对后在 §13.5 变更记录追加一行（即使无变化：`YYYY-MM-DD 周核对，无漂移`），保证核对连续性可审计。
-
-### 13.3 不定期更新：触发条件、判定标准与更新范围
-
-以下任一触发条件命中（判定标准全部以 git diff / 代码事实为准，不凭记忆），须在**1 个工作日内**更新本文对应章节：
-
-| # | 触发事件 | 判定标准（满足其一即触发） | 更新范围 |
-|---|---|---|---|
-| T1 | 阶段链变化 | `create_daily_e2e_pipeline` 注册序列变化；Stage 类增删/重命名；`--once` 默认语义变化 | §2.3、§5.0 及受影响小节 |
-| T2 | 配置契约变化 | `config.py` 新增/删除/改默认值的常量（尤其 `BDIB_EXCHANGE`、保留窗口、守卫阈值等影响不可逆决策者——须同时核对其 `[实测状态]` 注释） | §3.2、引用该值的章节 |
-| T3 | 存储契约变化 | `EXPECTED_VERSIONS` 升位；新表/新列/主键/索引变化；`DATABASE_MANUAL.md` 更新 | §2.2、§7；表级细节可只改引用不复制 |
-| T4 | 运行时接口变化 | Runner 端点增删/参数/返回结构变化；CLI 参数变化；端口变化 | §9、附录 B、§12 |
-| T5 | 采集策略变化 | Bloomberg 字段清单、去重键、fetch_log 状态机、安全日期规则、FX 降级链、白名单、配额机制变化 | §4 |
-| T6 | 护栏/守卫变化 | 新增守卫、阈值变化、熔断规则变化、校验策略矩阵变化 | §6 |
-| T7 | 跨仓契约变化 | 下游镜像同步（EMSXView `data_access`）要求的契约变化；公开 API 6 符号增删 | §1、§12 |
-| T8 | 事故修复引入新机制 | 变更记录中出现「守卫/兼容层/回填/口径修复」类条目（如量纲守卫、bloomberg_compat 的先例） | 对应机制章节 + §8 降级总表 |
-
-**更新范围最小化原则**：只改受影响章节与 §13.5 变更记录；不借机重写无关内容。若某变化同时使「真相源文档」需要改动（如 BUSINESS_FLOW、DATA_ACCESS），先改真相源再同步本文——本文不得与真相源产生第二份口径。
-
-### 13.4 更新流程与自检
-
-1. 定位触发项（T1–T8）→ 2. 读对应真相源确认新事实 → 3. 修改本文受影响章节 → 4. 文档头「文档版本」递增并注明对应项目版本 → 5. §13.5 追加变更记录（触发项编号 + 一句话）→ 6. 自检：占位符无机器路径、无敏感信息（凭证/密钥/用户名/内网拓扑）、代码标识符与真相源拼写一致、§13.2 清单相关行全部重核。
-
-### 13.5 变更记录
+本文是整合层导览，**不是**任何代码事实的真相源；与真相源冲突时以真相源为准。何时读、何时改、改哪份文档，统一由 `AGENTS.md` 的文档地图与 `docs/CONVENTIONS.md` §1.2 的写入时机表定义，本文不复述。
 
 | 日期 | 版本 | 触发 | 摘要 |
 |---|---|---|---|
 | 2026-10-20 | 1.0 | 首版 | 基于 v1.1.0 代码事实整理；覆盖端到端获取/处理/护栏/存储/运行时/交易前供给链路与优化路径 |
-| 2026-12-10 | 1.2 | T3/T7 | 盘中库契约升 `intraday-store-v3`：8 表、`bar_state` 与盘后 promote 边界；表结构见上游 `docs/DATABASE_MANUAL.md` §12 |
+| 2026-10-29 | 1.0 | 文档体系重构 | 维护机制（原 §13.1–§13.4 的每周核对清单与 T1–T8 触发项）移出，规则统一到 `AGENTS.md` 与 `docs/CONVENTIONS.md`；本表仅保留版本史 |
+| 2026-12-10 | 1.2 | T3/T7 | 盘中库契约升 `intraday-store-v3`：8 表、`bar_state` 与盘后 promote 边界；表结构见 `docs/DATABASE_MANUAL.md` §12 |
 | 2026-12-10 | 1.3 | T3/T5 | J1 原始载荷、J3 同源 `IntradayBarRequest` 与日更 promote 作业；默认关闭、小池灰度 |
+| 2026-12-10 | 1.4 | T3/T7 | J2 同日 BDIB 守卫仅对收盘作业放行、收盘缓冲 15 分钟；J2 落库即 final 并 UPSERT，次日 S5 复用 promote 保留 `source=intraday-j2`；空结果标 `ok-empty` |
+| 2026-12-11 | 1.5 | T3/T5 | J3 universe 泛化为运营库活跃订单/路由的全部 ticker（含 PW）；改用 `IntradayTickRequest` TRADE tick 聚合成 10 秒 bar（`IntradayBarRequest.interval` 只支持分钟），请求流水线化，`mkt_timestamp` 转交易所本地；显式池仍可覆盖，cap/等待上限可配；默认仍由 `EMSXVIEW_INTRADAY_LIVE_BARS` 开关控制，设计见 `docs/spec/019-j3-full-universe.md` |
 
 ---
 
@@ -853,14 +813,16 @@ P1-A（零代码、立刻可做）→ P1-B（小改 S5 传参）→ P1-C（新�
 
 ## 附录 C：仓库内深读文档导航
 
-> （EMSXView 副本注：以下路径均位于 EMSXDataPipeline 仓库内，外部 Agent 无源码访问权限时以本副本为准；有权限者按此导航深读。）
-
 | 文档 | 内容 |
 |---|---|
+| `AGENTS.md` | 文档地图、元规则、改动协议、取数入口（会话开始先读） |
+| `STATUS.md` | 批次进度、证据、下一步与已知未完成 |
 | `README.md` | 定位、快速开始、依赖、配置项、能力边界、免责声明 |
-| `AGENTS.md` | 下游取数纪律 + 仓库开发指引 + 变更记录（事故复盘高价值） |
-| `DataPipeline/BUSINESS_FLOW.md` | 阶段内部实现、字段语义、护栏细节、历史修复记录 |
-| `docs/DATABASE_MANUAL.md` | 10 库全部表/列/类型/关联 |
+| `docs/ARCHITECTURE.md` | 运行形态、模块表、依赖方向、库清单 |
+| `docs/CONVENTIONS.md` | 路径占位符、写入时机表、编码与量纲、机制性结论 |
+| `DataPipeline/BUSINESS_FLOW.md` | 阶段内部实现、字段语义、护栏细节（含 2026-07 历史修复记录） |
+| `docs/DATABASE_MANUAL.md` | 10 库 + 盘中库全部表/列/类型/关联 |
 | `docs/DATA_ACCESS.md` | 取数通道决策矩阵、批量导出、数据陷阱清单 |
-| `docs/spec/011-autostart-and-maintenance-sync.md` | 启动编排与维护同步设计 |
+| `docs/spec/011-autostart-and-maintenance-sync.md` | 启动编排与维护同步设计（已交付的设计基线） |
 | `docs/spec/adr/` | 架构决策记录（0014 死代码清理、0016 数据外置与只读拆分等） |
+| `docs/archive/` | 历史变更记录、已取代文档 |

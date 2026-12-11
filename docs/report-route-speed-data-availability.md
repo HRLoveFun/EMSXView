@@ -302,5 +302,5 @@ PY
 
 1. **基线持久化**：运营库新增 `route_speed_baselines`，首次采样建立基线后批量 upsert（30s 节流）；后端重启后首个 route-speed 请求自动恢复，不再把基线重置为新的首次采样。运营库不可用时回退进程内基线并在重启后清零。
 2. **Dev bps 告警降级**：`data_status.deviation` 新增 `ok | partial | missing`；只有 `ok`（区间起点=route 起点）才产出 `VWAP_DEVIATION`。`since_first_sample` 时保留 `Dev bps` 数值但置灰、不告警，避免「全 route 均价 vs 采样后 VWAP」的窗口错配误导。
-3. **PW 的 bar 覆盖**：PW 当前不在 `bars_10s_t0` 覆盖范围（20261211 的 617 只中没有 PW）。已在 [`specs/241-realtime-bar-channel/plan.md`](../specs/241-realtime-bar-channel/plan.md) 增加上游管道 handoff：把活跃 PW 标的纳入 J3 bar universe，并用 10s bar 量与网关 `VOLUME` 增量对账。本仓只读，不在本仓改管道。
+3. **PW 的 bar 覆盖**：已联动上游落地（PR #77/#78/#79）——J3 universe 改为运营库全部活跃订单/路由 ticker（含 PW），`IntradayTickRequest` TRADE 聚合 10 秒 bar，GMT 转交易所本地。生产重启后池 **639**、PW **15** 只、J3 10 秒行 **2,442/493 ticker**、未响应 0；下游 `IntradayStoreReader` 已读到 `ACP PW Equity` 10 秒 bar。ZAB 在无成交窗口可能为空（无成交，不是覆盖缺失）。上游设计见 `docs/spec/019-j3-full-universe.md`，本仓 handoff 验收口径见 [`specs/241-realtime-bar-channel/plan.md`](../specs/241-realtime-bar-channel/plan.md) §16。
 4. **历史 route 的 Vol Cap 回填**：仍不在本次范围；当前只覆盖实施后的新单/改单。
