@@ -36,17 +36,28 @@ ROUTE_SPEED_THRESHOLDS: dict[str, float] = {
     "min_elapsed_minutes": 1.0,
 }
 
-#: 视为“仍在执行”的路由状态。
-#: 注意：订阅缓存中的 status 是 EMSX 原始串（`_merge_route_update` 强制写原始值），
-#: 实盘观测到的活跃值有 QUEUED / WORKING / PARTFILL；PARTIAL / PARTFILLED 为历史
-#: 归一化写法，一并保留。ALLOCATED / CANCEL / FILLED / REJECTED 均视为终态。
-ACTIVE_STATUSES = frozenset(
+#: 终态路由状态：已分配/已取消/已成交/被拒等，不再纳入监控。
+#: 订阅缓存中的 status 是 EMSX 原始串（`_merge_route_update` 强制写原始值），
+#: 券商还会出现 `ROUTE-ERR` / `DONE` / `EXPIRED` 等写法，一并视为终态。
+TERMINAL_STATUSES = frozenset(
     {
-        "NEW", "QUEUED", "WORKING",
-        "PARTFILL", "PARTFILLED", "PARTIAL",
-        "PENDING_CANCEL", "CXLPEND", "CXL-PEND", "CXLRPRQ",
+        "ALLOCATED", "BUST", "CANCEL", "CANCELLED", "COMPLETED", "CORRECTED",
+        "DONE", "EXPIRED", "FILLED", "REJECTED", "ROUTE-ERR",
     }
 )
+
+
+def is_active_status(status: Any) -> bool:
+    """非终态且非空即视为活跃。
+
+    用「排除终态」而不是「白名单活跃态」：EMSX 的活跃写法很多
+    （SENT / A-SENT / OA-SENT / HOLD / CXLREQ / CXLREJ / CXLREP /
+    CXLRPRQ / CXLRPRJ / REPPEN / OMS-PEND 等），白名单会因写法差异漏路由。
+    未知状态按活跃处理（宁可多显示，不可漏监控）；状态为空则不显示。
+    """
+    text = str(status or "").strip().upper()
+    return bool(text) and text not in TERMINAL_STATUSES
+
 
 _SEVERITY_RANK = {"critical": 3, "warning": 2, "info": 1, "healthy": 0}
 

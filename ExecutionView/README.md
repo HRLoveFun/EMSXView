@@ -39,6 +39,37 @@ ExecutionView/                    # 仓库根级独立模块目录（npm workspa
 └── standalone/                   # 独立构建入口（index.html + main.tsx）
 ```
 
+## Views：Route Speed（232）
+
+Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全部活跃 VWAP 路由（不默认只看告警），按交易所分组、组内按严重度排序；组头显示路由数与告警数，可折叠。表格高度随行数自适应，超过视口上限时出现纵向/横向滚动条。模块级 5s 轮询（`useRouteSpeed`）保证切页签不丢基线；页面隐藏时 `useAutoRefresh` 跳过采样。
+
+数据来自 `GET /api/execution/route-speed`，后端只读订阅缓存（`intraday_quotes` / `mkt_vwap` / `get_cached_routes()`），**不触发 Bloomberg 连接、不等待 INIT_PAINT**。活跃判定用「排除终态」：`ALLOCATED` / `CANCEL` / `CANCELLED` / `FILLED` / `REJECTED` / `DONE` / `EXPIRED` / `BUST` / `CORRECTED` / `COMPLETED` / `ROUTE-ERR` 不纳入；其余非空状态（含 `WORKING` / `PARTFILL` / `QUEUED` / `SENT` / `HOLD` / `CXLREQ` 等及券商新增写法）都显示。已全成但状态尚未终结的路由不会被剩余量过滤掉。
+
+| 列 | 单位/精度 | 计算 | 不可得条件 |
+| --- | --- | --- | --- |
+| Order# / Route# | — | EMSX 订单序号 / 路由号 | — |
+| Ticker / Side / Broker / Algo / Status | — | 标的 / 买卖方向 / 券商 / 策略类型 / EMSX 原始状态 | 字段缺失显示空 |
+| Qty / Filled | shares / 千分位 | 路由数量 / 累计成交（缺失回落 `dayFill`） | 无 |
+| Fill% | 百分比 / 1 位 | Filled ÷ Qty × 100 | Qty ≤ 0 |
+| Elapsed | 分钟 / 1 位 | 当前时刻 − 路由起始（`routeCreateTime` 与 `strategyStartTime` 取较晚者） | 起始时间缺失或跨日 |
+| Speed | shares/min / 0 位 | 观测窗口内 Δfilled ÷ 观测分钟 | 无基线、观测窗口不足 |
+| Plan | shares/min / 0 位 | Qty ÷ 策略窗口时长（`strategyStartTime`→`strategyEndTime`） | 策略窗口缺失或 end ≤ start |
+| Speed× | 倍 / 2 位 | Speed ÷ Plan | Plan 不可得 |
+| Ahead pp | 百分点 / 1 位 | Fill% − 已过计划窗口占比 | 策略窗口或起始时间缺失 |
+| Ivl Fill% | 百分比 / 2 位 | 路由 Δfilled ÷ Ivl Vol | 无行情、行情过期、无基线、无区间量 |
+| Ivl Vol | shares / 千分位 | 当前累计市场量 − 基线累计市场量（实时订阅 `VOLUME`） | 无行情、行情过期、ΔVOL ≤ 0 |
+| Vol Cap | 百分比 / 2 位 | 路由 `strategyPartRate1`，缺失回落 `strategyPartRate2`，÷100 | 券商未推送 |
+| Cap× | 倍 / 2 位 | Ivl Fill% ÷ Vol Cap | Ivl Fill% 或 Vol Cap 不可得 |
+| Ivl VWAP | 价格 / 4 位 | (VWAPₙ·VOLₙ − VWAPᵦ·VOLᵦ) ÷ ΔVOL | 实时 `VWAP` 缺失（部分市场不推送） |
+| Avg Px | 价格 / 4 位 | 路由 `avgPrice`（缺失回落 `dayAvgPrice`） | 尚无成交 |
+| Dev bps | bps / 1 位 | 不利方向 (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4：BUY 买高为正、SELL 卖低为正 | Avg Px 或 Ivl VWAP 缺失 |
+| Flags | — | 规则码：`PARTICIPATION_OVER_CAP`、`FILL_SPEED_HIGH`、`FILL_AHEAD_OF_SCHEDULE`、`VWAP_DEVIATION`（悬停看证据） | 观测窗口未满 1 分钟时整体不评估 |
+| Data | — | 不可得原因清单；全部可得显示 `ok` | — |
+
+**基线口径**：路由起始前有行情样本时按起始时刻回查（`since_route_start`）；否则从首次采样起算（`since_first_sample`），此时 `Ivl Fill%` / `Speed` 只覆盖采样后的窗口，Data 列显式标注 `since first sample (partial window)`。进程重启后进程内样本与基线清零，不可得指标留空，不插值。
+
+**已知限制**：Bloomberg `VWAP` 覆盖 partial（见 [实时字段矩阵](../docs/report-marketview-live-fields.md)）；`strategyPartRate1/2` 仅部分券商推送；订阅无逐笔成交，速度是 `filled` 差分。完整的数据可得性与覆盖率实测见 [Route Speed 数据可得性报告](../docs/report-route-speed-data-availability.md)。
+
 ## Responsibilities（职责边界）
 
 **Owner（本模块拥有）**：ExecutionView 工作区的前端逻辑

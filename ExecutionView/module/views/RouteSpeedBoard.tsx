@@ -91,13 +91,31 @@ function Row({ row }: { row: RouteSpeedRow }) {
   );
 }
 
-const HEADERS: Array<[string, string]> = [
-  ['Order#', 'text-left'], ['Route#', 'text-left'], ['Ticker', 'text-left'], ['Side', 'text-left'],
-  ['Broker', 'text-left'], ['Algo', 'text-left'], ['Status', 'text-left'], ['Qty', 'text-right'],
-  ['Filled', 'text-right'], ['Fill%', 'text-right'], ['Elapsed', 'text-right'], ['Speed', 'text-right'],
-  ['Plan', 'text-right'], ['Speed×', 'text-right'], ['Ahead pp', 'text-right'], ['Ivl Fill%', 'text-right'],
-  ['Ivl Vol', 'text-right'], ['Vol Cap', 'text-right'], ['Cap×', 'text-right'], ['Ivl VWAP', 'text-right'],
-  ['Avg Px', 'text-right'], ['Dev bps', 'text-right'], ['Flags', 'text-left'], ['Data', 'text-left'],
+const HEADERS: Array<[string, string, string]> = [
+  ['Order#', 'text-left', 'EMSX order sequence'],
+  ['Route#', 'text-left', 'EMSX route id within the order'],
+  ['Ticker', 'text-left', 'Bloomberg security'],
+  ['Side', 'text-left', 'BUY / SELL'],
+  ['Broker', 'text-left', 'Route broker'],
+  ['Algo', 'text-left', 'Strategy type / algo family'],
+  ['Status', 'text-left', 'Raw EMSX route status'],
+  ['Qty', 'text-right', 'Route amount (shares)'],
+  ['Filled', 'text-right', 'Cumulative filled shares (dayFill fallback)'],
+  ['Fill%', 'text-right', 'Filled ÷ Qty'],
+  ['Elapsed', 'text-right', 'Minutes since route start (min)'],
+  ['Speed', 'text-right', 'Δfilled ÷ observed minutes (shares/min)'],
+  ['Plan', 'text-right', 'Qty ÷ strategy window (shares/min)'],
+  ['Speed×', 'text-right', 'Speed ÷ Plan'],
+  ['Ahead pp', 'text-right', 'Fill% − elapsed share of plan window (pp)'],
+  ['Ivl Fill%', 'text-right', 'Δfilled ÷ Ivl Vol'],
+  ['Ivl Vol', 'text-right', 'Δ cumulative market volume since baseline (shares)'],
+  ['Vol Cap', 'text-right', 'Strategy PartRate1/2 share of market volume'],
+  ['Cap×', 'text-right', 'Ivl Fill% ÷ Vol Cap'],
+  ['Ivl VWAP', 'text-right', 'Volume-weighted interval market VWAP'],
+  ['Avg Px', 'text-right', 'Route average fill price'],
+  ['Dev bps', 'text-right', 'Adverse (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4'],
+  ['Flags', 'text-left', 'Triggered rule codes (hover for evidence)'],
+  ['Data', 'text-left', 'Unavailable reasons; ok when all inputs present'],
 ];
 
 export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: RouteSpeedBoardProps) {
@@ -161,14 +179,15 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
 
       {/* 原生滚动容器：高度随路由数自适应，超过视口上限才出现双向滚动条。
           Radix ScrollArea 的 viewport 依赖确定高度，max-h 下不会滚动。 */}
-      <div className="max-h-[calc(100vh-300px)] overflow-auto overscroll-contain">
+      <div className="max-h-[calc(100vh-340px)] overflow-auto overscroll-contain">
         <table className="w-full min-w-max text-xs">
           <thead className="sticky top-0 z-10 border-b border-border bg-card">
             <tr>
               <th className="w-1 p-0" aria-label="Health" />
-              {HEADERS.map(([label, align]) => (
+              {HEADERS.map(([label, align, hint]) => (
                 <th
                   key={label}
+                  title={hint}
                   className={`px-2 py-1.5 ${align} text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap`}
                 >
                   {label}
@@ -230,12 +249,23 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
       </div>
 
       {snapshot && (
-        <div className="border-t border-border px-3 py-1.5 text-[10px] text-muted-foreground">
-          thresholds {snapshot.thresholds.version} · participation cap× ≥{' '}
-          {snapshot.thresholds.participation_warn_ratio} warn / {snapshot.thresholds.participation_critical_ratio} critical ·
-          speed× ≥ {snapshot.thresholds.speed_warn_ratio} / {snapshot.thresholds.speed_critical_ratio} ·
-          VWAP dev ≥ {snapshot.thresholds.vwap_dev_warn_bps} / {snapshot.thresholds.vwap_dev_critical_bps} bps
-          {' '}· Ivl Fill% = route fills ÷ interval market volume
+        <div className="space-y-0.5 border-t border-border px-3 py-1.5 text-[10px] text-muted-foreground">
+          <div>
+            Speed = Δfilled ÷ observed minutes (shares/min) · Plan = Qty ÷ strategy window · Speed× = Speed ÷ Plan ·
+            Ahead pp = Fill% − elapsed share of plan window
+          </div>
+          <div>
+            Ivl Fill% = Δfilled ÷ Ivl Vol · Ivl Vol = Δ cumulative market volume since baseline · Vol Cap = strategy
+            PartRate1/2 · Cap× = Ivl Fill% ÷ Vol Cap · Dev bps = adverse (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4
+          </div>
+          <div>
+            thresholds {snapshot.thresholds.version} · participation cap× ≥{' '}
+            {snapshot.thresholds.participation_warn_ratio} warn / {snapshot.thresholds.participation_critical_ratio}{' '}
+            critical · speed× ≥ {snapshot.thresholds.speed_warn_ratio} /{' '}
+            {snapshot.thresholds.speed_critical_ratio} · VWAP dev ≥{' '}
+            {snapshot.thresholds.vwap_dev_warn_bps} / {snapshot.thresholds.vwap_dev_critical_bps} bps · "since first
+            sample" rows only cover the post-sampling window
+          </div>
         </div>
       )}
     </div>

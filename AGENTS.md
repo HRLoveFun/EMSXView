@@ -58,6 +58,7 @@
 | specs/ | L3 | 057 伞计划与 DL 详情（逐特性计划交付后清理，git 历史可查） | 接某个 DL 时 | 开计划时新建、交付后清理 |
 | docs/report-cost-model-calibration.md | L3 | 成本模型未达标的诊断 | 用 DL-18/23 前 | 只追加 |
 | docs/report-marketview-live-fields.md | L3 | 实时字段可用性矩阵与复测 SOP | 换实时字段时 | 复测后追加 |
+| docs/report-route-speed-data-availability.md | L3 | Route Speed 各指标的实时来源、实测覆盖率、临时库复用与 raw_bdib 边界 | 改 Speed 口径或查数据为何不可得时 | 复测后追加 |
 | docs/textbook/ | L3 | TCA 方法论、协议教材与学术综述 | 需要理论依据或协议教学时 | 只追加 |
 | docs/archive/ | L3 | 被取代的旧文档与历史快照 | 追历史时 | 文档被取代时移入 |
 <!-- docmap:end -->

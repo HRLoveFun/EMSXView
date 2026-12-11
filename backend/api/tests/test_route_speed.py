@@ -470,6 +470,40 @@ def test_compute_snapshot_includes_raw_partfill_status():
     assert snapshot["routes"][0]["status"] == "PARTFILL"
 
 
+@pytest.mark.parametrize(
+    "status",
+    ["WORKING", "PARTFILL", "QUEUED", "SENT", "A-SENT", "OA-SENT",
+     "HOLD", "CXLREQ", "CXLREJ", "CXLREP", "CXLRPRQ", "CXLRPRJ",
+     "REPPEN", "OMS-PEND", "SOME-NEW-BROKER-STATUS"],
+)
+def test_active_statuses_are_not_missed(status):
+    """活跃写法（含券商新增/缩写）不能被白名单漏掉。"""
+    assert calc.is_active_status(status)
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["ALLOCATED", "CANCEL", "CANCELLED", "FILLED", "REJECTED", "DONE",
+     "EXPIRED", "BUST", "CORRECTED", "COMPLETED", "ROUTE-ERR", ""],
+)
+def test_terminal_or_empty_statuses_are_excluded(status):
+    assert not calc.is_active_status(status)
+
+
+def test_compute_snapshot_includes_sent_route():
+    """SENT 是常见活跃状态，之前不在白名单会被漏掉。"""
+    svc.reset_state()
+    at_10_30 = _utc(15, 30)
+    fake = FakeBloomberg(
+        [_route(status="SENT")],
+        {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30))},
+        {"AAPL US Equity": 100.0},
+    )
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    assert len(snapshot["routes"]) == 1
+    assert snapshot["routes"][0]["status"] == "SENT"
+
+
 def test_compute_snapshot_excludes_terminal_statuses():
     svc.reset_state()
     at_10_30 = _utc(15, 30)

@@ -92,8 +92,13 @@ export function dataStatusText(status: RouteSpeedDataStatus): string {
   if (status.quote === 'no_quote') reasons.push('no quote');
   if (status.quote === 'stale') reasons.push('stale quote');
   if (status.baseline === 'none') reasons.push('no baseline');
-  if (status.baseline === 'since_first_sample') reasons.push('since first sample');
+  // 首次采样起算时，区间量只覆盖采样后的窗口，不是完整执行区间；必须显式披露。
+  if (status.baseline === 'since_first_sample') reasons.push('since first sample (partial window)');
   if (status.window === 'warming_up') reasons.push('warming up');
+  // 有行情和基线却拿不到区间量，说明累计量字段缺失；与「无行情」区分。
+  if (status.quote === 'ok' && status.baseline !== 'none' && status.volume === 'missing') {
+    reasons.push('no interval volume');
+  }
   if (status.vwap === 'missing') reasons.push('no vwap');
   if (status.cap === 'missing') reasons.push('no cap');
   if (status.schedule === 'missing') reasons.push('no schedule');

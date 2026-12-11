@@ -1,0 +1,149 @@
+# Route Speed 实时数据可得性与覆盖率（232）
+
+> L3 | 权威：`Ivl Fill%` / `Ivl Vol` / `Vol Cap` / `Ivl VWAP` 的实时来源、实测覆盖率、临时库复用情况与 `raw_bdib` 边界 | 不权威：面板列口径（见 [`ExecutionView/README.md`](../ExecutionView/README.md) §Views）、管道实现（见 [`EMSXDataPipeline-TECHNICAL_GUIDE.md`](EMSXDataPipeline-TECHNICAL_GUIDE.md)）
+
+> **结论有效范围**：实测时刻与终端/环境绑定，行情通道恢复或切换后必须复测（§8）。本文只回答「数据从哪来、今天能不能拿到、拿不到时面板怎么披露」，不改面板公式。
+
+## 1. 结论摘要（2026-12-11 实测）
+
+1. **面板的「不猜数」行为已生效**：17 条活跃 VWAP 路由全部 `unavailable`，不可得字段均为 `null`，`Data` 列给出原因；没有任何插值或用 T-1 数据冒充当日实时值。
+2. **当前第一阻塞是行情通道，不是公式**：16:14 HKT 调 `/api/execution/route-speed`，`quote=no_quote` 17/17、`baseline=none` 17/17；16:34 HKT 调 `/api/market-state/snapshot`（同一批 ticker + `AAPL US Equity`）返回 `tickers: []`。运行配置 `.env` 为 `EMSXVIEW_GATEWAY_MODE=on`，而网关 `:8101` 未监听（`000`）；`on` 模式按设计不启动直连 mktdata 事件泵（[`data-domain.md`](spec/data-domain.md)「实时通道」），因此订阅缓存冻结/为空，`Ivl Vol` / `Ivl Fill%` / `Ivl VWAP` 全部不可得。这是通道恢复问题，不是端点或公式缺陷。
+3. **`Vol Cap` 覆盖率独立地低**：实时 17 条 VWAP 路由中 5 条有 `strategyPartRate2`（29.4%）；12/10 盘中库 `route_params_snapshot` 752 条路由中，`strategyPartRate1` 非空 10 条、`strategyPartRate2` 非空 78 条（任一非空 88/752 = 11.7%）。12/11 该表仅 4 行为空值。
+4. **`Plan` / `Speed×` / `Ahead pp` 当前普遍不可得**：实时 17/17 缺 `strategyStartTime` / `strategyEndTime`；12/10 `route_params_snapshot` 752 条中策略窗口字段均为空串。`Elapsed` 有 11/17 可由 `routeCreateTime` 得到。
+5. **`raw_bdib` 保持 T-1**：最新 `order_as_of_date=20261210`，当日 3,257,298 行；`bdib_daily_summary` 最新 `trade_date=20261210`。今日（20261211）无正式库数据。
+6. **盘中 bar 已存在但按写入日分片**：`intraday_20261211.db` 含 20261210 的 1,198,426 行（822 只）与 20261211 的 638,339 行（377 只）；`intraday_20261210.db` 含 20261210 的 253,763 行（240 只）。同一交易日的 bar 被拆到两个文件，ticker 交集为 0；按 `trade_date` 单文件读取的消费者会看到半天。
+7. **临时库存在重复与空转**：12/10 的成交在 `intraday_20261210.db` 与 `intraday_20261211.db` 之间有 93 个 `(OrderId, RouteId, FillId)` 重复键（来源 run 不同）；`intraday_raw_fills`（0 行）、`blotter_snapshots`（0 行）、`route_params_snapshot`（本仓无消费方）、`intraday_fills`（本仓无读取口）等表当前消费不足。
+
+## 2. 指标 → 数据源 → 覆盖率
+
+| 指标 | 数据源 | 采样方式 | 实测覆盖率 | 不可得原因 |
+| --- | --- | --- | --- | --- |
+| `Ivl Vol` | mktdata `VOLUME`（当日累计成交量） | 进程内逐票样本，5s 轮询；`EMSXVIEW_INTRADAY_STATE_ENABLED` 默认开启；网关 `on` 模式依赖 `:8101` | 16:14 HKT：0/17（网关未运行，订阅缓存无该批 ticker） | `no_quote` / `stale` / 无基线 / ΔVOL ≤ 0 |
+| `Ivl Fill%` | 路由 `filled` 增量 ÷ `Ivl Vol` | 同上 | 0/17（分母不可得） | 同 `Ivl Vol`；另需路由基线 |
+| `Ivl VWAP` | mktdata `VWAP`（累计 VWAP） | 同上；由累计值差分还原区间 VWAP | 0/17；字段矩阵历史实测 20/33 触及、8 个市场有真值（[实时字段记录](report-marketview-live-fields.md) §2） | 无 `VWAP`、`VWAP=0` 占位、行情过期 |
+| `Vol Cap` | 路由 `strategyPartRate1` / `strategyPartRate2` | EMSX 路由订阅字段，随路由更新 | 实时 5/17（29.4%，均为 `PartRate2`）；盘中库 12/10 88/752（11.7%） | 券商未推送 |
+| `Plan` / `Speed×` / `Ahead pp` | 路由 `strategyStartTime` / `strategyEndTime` + 数量 | 路由订阅字段 | 实时 0/17；盘中库 12/10 0/752 | 券商未推送或字段为空串 |
+| `Elapsed` | `routeCreateTime`（与 `strategyStartTime` 取较晚者） | 路由订阅字段 + 交易所时区 | 实时 11/17 | 起始时间缺失或跨日 |
+| 基线 | 进程内 6h 滚动样本 | 首次观测建基线；起始前有样本则回查 | 16:14 HKT：0/17 | 行情不可得；进程重启清零 |
+
+> 说明：`route-speed` 的 5s 采样是**进程内**的，不写在任何库；因此「重启后基线清零」是设计取舍，不是数据缺陷。页面隐藏时 `useAutoRefresh` 跳过采样，恢复可见时立即补一次。
+
+## 3. `raw_bdib` 能否提供实时区间成交量
+
+**不能按「当日实时」口径使用。** 事实与理由：
+
+1. `raw_bdib` 最新 `order_as_of_date=20261210`（实测 2026-12-11 16:20 HKT），20261210 有 3,257,298 行；**没有 20261211 的行**。
+2. `raw_bdib` 是 1 分钟 bar 的正式历史库，不是逐笔/秒级实时流；即使有当日行，也无法直接还原 5s 粒度的区间量。
+3. 唯一写入方是独立仓库 `EMSXDataPipeline`；本仓库以 `mode=ro` 只读（[`docs/spec/data-domain.md`](spec/data-domain.md)「Read-only access channel」）。在 EMSXView 里为实时量新增写入会直接破坏唯一写入方与读写分层。
+4. 让管道在盘中写 `raw_bdib` 会把「正式库 = T-1 日更」改成「正式库盘中可变」：与 100GB 单写者、索引/分区、盘后再跑重算的现有模型冲突，也会让排名/对外结论所依赖的「正式数据」失去稳定快照语义。
+5. 用 20261210 的数据填 20261211 的 `Ivl Vol` 属于「用 T-1 冒充当日实时」，直接违反本项的不猜数约束。
+
+**「不动 raw_bdib」的完整做法**：
+
+- 面板只读 `intraday_quotes` / `mkt_vwap` / `get_cached_routes()`，不新增库写入、不改 `raw_bdib` schema、不新增当日行；
+- `raw_bdib` 继续服务**已收盘**区间的量价（例如 `interval_series` 在盘中库缺数时的回落）与盘后 TCA；
+- 若未来要做真正的实时 bar，另立设计，读 `bars_10s_t0`（盘中库）而不是 `raw_bdib`，并单独解决跨文件、final 语义与新鲜度（§4）。
+
+## 4. 盘中 bar 通道：现状与大工程量判断
+
+`intraday_YYYYMMDD.db` 的 `bars_10s_t0` **确实在写**，但当前不具备「按交易日元数据可读」的条件：
+
+| 文件 | 交易日期 | 行数 | ticker 数 | 备注 |
+| --- | --- | ---: | ---: | --- |
+| `intraday_20261210.db` | 20261209 | 1,155,700 | — | 前一交易日 |
+| `intraday_20261210.db` | 20261210 | 253,763 | 240 | 亚洲时段 |
+| `intraday_20261211.db` | 20261210 | 1,198,426 | 822 | 美/欧时段，写入日已是 12/11 |
+| `intraday_20261211.db` | 20261211 | 638,339 | 377 | 当日亚洲时段 |
+
+- 同一交易日 `20261210` 的两部分 **ticker 交集为 0**：240 只亚洲标的在 12/10 文件，822 只美/欧标的在 12/11 文件。`IntradayStoreReader(trade_date)` 只打开一个文件，因此按 `trade_date=20261210` 读取会漏掉美/欧半天。
+- bar 仅 `bar_state='final'` 可用；10s 粒度 + final 语义与面板 5s 轮询不同步。
+- 若把 `Ivl Vol` 切到 bar 通道，需要同时设计：跨文件/滚动窗口解析、按 ticker+时间的索引前导列查询、final 前后状态、新鲜度/延迟披露、以及临时库到正式库的 promote 边界。这是**独立设计**，不夹带在 232 的修复里；232 继续使用订阅缓存样本，缺数时显式留空。
+
+## 5. 临时库复用与浪费评估
+
+### 5.1 消费方盘点（本仓库）
+
+| 表 | 本仓消费方 | 12/11 行数 | 判断 |
+| --- | --- | ---: | --- |
+| `bars_10s_t0` | `interval_series.py`（final 过滤，DL-30） | 1,836,765 | 已消费；存在跨文件半天问题 |
+| `intraday_order_snapshots` | `CostView/src/execution_brief.py` | 6 | 已消费；今日写入偏少 |
+| `order_intent` | `MarketView/routers/pretrade.py` | 0 | 已接线，今日空 |
+| `snapshot_t0` | `MarketView/routers/pretrade.py` 仅做存在性判断 | 1,199 | 值未消费 |
+| `intraday_fills` | 本仓无读取口 | 3,322 | 仅管道内部/promote 使用 |
+| `intraday_raw_fills` | `IntradayStoreReader.read_raw_fills()` 存在但无调用方 | 0 | v3 J1 载荷今日未写入 |
+| `route_params_snapshot` | 本仓无消费方 | 4 | 与实时 `Vol Cap` 最相关，但未接线 |
+| `blotter_snapshots` | 本仓无消费方 | 0 | 空转 |
+
+### 5.2 重复与浪费
+
+- **成交重复**：交易日期 `20261210` 的 `intraday_fills` 在 12/10 文件 914 行、12/11 文件 1,497 行；按 `(OrderId, RouteId, FillId)` 连接有 **93 个重复键**，两侧 `source_run_id` 不同（例如 `intraday-20261210T155720` 与 `intraday-20261210T160029`）。说明增量拉取窗口重叠，临时库未按业务键去重。
+- **bar 非重复、是拆分**：按 `(equ_ticker, order_as_of_date, mkt_timestamp)` 连接，12/10 与 12/11 文件的 20261210 行重复数为 **0**；问题是同一交易日被写入日分片到两个文件。
+- **空转**：`intraday_raw_fills`、`blotter_snapshots`、`route_params_snapshot` 在本仓无消费方；12/11 的 `intraday_order_snapshots` 只有 6 行（12/10 为 1,101 行），需要确认采集作业是否按预期运行。
+
+### 5.3 为什么成交与行情的实时写入影响不同
+
+| 维度 | 成交（fills） | 行情（bars） |
+| --- | --- | --- |
+| 产生方式 | 事件驱动，只在有成交时产生 | 连续时间序列，交易时段持续产生 |
+| 体量 | 数千行/日（12/10 两个文件合计约 2,400 行） | 百万行/日（12/10 合计约 145 万行 10s bar） |
+| 幂等性 | 可按 `(OrderId, RouteId, FillId)` 去重，重复可容忍 | 需按 `(ticker, timestamp, source)` 唯一，写入放大明显 |
+| 实时写入代价 | 低；下游 promote/正式入库再做双层哈希去重 | 高；会与唯一写入方、T-1 分区和索引维护冲突 |
+| 当前落点 | 盘中临时库（`intraday_fills` / v3 `intraday_raw_fills`） | 盘中临时库 `bars_10s_t0`；正式库仍 T-1 |
+| 面板消费 | 路由 `filled` 来自 EMSX 订阅，不读临时库 | `Ivl Vol` 来自 mktdata 订阅，不读临时库 |
+
+结论：成交可以「先写、后去重」，行情不宜在盘中写入正式库；面板的实时量应继续走订阅缓存，临时 bar 只作为已收盘/可接受 10s 延迟场景的候选通道。
+
+## 6. 待决事项（需用户裁决，本文不替用户定）
+
+1. **`Vol Cap` 覆盖率提升**：是否在下单时把 `strategyPartRate1/2` 持久化到执行侧（例如随 route plan / route params 快照），使新路由都有 cap？代价是新增写入路径与契约字段；收益是 `Cap×` 从当前 0–29% 提升到新单全覆盖。备选：要求券商配置、或维持现状并在面板显式 `no cap`。
+2. **临时库复用不足的收口**：优先做「按交易日跨文件读取 + 合并 final bar」还是「改成单文件按交易日落盘」？前者改动读侧，后者改动管道写侧；需与 `EMSXDataPipeline` 协同。成交重复是否在临时库层去重，也需定。
+3. **行情通道恢复方式**：`.env` 当前为 `EMSXVIEW_GATEWAY_MODE=on`，网关 `:8101` 未监听；`on` 模式不会自动回落直连（设计如此）。两条可选路径：①启动上游 `emsx-gateway`，②改 `off` 并重启后端（直连，文档给出的回滚窗口 ≤10s）。恢复后需按 §8 复测 `quote` / `VWAP` / `VOLUME` 覆盖率，再确认面板告警阈值是否需要按真实覆盖调整。本次不改运行配置、不重启服务。
+4. **盘中实时 bar 通道**：按 §4 另立设计，不在 232 内推进。
+
+## 7. 对面板口径的影响
+
+- 面板已按「不可得留空 + Data 列说明」实现；本次补充了 `since first sample (partial window)` 与 `no interval volume` 两个显式原因，避免把「首次采样后的局部窗口」误读为完整执行区间。
+- `Vol Cap` 与 `Plan` 的低覆盖不是公式问题；在数据补齐前，`Cap×` / `Speed×` / `Ahead pp` 会长期显示 `—` 并标注 `no cap` / `no schedule`，这是诚实口径。
+- 任何「用日累计参与率下界」的兜底只用于已经确定超 cap 的告警（`PARTICIPATION_OVER_CAP_LB`），不用于展示实时参与率。
+
+## 8. 复测方法与触发条件
+
+```bash
+# 1) 面板端点（只读，不触发连接）
+curl -s "http://127.0.0.1:3000/api/execution/route-speed?family=vwap&include_all=false"
+
+# 2) 行情通道是否存在这些标的
+curl -s "http://127.0.0.1:3000/api/market-state/snapshot?tickers=TLKM%20IJ%20Equity,AAPL%20US%20Equity"
+
+# 3) 正式库最新交易日（不要对 raw_bdib 做 count(*)，100GB 全表扫描）
+python -I - <<'PY'
+import sqlite3
+con = sqlite3.connect(r"file:D:\db\raw_bdib.db?mode=ro", uri=True)
+print(con.execute("select max(order_as_of_date) from raw_bdib").fetchone())
+con.close()
+PY
+
+# 4) 盘中库按交易日分布（文件路径按 ${EMSXVIEW_DATA_DIR}）
+python -I - <<'PY'
+import sqlite3
+p = r"D:\db\intraday\intraday_20261211.db"
+con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+print(con.execute(
+    "select order_as_of_date, source, bar_state, count(*) "
+    "from bars_10s_t0 group by 1,2,3 order by 1"
+).fetchall())
+con.close()
+PY
+```
+
+必须复测的触发条件：行情通道恢复/切换（网关或直连）、券商字段变更、盘中库文件命名或 promote 规则变更、交易时段变化（美股开盘 21:30 HKT / 欧股开盘 15:00 HKT）。
+
+## 9. 证据清单
+
+- 端点实测：2026-12-11 16:14 HKT，`summary={routes:17, evaluated:17, flagged:0, unavailable:17}`；`quote=no_quote` 17/17；`cap=route_part_rate2` 5/17；`schedule=missing` 17/17。
+- 市场状态实测：2026-12-11 16:34 HKT，同一批 ticker 返回 `tickers: []`。
+- 行情通道：`.env` 含 `EMSXVIEW_GATEWAY_MODE=on`；`curl :8101/health` 返回 `000`（未监听）；`on` 模式不启动直连 mktdata 泵。
+- 正式库：`raw_bdib` / `bdib_daily_summary` 最新均为 `20261210`；`raw_bdib` 20261210 计 3,257,298 行。
+- 盘中库：`intraday_20261211.db` 437.2 MB；`intraday_20261210.db` 4,578.1 MB；bar 分布见 §4。
+- 策略字段：12/10 `route_params_snapshot` 752 行，`PartRate1` 10、`PartRate2` 78、策略窗口非空 0；12/11 4 行且 cap/窗口为空。
+- 重复成交：20261210 在 12/10/12/11 两文件间 93 个 `(OrderId, RouteId, FillId)` 重复键。
