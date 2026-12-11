@@ -91,7 +91,9 @@
 
 > 非 DL 编号项，不占 DL 顺序。初版与后续修复已合并：232（初版端点/面板）、233（补 PARTFILL/QUEUED）、234（不再按剩余量过滤）、235（原生滚动容器/自适应高度）、236（按交易所分组/严重度排序）、237（明确区间填充率与分母）、238（移除 Last Fill% 列）。注意：这些子编号早于 R5 盘中库占用的 233–240，查提交用 `git log --oneline --grep "(23[2-8])"` 并结合 PR 标题区分。
 >
-> 状态（2026-12-11）：**面板与口径已完成**；活跃状态判定改为「排除终态」，补上 `SENT` / `A-SENT` / `OA-SENT` / `HOLD` / `CXLREQ` / `CXLREJ` / `CXLREP` / `CXLRPRQ` / `CXLRPRJ` / `REPPEN` / `OMS-PEND` 等写法，未识别状态按活跃处理，避免漏路由。`Ivl Fill%` / `Ivl Vol` / `Vol Cap` / `Ivl VWAP` 的实时覆盖率与 `raw_bdib` 边界已实测并登记在 [`docs/report-route-speed-data-availability.md`](../../docs/report-route-speed-data-availability.md)。当前实测 17 条活跃 VWAP 路由全部 `no_quote`（行情通道/订阅未供数），`Vol Cap` 实时 5/17、盘中库 88/752，策略窗口 0/752；这些不是公式缺陷，面板按「不可得留空 + Data 原因」披露。待决：Vol Cap 是否下单时持久化、临时库跨文件/去重收口、行情通道恢复方式、实时 bar 通道另立设计。
+> 状态（2026-12-11）：**面板与口径已完成**；活跃状态判定改为「排除终态」，补上 `SENT` / `A-SENT` / `OA-SENT` / `HOLD` / `CXLREQ` / `CXLREJ` / `CXLREP` / `CXLRPRQ` / `CXLRPRJ` / `REPPEN` / `OMS-PEND` 等写法，未识别状态按活跃处理，避免漏路由。`Ivl Fill%` / `Ivl Vol` / `Vol Cap` / `Ivl VWAP` 的实时覆盖率与 `raw_bdib` 边界已实测并登记在 [`docs/report-route-speed-data-availability.md`](../../docs/report-route-speed-data-availability.md)。
+>
+> **17:07 HKT 行情通道恢复**（启动上游 `emsx-gateway`，未改 `.env`、未重启后端）：15 条活跃 PW 路由 `quote=ok` 15/15、`Ivl Vol` 15/15、`Ivl Fill%` 15/15、`Ivl VWAP` 15/15；`Vol Cap`/`Plan` 仍 0/15（券商未推送），与恢复无关。恢复前 17 条 VWAP 路由全部 `no_quote` 的证据保留在报告 §1/§9，恢复后复测见 §10。待决调整为：Vol Cap 下单时持久化（实施中）、临时库跨文件/去重收口（实施中）、实时 bar 通道独立设计（实施中）。
 
 ## 审计整改（2026-10-25 全项目审计）
 

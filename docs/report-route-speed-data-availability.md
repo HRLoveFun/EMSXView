@@ -7,7 +7,7 @@
 ## 1. 结论摘要（2026-12-11 实测）
 
 1. **面板的「不猜数」行为已生效**：17 条活跃 VWAP 路由全部 `unavailable`，不可得字段均为 `null`，`Data` 列给出原因；没有任何插值或用 T-1 数据冒充当日实时值。
-2. **当前第一阻塞是行情通道，不是公式**：16:14 HKT 调 `/api/execution/route-speed`，`quote=no_quote` 17/17、`baseline=none` 17/17；16:34 HKT 调 `/api/market-state/snapshot`（同一批 ticker + `AAPL US Equity`）返回 `tickers: []`。运行配置 `.env` 为 `EMSXVIEW_GATEWAY_MODE=on`，而网关 `:8101` 未监听（`000`）；`on` 模式按设计不启动直连 mktdata 事件泵（[`data-domain.md`](spec/data-domain.md)「实时通道」），因此订阅缓存冻结/为空，`Ivl Vol` / `Ivl Fill%` / `Ivl VWAP` 全部不可得。这是通道恢复问题，不是端点或公式缺陷。
+2. **恢复前第一阻塞是行情通道，不是公式**：16:14 HKT 调 `/api/execution/route-speed`，`quote=no_quote` 17/17、`baseline=none` 17/17；16:34 HKT 调 `/api/market-state/snapshot`（同一批 ticker + `AAPL US Equity`）返回 `tickers: []`。运行配置 `.env` 为 `EMSXVIEW_GATEWAY_MODE=on`，而网关 `:8101` 未监听（`000`）；`on` 模式按设计不启动直连 mktdata 事件泵（[`data-domain.md`](spec/data-domain.md)「实时通道」），因此订阅缓存冻结/为空。**17:07 HKT 已启动网关并复测通过（见 §10）**：同一批路由 `quote=ok` 15/15、`Ivl Vol` 15/15、`Ivl VWAP` 15/15。
 3. **`Vol Cap` 覆盖率独立地低**：实时 17 条 VWAP 路由中 5 条有 `strategyPartRate2`（29.4%）；12/10 盘中库 `route_params_snapshot` 752 条路由中，`strategyPartRate1` 非空 10 条、`strategyPartRate2` 非空 78 条（任一非空 88/752 = 11.7%）。12/11 该表仅 4 行为空值。
 4. **`Plan` / `Speed×` / `Ahead pp` 当前普遍不可得**：实时 17/17 缺 `strategyStartTime` / `strategyEndTime`；12/10 `route_params_snapshot` 752 条中策略窗口字段均为空串。`Elapsed` 有 11/17 可由 `routeCreateTime` 得到。
 5. **`raw_bdib` 保持 T-1**：最新 `order_as_of_date=20261210`，当日 3,257,298 行；`bdib_daily_summary` 最新 `trade_date=20261210`。今日（20261211）无正式库数据。
@@ -97,7 +97,7 @@
 
 1. **`Vol Cap` 覆盖率提升**：是否在下单时把 `strategyPartRate1/2` 持久化到执行侧（例如随 route plan / route params 快照），使新路由都有 cap？代价是新增写入路径与契约字段；收益是 `Cap×` 从当前 0–29% 提升到新单全覆盖。备选：要求券商配置、或维持现状并在面板显式 `no cap`。
 2. **临时库复用不足的收口**：优先做「按交易日跨文件读取 + 合并 final bar」还是「改成单文件按交易日落盘」？前者改动读侧，后者改动管道写侧；需与 `EMSXDataPipeline` 协同。成交重复是否在临时库层去重，也需定。
-3. **行情通道恢复方式**：`.env` 当前为 `EMSXVIEW_GATEWAY_MODE=on`，网关 `:8101` 未监听；`on` 模式不会自动回落直连（设计如此）。两条可选路径：①启动上游 `emsx-gateway`，②改 `off` 并重启后端（直连，文档给出的回滚窗口 ≤10s）。恢复后需按 §8 复测 `quote` / `VWAP` / `VOLUME` 覆盖率，再确认面板告警阈值是否需要按真实覆盖调整。本次不改运行配置、不重启服务。
+3. **行情通道恢复方式**：已按路径①启动上游 `emsx-gateway`（17:07 HKT，`on` 模式自动重连），复测见 §10。若网关再次不可用，路径②仍作为回滚方案：改 `EMSXVIEW_GATEWAY_MODE=off` 并重启后端（直连，文档给出的回滚窗口 ≤10s）。恢复后每次按 §8 复测 `quote` / `VWAP` / `VOLUME` 覆盖率，再确认面板告警阈值是否需要按真实覆盖调整。
 4. **盘中实时 bar 通道**：按 §4 另立设计，不在 232 内推进。
 
 ## 7. 对面板口径的影响
@@ -147,3 +147,26 @@ PY
 - 盘中库：`intraday_20261211.db` 437.2 MB；`intraday_20261210.db` 4,578.1 MB；bar 分布见 §4。
 - 策略字段：12/10 `route_params_snapshot` 752 行，`PartRate1` 10、`PartRate2` 78、策略窗口非空 0；12/11 4 行且 cap/窗口为空。
 - 重复成交：20261210 在 12/10/12/11 两文件间 93 个 `(OrderId, RouteId, FillId)` 重复键。
+
+## 10. 2026-12-11 17:07 HKT 行情通道恢复复测
+
+**操作**：在 `C:\Users\hrchen\Documents\EMSXDataPipeline` 运行 `scripts/ops/gateway_restart.ps1`。日志显示 `no gateway listening on 8101; starting fresh` → `watchdog exit=0`；`GET :8101/api/gw/v1/health` 返回 `mktdata_session=up`、`connected=true`、`subscriptions=245`。
+
+**复测结果**（后端仍为 `on` 模式，网关恢复后自动重连；未改 `.env`、未重启后端）：
+
+| 检查 | 结果 |
+| --- | --- |
+| `/api/market-state/snapshot` | 路由标的（SP/PW）全部有 `last/bid/ask/volume`；15 秒内 `VOLUME` 增量 4–3,397，确认行情在跳 |
+| `/api/execution/route-speed?include_all=true` | 15 条活跃 PW 路由：`quote=ok` 15/15、`window=ok` 15/15、`baseline=since_first_sample` 15/15 |
+| `Ivl Vol` / `Ivl Fill%` / `Ivl VWAP` | 15/15、15/15、15/15（区间量 4–14,607；区间 VWAP 15.62–31,071.73） |
+| `Dev bps` | 1/15 有值（`ZAB PW` −12.24 bps，方向为有利，未触发告警）；其余 14 条 `QUEUED` 无成交均价 |
+| `Vol Cap` / `Plan` | 0/15、0/15（PW 路由券商未推送 `PartRate` 与策略窗口） |
+
+**口径确认**：
+
+- 区间量/VWAP 差分与参与率公式在真实盘口数据上产出预期值，`interval_volume > 0` 且 `interval_vwap` 落在当日价格区间附近。
+- 本次基线均为 `since_first_sample`（服务在网关恢复前已启动，且这批路由起始早于首个样本）；Data 列已显示 `since first sample (partial window)`，不冒充完整执行区间。
+- 恢复后 `quote` 全绿，证明 16:14 的 `no_quote` 是通道问题而非端点/公式问题。
+- `Vol Cap` 与 `Plan` 仍为 0/15，与 §2 的字段覆盖率结论一致；这两项要靠下单时持久化（§6 待决 1）解决，不是行情恢复能补的。
+
+**后续复测建议**：在 US 开盘（22:30 HKT）或欧股盘中再跑一次，确认跨市场 `VWAP` 覆盖与 `interval_vwap`；网关每日 06:50 例行重启后按 §8 重跑一次。
