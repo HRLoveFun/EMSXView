@@ -96,7 +96,7 @@
 ## 6. 待决事项（需用户裁决，本文不替用户定）
 
 1. **`Vol Cap` 覆盖率提升**：已按建议实施——下单/改单时把 `strategyParams` 原样载荷与保守提取的 `part_rate1/2`、`start/end_time` 写入运营库 `route_strategy_params`；route-speed 在券商实时字段缺失时兜底，并以 `persisted_part_rate1/2` 标注来源。券商实时值始终优先；识别不了的字段仍显式 `no cap` / `no schedule`。实现与限制见 §11。
-2. **临时库复用不足的收口**：优先做「按交易日跨文件读取 + 合并 final bar」还是「改成单文件按交易日落盘」？前者改动读侧，后者改动管道写侧；需与 `EMSXDataPipeline` 协同。成交重复是否在临时库层去重，也需定。
+2. **临时库复用不足的收口**：已按建议实施读侧方案——`IntradayStoreReader` 按交易日合并 D/D+1 文件、按业务键去重，并补齐各表消费方归属（§12）。管道写侧的「单文件按交易日落盘」不在本次范围；若后续采用，需与 `EMSXDataPipeline` 协同。
 3. **行情通道恢复方式**：已按路径①启动上游 `emsx-gateway`（17:07 HKT，`on` 模式自动重连），复测见 §10。若网关再次不可用，路径②仍作为回滚方案：改 `EMSXVIEW_GATEWAY_MODE=off` 并重启后端（直连，文档给出的回滚窗口 ≤10s）。恢复后每次按 §8 复测 `quote` / `VWAP` / `VOLUME` 覆盖率，再确认面板告警阈值是否需要按真实覆盖调整。
 4. **盘中实时 bar 通道**：按 §4 另立设计，不在 232 内推进。
 
@@ -216,3 +216,44 @@ PY
 - `pytest tests/test_strategy_param_extract.py`：字段名归一化、显式/通用 cap、窗口、禁用/空值、排除项、无 fieldName 不猜。
 - `pytest tests/test_route_speed.py`：快照 cap/窗口兜底、实时值优先、service 层 `persisted_params` 注入。
 - `pytest tests/test_route_strategy_params_repo.py`：`(order_id, route_id)` upsert 覆盖、按 order 读取。
+
+## 12. 盘中库跨文件读取与去重（已实施）
+
+### 12.1 读侧改动
+
+`data_access/storage/intraday_store_reader.py`：
+
+- `db_paths()` 同时返回 `intraday_D.db` 与 `intraday_D+1.db`；`available()` 任一存在即可用。
+- `_query()` 在存在的文件中执行同一 SQL 后合并结果；所有带交易日语义的读取都显式过滤：
+  - `bars_10s_t0` / `intraday_fills` / `intraday_raw_fills` → `order_as_of_date = trade_date`；
+  - `snapshot_t0` / `intraday_order_snapshots` → `trade_date = trade_date`；
+  - `order_intent` 无交易日期列，按 `(order_key, valid_from, export_ts)` 去重保留版本。
+- `dataset_status()` 跨文件统计：任一文件有该交易日的行即 `ok`；所有存在文件都有表但无该日行才是 `empty`。
+
+### 12.2 去重键
+
+| 表 | 去重键 | 保留 |
+| --- | --- | --- |
+| `bars_10s_t0` | `(equ_ticker, order_as_of_date, mkt_timestamp, source)` | `final` 优先，其次较晚 `as_of` / `watermark` |
+| `intraday_fills` | `(OrderId, RouteId, FillId, order_as_of_date)` | 最新 `ingested_at` |
+| `intraday_raw_fills` | `(OrderId, RouteId, FillId, order_as_of_date)` | 最新 `ingested_at` / `fetched_at` |
+| `snapshot_t0` | `(equ_ticker, trade_date)` | 最晚 `last_bar_time`，其次更大 `volume` |
+| `intraday_order_snapshots` | `(sequence, trade_date)` | 最新 `updated_at` / `collected_at` |
+| `order_intent` | `(order_key, valid_from, export_ts)` | 保留各版本，只去完全相同重复 |
+
+### 12.3 修复的影响
+
+- 同一交易日 D 的美/欧 bar 现在能通过 `IntradayStoreReader(D)` 读到（从 D+1 文件合并），不再「只看到亚洲半天」。
+- `read_bars_window` 新增 `order_as_of_date` 过滤，避免 D+1 文件里混入 D+1 同时段 bar。
+- `read_intraday_fills()` 新增，跨文件按 Fill 键去重；实测 93 个重复键会收敛为一条（保留较新 run）。
+- 读侧仍只读；管道写入方式未改，D/D+1 分片继续存在，但读侧已透明处理。
+- **真实数据复验（2026-12-11 17:35 HKT，`${DATA_DIR}=D:\db`）**：`IntradayStoreReader("20261210")` 现在列出 D/D+1 两个文件；`AAPL US Equity` 09:30–09:31 读到 **6 根 bar**（此前 D 文件单读为 0）；`read_intraday_fills()` 从 914+1,497=2,411 行收敛为 **2,318 个唯一 Fill 键**（去重 93 行，与 §5.2 一致）；`snapshot_t0` 合并后 **1,062 只**（240 亚洲 + 822 美/欧）。
+
+### 12.4 表归属
+
+已登记到 [`docs/spec/data-domain.md`](spec/data-domain.md)「盘中库读写归属与消费方」：明确 `intraday_raw_fills` / `blotter_snapshots` / `route_params_snapshot` / `intraday_fills` / `snapshot_t0` 当前在本仓无消费方或仅做存在性判断，避免后续重复接线；Route Speed 的 cap/窗口兜底使用执行侧 `route_strategy_params`，不依赖 `route_params_snapshot`。
+
+### 12.5 测试
+
+- `pytest tests/test_intraday_store_cross_file.py`：D/D+1 合并、交易日过滤、bar/fill/raw fill/snapshot/order snapshot 去重、`dataset_status` 跨文件、仅 D+1 文件可用。
+- `pytest tests/test_intraday_store_reader.py`：既有降级/契约/新鲜度行为保持不变。
