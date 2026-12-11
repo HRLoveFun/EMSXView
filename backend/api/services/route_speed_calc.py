@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone, tzinfo
 from typing import Any, Callable, Mapping, Optional
+from zoneinfo import ZoneInfo
 
+from data_access.common.exchange_tz import get_exchange_timezone
 from platform_data.contracts.algo_taxonomy import classify_algo
 
 #: 阈值版本（变更即升版；随响应下发）
@@ -137,18 +139,32 @@ def _hms_seconds(text: Any) -> Optional[int]:
     return hour * 3600 + minute * 60 + second
 
 
-def _at_seconds(now_local: datetime, seconds: int) -> datetime:
-    """在 ``now_local`` 当天拼出指定秒数的时刻（naive，交易所本地）。"""
-    return now_local.replace(
-        hour=seconds // 3600,
-        minute=(seconds % 3600) // 60,
-        second=seconds % 60,
-        microsecond=0,
-    )
+def _route_create_seconds(text: Any) -> Optional[int]:
+    """EMSX 路由创建时间 → 当日秒数。
+
+    实盘证据（2026-12-11，723 条路由）：``EMSX_ROUTE_CREATE_TIME`` 返回的是
+    **当日秒数**而不是 HHMMSS：``60617`` = 16:50:17（订单 createdAt 16:42:58
+    + 7m19s），``44113`` = 12:15:13（订单 12:07:37）。若按 HHMMSS 解析会把
+    16:50:17 读成 06:06:17，导致 Elapsed/Speed/Ahead 全错。
+
+    兼容旧调用：4 位仍按 HHMM；5/6 位且数值 ≥ 86400 时回退到 HHMMSS/HMMSS。
+    """
+    digits = re.sub(r"\D", "", str(text or ""))
+    if not digits:
+        return None
+    value = int(digits)
+    if len(digits) in (5, 6) and 0 <= value < 86_400:
+        return value
+    return _compact_seconds(digits)
 
 
-def _route_date_matches(route: Mapping[str, Any], now_local: datetime) -> bool:
-    """创建日期与当前交易所日期同日；日期缺失视为通过，非法日期视为不通过。"""
+def _coerce_utc(now: datetime) -> datetime:
+    """naive 按服务器本地时间解释；aware 统一转 UTC。"""
+    return now.astimezone(timezone.utc) if now.tzinfo else now.astimezone()
+
+
+def _route_date_matches(route: Mapping[str, Any], server_now: datetime) -> bool:
+    """创建日期与服务器本地日期同日；日期缺失视为通过，非法日期视为不通过。"""
     date_text = str(route.get("routeCreateDate") or "").strip()
     if not (len(date_text) == 8 and date_text.isdigit()):
         return True
@@ -156,12 +172,7 @@ def _route_date_matches(route: Mapping[str, Any], now_local: datetime) -> bool:
         created = datetime.strptime(date_text, "%Y%m%d").date()
     except ValueError:
         return False
-    return created == now_local.date()
-
-
-def _created_at(route: Mapping[str, Any], now_local: datetime) -> Optional[datetime]:
-    seconds = _compact_seconds(route.get("routeCreateTime"))
-    return _at_seconds(now_local, seconds) if seconds is not None else None
+    return created == server_now.date()
 
 
 def _strategy_text(route: Mapping[str, Any], live_key: str, persisted_key: str) -> str:
@@ -172,27 +183,98 @@ def _strategy_text(route: Mapping[str, Any], live_key: str, persisted_key: str) 
     return str(route.get(persisted_key) or "").strip()
 
 
-def _strategy_start_at(route: Mapping[str, Any], now_local: datetime) -> Optional[datetime]:
+def _route_created_epoch(
+    route: Mapping[str, Any], server_now: datetime, server_tz: tzinfo,
+) -> Optional[float]:
+    """``routeCreateDate`` + ``routeCreateTime``（服务器本地秒数）→ epoch。"""
+    seconds = _route_create_seconds(route.get("routeCreateTime"))
+    if seconds is None:
+        return None
+    date_text = str(route.get("routeCreateDate") or "").strip()
+    if len(date_text) == 8 and date_text.isdigit():
+        try:
+            date = datetime.strptime(date_text, "%Y%m%d").date()
+        except ValueError:
+            return None
+    else:
+        date = server_now.date()
+    moment = datetime(
+        date.year, date.month, date.day,
+        seconds // 3600, (seconds % 3600) // 60, seconds % 60,
+        tzinfo=server_tz,
+    )
+    return moment.timestamp()
+
+
+def _strategy_start_epoch(
+    route: Mapping[str, Any], server_now: datetime, server_tz: tzinfo,
+) -> Optional[float]:
+    """``strategyStartTime``（交易所本地 HH:MM）→ epoch；时区未知不猜。"""
     seconds = _hms_seconds(_strategy_text(route, "strategyStartTime", "_persisted_start_time"))
     if seconds is None:
         return None
-    candidate = _at_seconds(now_local, seconds)
-    return candidate if candidate <= now_local else None
-
-
-def parse_route_start(route: Mapping[str, Any], now_local: datetime) -> Optional[datetime]:
-    """路由起始时刻（交易所本地 naive）。
-
-    取 ``routeCreateTime`` 与 ``strategyStartTime`` 中较晚且不晚于当前时刻者；
-    创建日期与 ``now_local`` 不同日（跨日遗留路由）或时间格式非法 → None。
-    """
-    if not _route_date_matches(route, now_local):
+    tz_name = get_exchange_timezone(route.get("exchange") or "")
+    if not tz_name:
         return None
-    start = _created_at(route, now_local)
-    strategy = _strategy_start_at(route, now_local)
-    if strategy is not None and (start is None or strategy > start):
-        start = strategy
-    return start
+    try:
+        exchange_tz = ZoneInfo(tz_name)
+    except Exception:  # noqa: BLE001 - 缺 tzdata 时退化为无策略起始
+        return None
+    date_text = str(route.get("routeCreateDate") or "").strip()
+    if len(date_text) == 8 and date_text.isdigit():
+        try:
+            server_date = datetime.strptime(date_text, "%Y%m%d").date()
+        except ValueError:
+            server_date = server_now.date()
+    else:
+        server_date = server_now.date()
+    # 服务器本地日期 → 交易所日期（跨午夜时美股/欧股可能仍是前一交易日）。
+    exchange_date = datetime(
+        server_date.year, server_date.month, server_date.day, 12, 0, tzinfo=server_tz,
+    ).astimezone(exchange_tz).date()
+    moment = datetime(
+        exchange_date.year, exchange_date.month, exchange_date.day,
+        seconds // 3600, (seconds % 3600) // 60, seconds % 60,
+        tzinfo=exchange_tz,
+    )
+    return moment.timestamp()
+
+
+def parse_route_start_epoch(
+    route: Mapping[str, Any], now: datetime, *, server_tz: Optional[tzinfo] = None,
+) -> Optional[float]:
+    """路由起始 epoch；取 route 创建与策略开始中较晚且不晚于当前者。
+
+    - ``routeCreateTime`` 是**服务器本地**当日秒数（EMSX 实测）；
+    - ``strategyStartTime`` 是**交易所本地**时刻；
+    - 两者先各自换算成 epoch 再比较，避免混用两种时区。
+    """
+    now_utc = _coerce_utc(now)
+    server_tz = server_tz or now_utc.astimezone().tzinfo
+    server_now = now_utc.astimezone(server_tz)
+    if not _route_date_matches(route, server_now):
+        return None
+    now_epoch = now_utc.timestamp()
+    candidates: list[float] = []
+    for candidate in (
+        _route_created_epoch(route, server_now, server_tz),
+        _strategy_start_epoch(route, server_now, server_tz),
+    ):
+        if candidate is not None and candidate <= now_epoch:
+            candidates.append(candidate)
+    return max(candidates) if candidates else None
+
+
+def parse_route_start(
+    route: Mapping[str, Any], now: datetime, *, server_tz: Optional[tzinfo] = None,
+) -> Optional[datetime]:
+    """路由起始时刻（服务器本地 naive；保留给测试/调用方展示）。"""
+    now_utc = _coerce_utc(now)
+    epoch = parse_route_start_epoch(route, now_utc, server_tz=server_tz)
+    if epoch is None:
+        return None
+    tz = server_tz or now_utc.astimezone().tzinfo
+    return datetime.fromtimestamp(epoch, tz=tz).replace(tzinfo=None)
 
 
 def planned_minutes(route: Mapping[str, Any]) -> Optional[float]:
@@ -387,6 +469,14 @@ def build_route_speed_row(
     row.update({
         "route_elapsed_min": route_elapsed_min,
         "observed_min": observed_min,
+        # 基线透明化：让调用方看到区间实际从哪一刻、哪一累计量起算。
+        "baseline_at": (
+            datetime.fromtimestamp(baseline.epoch, tz=timezone.utc).isoformat()
+            if baseline is not None else None
+        ),
+        "baseline_volume": baseline.cum_volume if baseline is not None else None,
+        "baseline_vwap": baseline.cum_vwap if baseline is not None else None,
+        "baseline_filled": baseline.filled if baseline is not None else None,
         "interval_volume": interval.volume,
         "interval_vwap": interval.vwap,
         "vwap_dev_bps": _price_deviation(qty, row["side"], interval),

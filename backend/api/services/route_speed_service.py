@@ -15,11 +15,8 @@ from __future__ import annotations
 import logging
 import threading
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from typing import Any, Mapping, Optional
-from zoneinfo import ZoneInfo
-
-from data_access.common.exchange_tz import get_exchange_timezone
 
 from services import route_speed_calc as calc
 
@@ -112,31 +109,6 @@ def record_samples(bloomberg: Any, tickers: list[str], *, now_epoch: float,
 # ---------------------------------------------------------------------------
 # 基线
 # ---------------------------------------------------------------------------
-
-def _epoch_for_local(moment: Optional[datetime], exchange: str) -> Optional[float]:
-    """交易所本地 naive 时刻 → epoch；时区未知 → None（不猜）。"""
-    if moment is None:
-        return None
-    tz_name = get_exchange_timezone(exchange)
-    if not tz_name:
-        return None
-    try:
-        return moment.replace(tzinfo=ZoneInfo(tz_name)).timestamp()
-    except Exception:  # noqa: BLE001 - 缺 tzdata 时退化为无起始基线
-        logger.debug("route-speed: timezone unavailable for %r", exchange, exc_info=True)
-        return None
-
-
-def _exchange_now(route: Mapping[str, Any], now_utc: datetime) -> datetime:
-    """UTC 时刻 → 交易所本地 naive（跨时区交易日判定用）。"""
-    tz_name = get_exchange_timezone(route.get("exchange") or "")
-    if not tz_name:
-        return now_utc.astimezone().replace(tzinfo=None)
-    try:
-        return now_utc.astimezone(ZoneInfo(tz_name)).replace(tzinfo=None)
-    except Exception:  # noqa: BLE001 - 缺 tzdata 时沿用服务器本地时间
-        return now_utc.astimezone().replace(tzinfo=None)
-
 
 def _sample_at_or_before(samples: list[calc.QuoteSample],
                          start_epoch: float) -> Optional[calc.QuoteSample]:
@@ -234,6 +206,7 @@ def _route_key(route: Mapping[str, Any]) -> str:
 
 def _interval_for(route: Mapping[str, Any], statuses: dict[str, str],
                   now_epoch: float, now_utc: datetime,
+                  server_tz: Optional[tzinfo] = None,
                   ) -> tuple[calc.IntervalMarket, Optional[calc.Baseline],
                              Optional[float]]:
     """取该路由的区间市场/基线/观测分钟；不可得时显式标状态。"""
@@ -246,9 +219,8 @@ def _interval_for(route: Mapping[str, Any], statuses: dict[str, str],
         return calc.IntervalMarket(None, None, status if status != "ok" else "no_quote"), None, None
 
     current = samples[-1]
-    start = calc.parse_route_start(route, _exchange_now(route, now_utc))
+    start_epoch = calc.parse_route_start_epoch(route, now_utc, server_tz=server_tz)
     filled = calc.to_number(route.get("filled")) or 0.0
-    start_epoch = _epoch_for_local(start, route.get("exchange") or "")
     baseline = _baseline_for(_route_key(route), samples, start_epoch, current, filled, now_epoch)
     base_sample = calc.QuoteSample(baseline.epoch, baseline.cum_volume, baseline.cum_vwap)
     interval = calc.derive_interval_market(base_sample, current)
@@ -257,9 +229,9 @@ def _interval_for(route: Mapping[str, Any], statuses: dict[str, str],
 
 
 def _route_elapsed_min(route: Mapping[str, Any], now_utc: datetime,
-                       now_epoch: float) -> Optional[float]:
-    start = calc.parse_route_start(route, _exchange_now(route, now_utc))
-    start_epoch = _epoch_for_local(start, route.get("exchange") or "")
+                       now_epoch: float,
+                       server_tz: Optional[tzinfo] = None) -> Optional[float]:
+    start_epoch = calc.parse_route_start_epoch(route, now_utc, server_tz=server_tz)
     if start_epoch is None:
         return None
     return max(0.0, (now_epoch - start_epoch) / 60.0)
@@ -336,17 +308,20 @@ def _persisted_for_route(
 def _row_for_route(route: Mapping[str, Any], statuses: dict[str, str],
                    now_epoch: float, now_utc: datetime,
                    quotes: dict,
-                   persisted_params: Optional[Mapping[str, Mapping[str, Any]]] = None) -> dict:
+                   persisted_params: Optional[Mapping[str, Mapping[str, Any]]] = None,
+                   server_tz: Optional[tzinfo] = None) -> dict:
     """单条路由的完整指标行。"""
     route = _with_persisted_strategy(route, _persisted_for_route(route, persisted_params))
-    interval, baseline, observed_min = _interval_for(route, statuses, now_epoch, now_utc)
+    interval, baseline, observed_min = _interval_for(
+        route, statuses, now_epoch, now_utc, server_tz,
+    )
     ticker = route.get("ticker") or ""
     quote = quotes.get(ticker) or {}
     return calc.build_route_speed_row(
         route,
         interval=interval,
         baseline=baseline,
-        route_elapsed_min=_route_elapsed_min(route, now_utc, now_epoch),
+        route_elapsed_min=_route_elapsed_min(route, now_utc, now_epoch, server_tz),
         observed_min=observed_min,
         cum_volume=calc.to_number(quote.get("VOLUME")),
     )
@@ -370,7 +345,8 @@ def _snapshot_payload(rows: list[dict], active_count: int, family: str,
 def compute_snapshot(bloomberg: Any, *, family: str = "vwap", include_all: bool = False,
                      now: Optional[datetime] = None,
                      now_epoch: Optional[float] = None,
-                     persisted_params: Optional[Mapping[str, Mapping[str, Any]]] = None) -> dict:
+                     persisted_params: Optional[Mapping[str, Mapping[str, Any]]] = None,
+                     server_tz: Optional[tzinfo] = None) -> dict:
     """装配当前所有活跃路由的实时速度快照（只读，无副作用）。
 
     ``now`` 为带时区的 UTC 时刻（缺省取当前）；行情 ``updated_at`` 是服务器本地
@@ -389,7 +365,9 @@ def compute_snapshot(bloomberg: Any, *, family: str = "vwap", include_all: bool 
 
     quotes = _cache(bloomberg, "intraday_quotes", "_intraday_quotes")
     rows = [
-        _row_for_route(route, statuses, current_epoch, now_utc, quotes, persisted_params)
+        _row_for_route(
+            route, statuses, current_epoch, now_utc, quotes, persisted_params, server_tz,
+        )
         for route in active
     ]
     rows.sort(key=lambda row: (-_severity_rank(row), -(row.get("cap_ratio") or 0.0)))

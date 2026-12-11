@@ -56,6 +56,10 @@ export interface RouteSpeedRow {
   ahead_pp: number | null;
   route_elapsed_min: number | null;
   observed_min: number | null;
+  baseline_at: string | null;
+  baseline_volume: number | null;
+  baseline_vwap: number | null;
+  baseline_filled: number | null;
   interval_volume: number | null;
   interval_vwap: number | null;
   vwap_dev_bps: number | null;
