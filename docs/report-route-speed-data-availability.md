@@ -258,3 +258,48 @@ PY
 
 - `pytest tests/test_intraday_store_cross_file.py`：D/D+1 合并、交易日过滤、bar/fill/raw fill/snapshot/order snapshot 去重、`dataset_status` 跨文件、仅 D+1 文件可用。
 - `pytest tests/test_intraday_store_reader.py`：既有降级/契约/新鲜度行为保持不变。
+
+## 13. 路由时间解析修正与基线透明化（2026-12-11 复核）
+
+### 13.1 发现：`EMSX_ROUTE_CREATE_TIME` 是当日秒数，不是 HHMMSS
+
+以 `ZAB PW Equity`（order `5078653`，route `1`）为例：
+
+| 字段 | 原始值 | 旧解析 | 实际 |
+| --- | --- | --- | --- |
+| `routeCreateTime` | `60617` | `06:06:17` | **60,617 秒 = 16:50:17（服务器本地 HKT）** |
+| `routeLastUpdateTime` | `75584` | `07:55:84`（非法） | **75,584 秒 = 20:59:44**，与订单 `updatedAt=20:59:44` 完全一致 |
+| 订单 `createdAt` | — | — | `2026-12-11T16:42:58`（route 创建 +7m19s） |
+
+进一步核对当日 723 条路由：`44113` = 12:15:13（对应订单 `createdAt 12:07:37`）、`39017` = 10:50:17（订单 10:46:01）。**全部符合「当日秒数」**，旧 HHMMSS 解析系统性偏早约 7–11 小时。
+
+修正后：
+
+- `routeCreateTime` 按 **服务器本地当日秒数** 解析（4 位仍兼容 HHMM；≥86,400 的 5/6 位回退 HHMMSS）；
+- `routeCreateDate` 按服务器本地日期；
+- `strategyStartTime/EndTime` 仍按 **交易所本地** 时刻，先换算 epoch 再与 route 创建时刻比较；
+- ZAB 修正后 `Elapsed` 由 471.7 min 降为 **264.6 min**（21:14 HKT），与 `16:50:17 → 21:14:53` 一致。
+
+### 13.2 基线成交量：当前网关量正确，首次采样基线不是 route 起点
+
+- **当前累计量正确**：2026-12-11 21:05 HKT 后端 `day_fill/day_participation_lb` = 330,532，网关 `/quote` = 330,532；21:04:19 直连 Bloomberg 探针 `VOLUME` = 330,532。三者一致。
+- **首次采样基线 281,604 是 ~18:20 的累计量**（后端 18:12 重启后的首个样本），不是 16:50:17 的 route 起点量。因此 `Ivl Vol = 330,532 − 281,604 = 48,928` 覆盖的是 **18:20→21:05**，不是 route 的 **16:50→21:05**。
+- 这不是网关错误，也不是公式错误，而是**进程重启导致基线只能在首次采样时建立**。PW 不在 `bars_10s_t0` 覆盖范围内（20261211 的 617 只中没有 PW），也没有历史 quote 快照，无法在不猜数的前提下还原 16:50 的市场累计量。
+- 面板已用 `since_first_sample` 标注；本次新增 `baseline_at` / `baseline_volume` / `baseline_vwap` / `baseline_filled` 到 API，调用方可直接看到区间实际起点，避免把 18:20 的基线误读为 route 起点。
+
+### 13.3 对 ZAB 数值的影响
+
+- `Ivl Fill%` 20.46%、`Ivl Vol` 48,928、`Ivl VWAP` 31.7025 仍是 **18:20→21:05** 的区间值，内部计算精确；不是 route 全区间值。
+- `Avg Px` 31.6551 是 route 全生命周期累计均价；`Dev bps` +15.0 是「全 route 均价 vs 后 2h45m 市场 VWAP」，窗口不对齐的问题仍然存在。
+- `Vol Cap` / `Cap×` 仍为 null：券商未推送 `PartRate`，且该 route 无下单快照/盘中 `route_params_snapshot`。
+
+### 13.4 测试
+
+- `pytest tests/test_route_speed.py`：新增 `60617 = 16:50:17 HKT`、`75584` 秒数、6 位旧 HHMMSS 回退、跨时区策略时间等回归；全部通过。
+- 真实数据：`parse_route_start_epoch` 对 ZAB 返回 `2026-12-11 16:50:17+08:00`，`Elapsed` 264.6 min。
+
+### 13.5 仍待决策
+
+1. 是否持久化 route baseline（ops DB/Redis），避免进程重启后 `since_first_sample` 丢失 route 起点；本次只做透明化，未持久化。
+2. `since_first_sample` 时是否继续展示 `Ivl Fill%` / `Dev bps` 告警：窗口不对齐，建议降级或抑制告警（保留数值 + `baseline_at` 说明）。
+3. 历史 route 的 `Vol Cap` 是否回填；当前只覆盖新单/改单。

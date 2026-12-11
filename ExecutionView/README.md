@@ -51,7 +51,7 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 | Ticker / Side / Broker / Algo / Status | — | 标的 / 买卖方向 / 券商 / 策略类型 / EMSX 原始状态 | 字段缺失显示空 |
 | Qty / Filled | shares / 千分位 | 路由数量 / 累计成交（缺失回落 `dayFill`） | 无 |
 | Fill% | 百分比 / 1 位 | Filled ÷ Qty × 100 | Qty ≤ 0 |
-| Elapsed | 分钟 / 1 位 | 当前时刻 − 路由起始（`routeCreateTime` 与 `strategyStartTime` 取较晚者） | 起始时间缺失或跨日 |
+| Elapsed | 分钟 / 1 位 | 当前时刻 − 路由起始。`routeCreateTime` 是 EMSX **当日秒数（服务器本地）**，`strategyStartTime` 是交易所本地；两者换算 epoch 后取较晚者 | 起始时间缺失、跨日或时区未知（策略时间） |
 | Speed | shares/min / 0 位 | 观测窗口内 Δfilled ÷ 观测分钟 | 无基线、观测窗口不足 |
 | Plan | shares/min / 0 位 | Qty ÷ 策略窗口时长（`strategyStartTime`→`strategyEndTime`） | 策略窗口缺失或 end ≤ start |
 | Speed× | 倍 / 2 位 | Speed ÷ Plan | Plan 不可得 |
@@ -66,7 +66,7 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 | Flags | — | 规则码：`PARTICIPATION_OVER_CAP`、`FILL_SPEED_HIGH`、`FILL_AHEAD_OF_SCHEDULE`、`VWAP_DEVIATION`（悬停看证据） | 观测窗口未满 1 分钟时整体不评估 |
 | Data | — | 不可得原因清单；全部可得显示 `ok` | — |
 
-**基线口径**：路由起始前有行情样本时按起始时刻回查（`since_route_start`）；否则从首次采样起算（`since_first_sample`），此时 `Ivl Fill%` / `Speed` 只覆盖采样后的窗口，Data 列显式标注 `since first sample (partial window)`。进程重启后进程内样本与基线清零，不可得指标留空，不插值。
+**基线口径**：路由起始前有行情样本时按起始时刻回查（`since_route_start`）；否则从首次采样起算（`since_first_sample`），此时 `Ivl Fill%` / `Speed` 只覆盖采样后的窗口，Data 列显式标注 `since first sample (partial window)`。API 同时返回 `baseline_at`（ISO UTC）、`baseline_volume`、`baseline_vwap`、`baseline_filled`，可直接核对区间实际起点；`since_first_sample` 的 `baseline_at` 是**服务首次采样时刻，不是路由创建时刻**。进程重启后进程内样本与基线清零，不可得指标留空，不插值。
 
 **Vol Cap / 策略窗口来源**：券商实时值优先；实时字段缺失时，`/api/execution/route-speed` 读取下单/改单时持久化的 `strategyParams` 快照（运营库 `route_strategy_params`），按字段名保守提取 `Max % Volume` / `Rate1` / `AuctPartRate` / `StartTime` / `EndTime` 等。`data_status.cap` 会标为 `persisted_part_rate1/2`，不会伪装成实时字段；识别不了的字段保持 `no cap` / `no schedule`。
 

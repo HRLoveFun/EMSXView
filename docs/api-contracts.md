@@ -308,7 +308,7 @@ export function getAuthHeaders(): HeadersInit {
 |------|------|------|
 | GET | `/api/execution/route-speed?family=vwap&include_all=false` | 活跃路由的实时执行速度快照（232）：区间参与率 vs vol cap、成交速度/进度、成交均价 vs 区间 VWAP 偏离；`family` 取 `ALGO_FAMILIES`（默认 `vwap`），`include_all=true` 忽略族过滤 |
 
-响应 `data`：`{as_of, family, include_all, thresholds{version,...}, summary{routes,evaluated,flagged,critical,warning,unavailable}, routes[]}`。每条路由含 `interval_participation`、`cap_ratio`、`speed_ratio`、`ahead_pp`、`vwap_dev_bps`、`flags[]`、`data_status{baseline,quote,vwap,volume,cap,schedule,window}`；不可得指标为 `null`，原因在 `data_status` 中标注（不插值、不猜数）。只读：不触发 Bloomberg 连接、不等待 INIT_PAINT。
+响应 `data`：`{as_of, family, include_all, thresholds{version,...}, summary{routes,evaluated,flagged,critical,warning,unavailable}, routes[]}`。每条路由含 `route_elapsed_min`、`observed_min`、`baseline_at` / `baseline_volume` / `baseline_vwap` / `baseline_filled`、`interval_volume`、`interval_vwap`、`interval_participation`、`cap_ratio`、`speed_ratio`、`ahead_pp`、`vwap_dev_bps`、`flags[]`、`data_status{baseline,quote,vwap,volume,cap,schedule,window}`；`baseline_at` 是区间实际起点（ISO UTC，`since_first_sample` 时为首次采样时刻，不是路由创建时刻）。不可得指标为 `null`，原因在 `data_status` 中标注（不插值、不猜数）。只读：不触发 Bloomberg 连接、不等待 INIT_PAINT。
 
 ---
 

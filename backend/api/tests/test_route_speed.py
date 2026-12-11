@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -295,18 +296,40 @@ def test_since_first_sample_basis_is_exposed():
 # 路由起始时刻 / 计划时长
 # ---------------------------------------------------------------------------
 
-def test_parse_route_start_prefers_later_strategy_start():
-    start = calc.parse_route_start(
-        _route(strategyStartTime="10:15"),
-        datetime(2026, 12, 9, 10, 30),
+UTC = timezone.utc
+
+
+def test_route_create_time_is_seconds_since_midnight_hkt():
+    """实盘：60617 = 16:50:17 HKT，不是 HHMMSS 06:06:17。"""
+    route = _route(
+        exchange="PW",
+        routeCreateDate="20261211",
+        routeCreateTime="60617",
+        strategyStartTime="",
     )
-    assert start == datetime(2026, 12, 9, 10, 15)
+    now = datetime(2026, 12, 11, 13, 5, tzinfo=UTC)  # 21:05 HKT
+    start = calc.parse_route_start(route, now, server_tz=ZoneInfo("Asia/Hong_Kong"))
+    assert start == datetime(2026, 12, 11, 16, 50, 17)
+    epoch = calc.parse_route_start_epoch(route, now, server_tz=ZoneInfo("Asia/Hong_Kong"))
+    assert epoch == datetime(2026, 12, 11, 16, 50, 17, tzinfo=ZoneInfo("Asia/Hong_Kong")).timestamp()
+
+
+def test_parse_route_start_prefers_later_strategy_start():
+    # route 创建 10:00（服务器本地 UTC）；策略 10:15 US/Eastern = 15:15 UTC。
+    start = calc.parse_route_start(
+        _route(strategyStartTime="10:15", routeCreateTime="100000"),
+        datetime(2026, 12, 9, 16, 0, tzinfo=UTC),
+        server_tz=UTC,
+    )
+    assert start == datetime(2026, 12, 9, 15, 15)
 
 
 def test_parse_route_start_uses_create_time_when_strategy_start_is_earlier():
+    # 服务器本地=纽约：route 创建 10:05 EST 晚于策略 09:00 EST。
     start = calc.parse_route_start(
         _route(strategyStartTime="09:00", routeCreateTime="100500"),
-        datetime(2026, 12, 9, 10, 30),
+        datetime(2026, 12, 9, 16, 0, tzinfo=UTC),
+        server_tz=ZoneInfo("America/New_York"),
     )
     assert start == datetime(2026, 12, 9, 10, 5)
 
@@ -314,7 +337,8 @@ def test_parse_route_start_uses_create_time_when_strategy_start_is_earlier():
 def test_parse_route_start_cross_day_returns_none():
     start = calc.parse_route_start(
         _route(routeCreateDate="20261208"),
-        datetime(2026, 12, 9, 10, 30),
+        datetime(2026, 12, 9, 16, 0, tzinfo=UTC),
+        server_tz=UTC,
     )
     assert start is None
 
@@ -322,9 +346,20 @@ def test_parse_route_start_cross_day_returns_none():
 def test_parse_route_start_accepts_compact_hhmm():
     start = calc.parse_route_start(
         _route(routeCreateTime="0930", strategyStartTime=""),
-        datetime(2026, 12, 9, 10, 30),
+        datetime(2026, 12, 9, 16, 0, tzinfo=UTC),
+        server_tz=UTC,
     )
     assert start == datetime(2026, 12, 9, 9, 30)
+
+
+def test_parse_route_start_six_digit_legacy_hhmmss():
+    # 兼容旧测试/旧字段：≥86400 的 6 位按 HHMMSS。
+    start = calc.parse_route_start(
+        _route(routeCreateTime="100000", strategyStartTime=""),
+        datetime(2026, 12, 9, 16, 0, tzinfo=UTC),
+        server_tz=UTC,
+    )
+    assert start == datetime(2026, 12, 9, 10, 0)
 
 
 def test_planned_minutes():
@@ -378,7 +413,7 @@ def test_compute_snapshot_builds_interval_participation():
         {"AAPL US Equity": _quote(1_000_000, _updated(at_10))},
         {"AAPL US Equity": 100.0},
     )
-    svc.compute_snapshot(fake, now=at_10, now_epoch=at_10.timestamp())
+    svc.compute_snapshot(fake, now=at_10, now_epoch=at_10.timestamp(), server_tz=UTC)
 
     at_10_30 = _utc(15, 30)
     fake._routes = [_route(filled=2_000, dayFill=2_000)]
@@ -386,13 +421,16 @@ def test_compute_snapshot_builds_interval_participation():
     # 累计 VWAP 使增量 50,000 股的区间 VWAP 恰为 100.05：
     # (cum_vwap*1,050,000 - 100*1,000,000) / 50,000 = 100.05
     fake.mkt_vwap["AAPL US Equity"] = 105_002_500 / 1_050_000
-    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC)
 
     row = snapshot["routes"][0]
     assert row["interval_participation"] == pytest.approx(0.04)
     assert row["interval_vwap"] == pytest.approx(100.05)
     assert row["data_status"]["baseline"] == "since_route_start"
     assert row["data_status"]["window"] == "ok"
+    assert row["baseline_at"] == at_10.isoformat()
+    assert row["baseline_volume"] == 1_000_000
+    assert row["baseline_filled"] == 0
     assert row["severity"] == "healthy"
     assert snapshot["summary"]["evaluated"] == 1
 
@@ -406,7 +444,7 @@ def test_compute_snapshot_marks_stale_quote():
         {"AAPL US Equity": _quote(1_050_000, _updated(stale_at))},
         {"AAPL US Equity": 100.0},
     )
-    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC)
 
     row = snapshot["routes"][0]
     assert row["data_status"]["quote"] == "stale"
@@ -422,7 +460,7 @@ def test_compute_snapshot_excludes_non_vwap_by_default():
         {"AAPL US Equity": _quote(1_000_000, _updated(at_10_30))},
         {"AAPL US Equity": 100.0},
     )
-    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC)
     assert snapshot["routes"] == []
     assert snapshot["summary"]["routes"] == 0
 
@@ -437,6 +475,7 @@ def test_compute_snapshot_include_all_keeps_other_families():
     )
     snapshot = svc.compute_snapshot(
         fake, include_all=True, now=at_10_30, now_epoch=at_10_30.timestamp(),
+        server_tz=UTC,
     )
     assert len(snapshot["routes"]) == 1
     assert snapshot["routes"][0]["algo_family"] == "twap"
@@ -450,7 +489,7 @@ def test_compute_snapshot_first_observation_is_warming_up():
         {"AAPL US Equity": _quote(1_000_000, _updated(at_10))},
         {"AAPL US Equity": 100.0},
     )
-    snapshot = svc.compute_snapshot(fake, now=at_10, now_epoch=at_10.timestamp())
+    snapshot = svc.compute_snapshot(fake, now=at_10, now_epoch=at_10.timestamp(), server_tz=UTC)
     row = snapshot["routes"][0]
     assert row["data_status"]["window"] == "warming_up"
     assert row["flags"] == []
@@ -465,7 +504,7 @@ def test_compute_snapshot_includes_raw_partfill_status():
         {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30))},
         {"AAPL US Equity": 100.0},
     )
-    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC)
     assert len(snapshot["routes"]) == 1
     assert snapshot["routes"][0]["status"] == "PARTFILL"
 
@@ -499,7 +538,7 @@ def test_compute_snapshot_includes_sent_route():
         {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30))},
         {"AAPL US Equity": 100.0},
     )
-    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC)
     assert len(snapshot["routes"]) == 1
     assert snapshot["routes"][0]["status"] == "SENT"
 
@@ -515,7 +554,7 @@ def test_compute_snapshot_excludes_terminal_statuses():
         {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30))},
         {"AAPL US Equity": 100.0},
     )
-    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC)
     assert snapshot["routes"] == []
     assert snapshot["summary"]["routes"] == 0
 
@@ -529,7 +568,7 @@ def test_compute_snapshot_keeps_fully_filled_working_route():
         {"AAPL US Equity": _quote(1_050_000, _updated(at_10_30))},
         {"AAPL US Equity": 100.0},
     )
-    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp())
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC)
     assert len(snapshot["routes"]) == 1
     assert snapshot["routes"][0]["fill_pct"] == pytest.approx(100.0)
 
@@ -574,6 +613,7 @@ def test_compute_snapshot_uses_persisted_strategy_params():
         fake,
         now=at_10_30,
         now_epoch=at_10_30.timestamp(),
+        server_tz=UTC,
         persisted_params={
             "100.1": {
                 "part_rate1": 10.0,
