@@ -1,6 +1,8 @@
 # 241 — 盘中实时 bar 通道（独立设计）
 
-> L3 | 父计划：无（232 后续独立项）｜状态：**设计稿，P2 基线回填已局部实施（2026-12-14，未加开关/compare 阶段）**｜前置：232 的 Route Speed 面板与数据可得性实测（`docs/report-route-speed-data-availability.md`）
+> L3 | 父计划：无（232 后续独立项）｜状态：**设计稿，P2 基线回填已局部实施（2026-12-14）**｜前置：232 的 Route Speed 面板与数据可得性实测（`docs/report-route-speed-data-availability.md`）
+>
+> **2026-12-14 局部实施例外**：仅实现「订阅基线为 `since_first_sample` 时用 `bars_10s_t0` final bar 回填路由起点」；`ROUTE_SPEED_BAR_SOURCE` 取 `fallback`（默认）/`off`（回滚），未实现 `compare` 阶段与全量 bar 源切换；`ROUTE_SPEED_BAR_MAX_AGE_SECONDS` 默认 300s。原因：网关中断后 PW 面板 `Ivl Vol` 只覆盖 20 分钟局部窗口，用户要求修正。详见报告 §14。
 
 ## 1. 问题
 

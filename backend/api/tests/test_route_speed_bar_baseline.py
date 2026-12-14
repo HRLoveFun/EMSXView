@@ -6,6 +6,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -28,13 +29,30 @@ _WARSAW = ZoneInfo("Europe/Warsaw")
 class FakeReader:
     """只读 bar 替身：按 [start, end) 过滤 final bar。"""
 
-    def __init__(self, rows, available=True):
+    def __init__(
+        self, rows, available=True, *,
+        manifest_as_of="2026-12-14T15:29:00+00:00",
+        manifest_status="ok",
+        manifest=True,
+    ):
         self.rows = rows
         self._available = available
+        self._manifest_as_of = manifest_as_of
+        self._manifest_status = manifest_status
+        self._manifest = manifest
         self.calls = []
 
     def available(self):
         return self._available
+
+    def load_manifest(self):
+        if not self._manifest:
+            return None
+        return SimpleNamespace(datasets=[SimpleNamespace(
+            dataset="bars_10s_t0",
+            status=self._manifest_status,
+            as_of=self._manifest_as_of,
+        )])
 
     def read_bars_window(self, ticker, start, end):
         self.calls.append((ticker, start, end))
@@ -182,12 +200,72 @@ def test_value_missing_falls_back_to_close_weighted_vwap():
     assert result.bar_vwap == pytest.approx((10.0 * 1_000 + 12.0 * 3_000) / 4_000)
 
 
+def test_unpriced_bar_drops_vwap_but_keeps_volume():
+    reader = FakeReader([
+        _bar("11:00:00", 100),
+        _bar("12:00:10", 1_000, value=100_000, close=None),
+        _bar("12:00:20", 3_000, value=None, close=None),
+    ])
+    result = bars.build_bar_baseline(
+        ticker="ZAB PW Equity",
+        exchange="PW",
+        route_start_epoch=_warsaw_epoch(12),
+        now_utc=_now_utc(15, 30),
+        current=calc.QuoteSample(1.0, 10_000.0, 100.0),
+        reader_factory=lambda _date: reader,
+    )
+    assert result is not None
+    assert result.bar_volume == pytest.approx(4_000.0)
+    assert result.bar_vwap is None
+    assert result.cum_vwap is None
+
+
+def test_rejects_stale_bar_manifest():
+    """J3 管道停写后 manifest as_of 过期，不可回填（否则缺失成交被算进起点前）。"""
+    reader = FakeReader(
+        [
+            _bar("11:00:00", 100),
+            _bar("12:00:10", 1_000, value=100_000),
+        ],
+        manifest_as_of="2026-12-14T15:00:00+00:00",  # 距 now 30 分钟，超过默认 300s
+    )
+    result = bars.build_bar_baseline(
+        ticker="ZAB PW Equity",
+        exchange="PW",
+        route_start_epoch=_warsaw_epoch(12),
+        now_utc=_now_utc(15, 30),
+        current=calc.QuoteSample(1.0, 10_000.0, 100.0),
+        reader_factory=lambda _date: reader,
+    )
+    assert result is None
+
+
+def test_allows_route_starting_at_first_bar_of_day():
+    """开盘路由起点即当日首根 bar（无更早 bar）也允许回填。"""
+    reader = FakeReader([
+        _bar("09:30:00", 1_000, value=100_000),
+        _bar("15:00:00", 3_000, value=303_000),
+    ])
+    result = bars.build_bar_baseline(
+        ticker="ZAB PW Equity",
+        exchange="PW",
+        route_start_epoch=_warsaw_epoch(9, 30),
+        now_utc=_now_utc(15, 30),
+        current=calc.QuoteSample(1.0, 4_000.0, 100.75),
+        reader_factory=lambda _date: reader,
+    )
+    assert result is not None
+    assert result.bar_volume == pytest.approx(4_000.0)
+    assert result.cum_volume == pytest.approx(0.0)
+    assert result.cum_vwap is None
+
+
 class _FakeBloomberg:
-    def __init__(self, routes, quotes, vwap):
+    def __init__(self, routes, quotes, vwap, vwap_ts=None):
         self._routes = routes
         self.intraday_quotes = quotes
         self.mkt_vwap = vwap
-        self.mkt_vwap_ts = {}
+        self.mkt_vwap_ts = vwap_ts or {}
 
     def get_cached_routes(self):
         return list(self._routes)
@@ -302,3 +380,37 @@ def test_existing_route_start_baseline_is_not_overridden(monkeypatch):
     row = snapshot["routes"][0]
     assert row["data_status"]["baseline"] == "since_route_start"
     assert row["interval_volume"] == pytest.approx(5_000.0)
+
+
+def test_stale_vwap_skips_bar_backfill(monkeypatch):
+    """行情 stale_vwap 时 current.cum_vwap 已过期，不可回填并固化基线。"""
+    svc.reset_state()
+    start_epoch = datetime(2026, 12, 14, 12, 0, tzinfo=_UTC).timestamp()
+    svc.restore_baselines([{
+        "route_key": "500.1",
+        "epoch": start_epoch,
+        "cum_volume": 5_000.0,
+        "cum_vwap": 99.0,
+        "filled": 0.0,
+        "basis": "since_first_sample",
+    }], now_epoch=1.0)
+    now_utc = _now_utc(15, 20)
+    updated = now_utc.astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+    stale = _now_utc(15, 0).astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+    fake = _FakeBloomberg(
+        [_route()],
+        {"AAPL US Equity": {"VOLUME": 10_000.0, "updated_at": updated}},
+        {"AAPL US Equity": 100.0},
+        {"AAPL US Equity": stale},
+    )
+
+    def fail_builder(**_kwargs):
+        raise AssertionError("bar backfill should not run on stale_vwap")
+
+    monkeypatch.setattr(svc.route_speed_bars, "build_bar_baseline", fail_builder)
+    snapshot = svc.compute_snapshot(
+        fake, now=now_utc, now_epoch=now_utc.timestamp(), server_tz=_UTC,
+    )
+    row = snapshot["routes"][0]
+    assert row["data_status"]["vwap"] == "stale"
+    assert row["data_status"]["baseline"] == "since_first_sample"

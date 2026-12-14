@@ -376,6 +376,15 @@ from datetime import timezone  # noqa: E402
 
 from services import route_speed_service as svc  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def _disable_bar_backfill(monkeypatch):
+    """既有服务测试不读本机盘中库，避免环境相关的基线升级。"""
+    monkeypatch.setattr(
+        svc.route_speed_bars, "build_bar_baseline", lambda **_kwargs: None,
+    )
+
+
 _UTC = timezone.utc
 
 

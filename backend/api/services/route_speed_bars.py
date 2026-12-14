@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import math
 from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
@@ -27,6 +27,7 @@ from services import route_speed_calc as calc
 
 #: 与 bars_10s_t0 的 source 对齐；多 source 时不合并（241 §6）
 J3_BAR_SOURCES = frozenset({"intraday-bar-request-v1", "intraday-j3"})
+DEFAULT_BAR_MAX_AGE_SECONDS = 300.0
 
 
 @dataclass(frozen=True)
@@ -54,13 +55,48 @@ def _to_float(value: Any) -> Optional[float]:
     return number
 
 
+def _parse_iso_utc(value: Any) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _manifest_fresh(reader: Any, now_utc: datetime, max_age_seconds: float) -> bool:
+    """bars_10s_t0 数据集状态 ok 且 manifest as_of 足够新（防管道停写后回填）。"""
+    if max_age_seconds <= 0:
+        return False
+    try:
+        manifest = reader.load_manifest()
+    except Exception:  # noqa: BLE001 - manifest 不可读视为不新鲜
+        return False
+    if manifest is None:
+        return False
+    for entry in getattr(manifest, "datasets", None) or []:
+        if getattr(entry, "dataset", "") != "bars_10s_t0":
+            continue
+        if getattr(entry, "status", "") != "ok":
+            return False
+        as_of = _parse_iso_utc(getattr(entry, "as_of", ""))
+        if as_of is None:
+            return False
+        age = (now_utc - as_of).total_seconds()
+        return -60.0 <= age <= max_age_seconds
+    return False
+
+
 def _aggregate_bars(bars: list[dict[str, Any]]) -> tuple[float, Optional[float]]:
-    """Σvolume 与 Σvalue/Σvolume（缺 value 时按 close×volume 加权）。"""
+    """Σvolume 与区间 VWAP（优先 Σvalue；缺 value 用 close×volume）。
+
+    若个别 bar 同时缺 value 与 close，则 VWAP 分母无法与总成交量一致，
+    返回 volume + None（宁可无 VWAP，不给出错配权重）。
+    """
     volume = 0.0
-    value = 0.0
-    all_priced_by_value = True
-    priced_px = 0.0
-    priced_vol = 0.0
+    weighted_value = 0.0
+    priced_volume = 0.0
     for bar in bars:
         vol = max(0.0, _to_float(bar.get("volume")) or 0.0)
         if vol <= 0:
@@ -68,20 +104,18 @@ def _aggregate_bars(bars: list[dict[str, Any]]) -> tuple[float, Optional[float]]
         volume += vol
         val = _to_float(bar.get("value"))
         if val is not None and val > 0:
-            value += val
-        else:
-            all_priced_by_value = False
+            weighted_value += val
+            priced_volume += vol
+            continue
         close = _to_float(bar.get("close"))
         if close is not None and close > 0:
-            priced_px += close * vol
-            priced_vol += vol
+            weighted_value += close * vol
+            priced_volume += vol
     if volume <= 0:
         return 0.0, None
-    if all_priced_by_value and value > 0:
-        return volume, value / volume
-    if priced_vol > 0:
-        return volume, priced_px / priced_vol
-    return volume, None
+    if abs(priced_volume - volume) > 1e-9:
+        return volume, None
+    return volume, weighted_value / volume
 
 
 def build_bar_baseline(
@@ -92,10 +126,11 @@ def build_bar_baseline(
     now_utc: datetime,
     current: calc.QuoteSample,
     reader_factory: Optional[Callable[[str], Any]] = None,
+    max_age_seconds: Optional[float] = None,
 ) -> Optional[BarBaseline]:
     """由 ``[route_start, now]`` 的 final 10s bar 反推路由起点累计量/VWAP。
 
-    返回 None 表示不可回填（覆盖不足、无 bar、多 source 或数据不自洽）。
+    返回 None 表示不可回填（覆盖不足、无 bar、多 source、bar 不新鲜或数据不自洽）。
     """
     if not ticker or route_start_epoch is None or current.cum_volume is None:
         return None
@@ -118,19 +153,25 @@ def build_bar_baseline(
     if end_hms <= start_hms:
         return None
 
+    max_age = DEFAULT_BAR_MAX_AGE_SECONDS if max_age_seconds is None else max_age_seconds
     factory = reader_factory or IntradayStoreReader
     try:
         reader = factory(trade_date)
         if not reader.available():
             return None
-        # 必须确认路由起点之前已有本交易日 final bar（覆盖从更早开始），
-        # 否则无法区分「路由前无成交」与「采集未覆盖」，保守不猜。
-        if not reader.read_bars_window(ticker, "00:00:00", start_hms):
+        if not _manifest_fresh(reader, now_utc, max_age):
             return None
         bars = reader.read_bars_window(ticker, start_hms, end_hms)
+        if not bars:
+            return None
+        # 确认覆盖：路由起点前已有本交易日 final bar；或起点即当日首根 bar
+        # （开盘路由），否则无法区分「路由前无成交」与「采集未覆盖」。
+        earlier = reader.read_bars_window(ticker, "00:00:00", start_hms)
+        if not earlier:
+            first_hms = str(bars[0].get("mkt_timestamp") or "")[:8]
+            if first_hms != start_hms:
+                return None
     except Exception:  # noqa: BLE001 - 盘中库不可读不阻断面板
-        return None
-    if not bars:
         return None
     sources = {str(bar.get("source") or "") for bar in bars}
     if len(sources) != 1 or next(iter(sources)) not in J3_BAR_SOURCES:

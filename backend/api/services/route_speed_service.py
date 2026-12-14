@@ -18,6 +18,7 @@ from collections import deque
 from datetime import datetime, timezone, tzinfo
 from typing import Any, Mapping, Optional
 
+from config import settings
 from services import route_speed_bars
 from services import route_speed_calc as calc
 
@@ -367,13 +368,20 @@ def _interval_for(route: Mapping[str, Any], statuses: dict[str, str],
     start_epoch = calc.parse_route_start_epoch(route, now_utc, server_tz=server_tz)
     # 仅当订阅基线缺失且覆盖不到路由起点、或现有基线已是 since_first_sample 时，
     # 才尝试用 bar 回填；订阅能正常建立 since_route_start 时保持原路径不变。
+    # stale_volume / stale_vwap 时 current 含过期字段，回填后会被持久化固化，跳过。
     with _LOCK:
         existing_baseline = (_BASELINES.get(_route_key(route)) or {}).get("baseline")
-    need_backfill = start_epoch is not None and (
-        (existing_baseline is not None and existing_baseline.basis == "since_first_sample")
-        or (
-            existing_baseline is None
-            and _sample_at_or_before(samples, start_epoch) is None
+    bar_source = str(getattr(settings, "ROUTE_SPEED_BAR_SOURCE", "fallback") or "").strip().lower()
+    need_backfill = (
+        bar_source != "off"
+        and status not in ("stale_volume", "stale_vwap")
+        and start_epoch is not None
+        and (
+            (existing_baseline is not None and existing_baseline.basis == "since_first_sample")
+            or (
+                existing_baseline is None
+                and _sample_at_or_before(samples, start_epoch) is None
+            )
         )
     )
     if need_backfill:

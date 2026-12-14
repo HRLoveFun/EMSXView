@@ -317,10 +317,11 @@ PY
 
 ### 14.2 实现
 
-- 新增 `backend/api/services/route_speed_bars.py`：只读 `IntradayStoreReader.read_bars_window` 取 `[route_start, now]` 的 final bar，要求起点前已有本交易日 final bar（否则保守不回填）、单一 J3 source、`current.cum_volume ≥ Σbar.volume`；按 `Σvolume` 与 `Σvalue/Σvolume`（缺 value 用 close×volume）反推路由起点基线（`baseline_filled=0`），返回 `basis=since_route_start_bar`。
-- `route_speed_service._interval_for` 仅在现有基线为 `since_first_sample`（或订阅覆盖不到起点）时尝试回填；订阅能正常建立 `since_route_start` 时路径不变。回填成功后基线进入既有持久化 `route_speed_baselines`，重启后可恢复。
+- 新增 `backend/api/services/route_speed_bars.py`：只读 `IntradayStoreReader.read_bars_window` 取 `[route_start, now]` 的 final bar，要求 manifest `bars_10s_t0` 状态 `ok` 且 `as_of` 未过期（`ROUTE_SPEED_BAR_MAX_AGE_SECONDS`，默认 300s）、起点前已有本交易日 final bar（或起点即当日首根 bar）、单一 J3 source、`current.cum_volume ≥ Σbar.volume`；按 `Σvolume` 与 `Σvalue/Σvolume`（缺 value 用 close×volume；个别 bar 无 value 且无 close 时保留 volume、VWAP 留空）反推路由起点基线（`baseline_filled=0`），返回 `basis=since_route_start_bar`。
+- `route_speed_service._interval_for` 仅在现有基线为 `since_first_sample`（或订阅覆盖不到起点）且行情非 `stale_volume` / `stale_vwap` 时尝试回填；订阅能正常建立 `since_route_start` 时路径不变。回填成功后基线进入既有持久化 `route_speed_baselines`，重启后可恢复。
+- 配置/回滚：`ROUTE_SPEED_BAR_SOURCE`（`fallback` 默认 / `off` 关闭）与 `ROUTE_SPEED_BAR_MAX_AGE_SECONDS`；默认启用基线回填是相对 241 计划默认 `off` 的例外（2026-12-14 用户要求修正 PW `Ivl Vol`），仅做基线回填、不做全量 bar 源/compare；线上异常可设 `ROUTE_SPEED_BAR_SOURCE=off` 重启后端回滚。
 - `data_status.baseline` 新增 `since_route_start_bar`；`deviation` 因此可取 `ok`（区间起点=路由起点），`VWAP_DEVIATION` 恢复按完整区间评估。回填失败仍保留 `since_first_sample` 的 partial 披露。
-- 局限：跨交易所交易日、多 source、bar 覆盖不足或累计量不自洽时不回填；只影响基线为 `since_first_sample` 的路由，不改变正常订阅路径与盘后口径。
+- 局限：跨交易所交易日、多 source、bar 覆盖不足、manifest 过期或累计量不自洽时不回填；只影响基线为 `since_first_sample` 的路由，不改变正常订阅路径与盘后口径；bar 数据源全量切换（241 P1–P3 compare/fallback）仍未实施。
 
 ### 14.3 实测（2026-12-14 23:50 HKT，PW 15 条）
 
@@ -334,4 +335,4 @@ PY
 | PKO PW | 338,409 | 1,143,837 | 107.3630 | 0.00% |
 
 - 同一窗口内 `Σ J3 final bar.volume` 与订阅累计 `VOLUME` 差分逐票对账一致（差异仅来自采样/落盘时点与最后 10s bar）。
-- 测试：`pytest tests/test_route_speed_bar_baseline.py`（回填、覆盖不足、多 source、累计量不自洽、跨日、缺 value fallback、服务升级基线、不覆盖既有 `since_route_start`）与既有 `test_route_speed.py` 全部通过。
+- 测试：`pytest tests/test_route_speed_bar_baseline.py`（回填、覆盖不足、多 source、累计量不自洽、跨日、manifest 过期、开盘首根 bar、缺 value 混合口径、服务升级基线、stale_vwap 跳过、不覆盖既有 `since_route_start`）与既有 `test_route_speed.py` 全部通过（91 passed）。
