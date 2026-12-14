@@ -66,7 +66,12 @@ class RedisHandoffExchangeAdapter:
 
     def __init__(self, redis_url: str = "redis://localhost:6379/0") -> None:
         import redis
-        self._redis = redis.from_url(redis_url, decode_responses=False)
+        self._redis = redis.from_url(
+            redis_url,
+            decode_responses=False,
+            socket_connect_timeout=5,
+            socket_timeout=5,
+        )
 
     def describe(self) -> dict[str, str]:
         return {
@@ -152,6 +157,7 @@ class RedisHandoffExchangeAdapter:
             urgency=data.get("urgency"),
             route_ids=data.get("route_ids", []),
             strategy_params=data.get("strategy_params"),
+            candidate_trace_id=data.get("candidate_trace_id"),
         )
 
     def _deserialize_recommendation(self, data: dict[str, Any]) -> BrokerStrategyRecommendation:
@@ -335,7 +341,8 @@ class RedisHandoffExchangeAdapter:
         broker: str | None = None,
         limit: int = 20,
     ) -> list[BrokerStrategyRecommendation]:
-        raw_items = self._redis.lrange(self._KEY_CV_TO_EV, -limit * 10, -1)
+        # 列表由 ltrim 限制在 200 条内；全量扫描避免过滤后不足 limit。
+        raw_items = self._redis.lrange(self._KEY_CV_TO_EV, 0, -1)
         import json
         items: list[BrokerStrategyRecommendation] = []
         for raw in raw_items:

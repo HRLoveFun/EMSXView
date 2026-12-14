@@ -53,7 +53,13 @@ export function useOrdersStream({
   useEffect(() => {
     if (!client || !enabled) return;
     const unsub = client.on('order', applyDelta);
-    return unsub;
+    const unsubReset = client.onReset(() => {
+      storeRef.current.resetCursors();
+    });
+    return () => {
+      unsub();
+      unsubReset();
+    };
   }, [client, enabled, applyDelta]);
 
   return { orders, applyDelta, resetFromSnapshot };

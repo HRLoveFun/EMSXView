@@ -83,11 +83,10 @@ export function AppShell() {
   }, []);
 
   useEffect(() => {
-    if (!realtimeWsPath) return; // No module declared a WS path — skip
+    if (!realtimeWsPath || !isAuthenticated) return; // No module declared a WS path — skip
 
-    // 防护 (H3): WS 握手附加认证 token (浏览器 WebSocket 无法携带自定义 header)
+    // 防护 (H3): WS 握手在 token 存在时附加认证 token；本地 BYPASS_AUTH 可无 token 连接
     const token = getToken();
-    if (!token) return; // 未登录不建立实时连接
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const envUrl = import.meta.env.VITE_API_URL;
@@ -109,10 +108,11 @@ export function AppShell() {
     } else {
       wsBase = `${proto}//${window.location.host}`;
     }
-    const wsUrl = `${wsBase}${realtimeWsPath}?token=${encodeURIComponent(token)}`;
+    const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : '';
+    const wsUrl = `${wsBase}${realtimeWsPath}${tokenQuery}`;
     const client = createRealtimeClient({ url: wsUrl });
 
-    client.onStatus((s) => {
+    const unsubscribeStatus = client.onStatus((s) => {
       // 在回调（非渲染期）中同步 client 到 state，避免渲染期访问 ref
       setRealtimeClient(client);
       const isConnected = s === 'connected';
@@ -133,10 +133,13 @@ export function AppShell() {
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
+      unsubscribeStatus();
       client.disconnect();
       setRealtimeClient(null);
+      setStreamConnected(false);
+      setStreamEverConnected(false);
     };
-  }, [addToast, realtimeWsPath]);
+  }, [addToast, isAuthenticated, realtimeWsPath]);
 
   // ─── Module contribution — generic, not execution-specific ─────────────
   const [moduleContribution, setModuleContribution] = useState<ModuleContribution>({

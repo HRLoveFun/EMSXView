@@ -26,7 +26,8 @@ class Settings:
     # 行情/参考数据网关（013）：off=纯直连（现状）；shadow=双跑比对；on=以网关为准
     EMSXVIEW_GATEWAY_MODE: str = os.getenv("EMSXVIEW_GATEWAY_MODE", "off")
     EMSXVIEW_GATEWAY_URL: str = os.getenv("EMSXVIEW_GATEWAY_URL", "http://127.0.0.1:8101")
-    EMSXVIEW_GATEWAY_WS_URL: str = os.getenv("EMSXVIEW_GATEWAY_WS_URL", "ws://127.0.0.1:8101")
+    # 空 = 从 EMSXVIEW_GATEWAY_URL 派生（http→ws / https→wss）；跨机/反代时显式覆盖。
+    EMSXVIEW_GATEWAY_WS_URL: str = os.getenv("EMSXVIEW_GATEWAY_WS_URL", "")
     # shadow 模式比对结果落盘目录；空 = `<后端工作目录>/logs/gateway_shadow`
     EMSXVIEW_GATEWAY_SHADOW_DIR: str = os.getenv("EMSXVIEW_GATEWAY_SHADOW_DIR", "")
     # shadow 比对的固定对照标的（逗号分隔）：订单集没有 IJ/AU 时仍能按市场取证
@@ -56,7 +57,10 @@ class Settings:
     JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
 
     # CORS
-    ALLOWED_ORIGINS: List[str] = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:80").split(",")
+    ALLOWED_ORIGINS: List[str] = os.getenv(
+        "ALLOWED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:80",
+    ).split(",")
 
     # Trading
     ALLOWED_TRADERS: List[str] = os.getenv("ALLOWED_TRADERS", "").split(",")

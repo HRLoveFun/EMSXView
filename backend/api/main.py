@@ -342,7 +342,7 @@ async def lifespan(app: FastAPI):
     
     # Shutdown
     logger.info("Shutting down EMSXView Trading API...")
-    bloomberg_service.disconnect()
+    await bloomberg_service.disconnect_async()
     await dispose_engine()
 
 

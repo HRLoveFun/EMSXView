@@ -790,7 +790,9 @@ class MarketDataEnrichmentService:
         self._fx_last_refresh = None
         self._fx_refdata_pending = False
         self._crncy_refdata_pending = False
+        self._round_lot_refdata_pending = False
         self._crncy_queried_tickers = set()
+        self._round_lot_queried_tickers = set()
         self._ticker_currencies = {}
         self._gateway_last_heartbeat = None
         self._gateway_refdata_degraded = False
@@ -961,6 +963,8 @@ class MarketDataEnrichmentService:
         `_update_mktdata_subscriptions` 会认为它们都已订阅，重建后一个都不会补订。
         """
         self._connection.mktdata_connected = False
+        if hasattr(self._connection, "_refdata_service_available"):
+            self._connection._refdata_service_available = False
         if self._mktdata_subscribed_tickers:
             logger.warning(
                 "Mktdata session lost — 清空 %d 个已订阅标的，等待重连后重订",
@@ -1035,6 +1039,8 @@ class MarketDataEnrichmentService:
             except Exception:  # noqa: BLE001 - 旧会话已终止，停止失败无妨
                 pass
         conn.mktdata_connected = False
+        if hasattr(conn, "_refdata_service_available"):
+            conn._refdata_service_available = False
 
         session = None
         try:
@@ -1065,6 +1071,8 @@ class MarketDataEnrichmentService:
                     session.stop()
                 except Exception:  # noqa: BLE001
                     pass
+            if hasattr(conn, "_refdata_service_available"):
+                conn._refdata_service_available = False
             return None
 
     # ── Subscription management ────────────────────────────────────────
@@ -1123,24 +1131,23 @@ class MarketDataEnrichmentService:
         self._orders_symbols = symbols
         self._orders_symbol_exchange = pairs
 
-    def _send_refdata_request(self, sess, request, correlation_id, label: str) -> bool:
-        """发送 refdata 请求；correlationId 仍在途时视为「已发出」而非错误。
+    def _send_refdata_request(self, sess, request, correlation_id, label: str) -> tuple[bool, bool]:
+        """发送 refdata 请求，返回 `(在途, 本次发出)`。
 
-        背景：blpapi 对尚未完成响应的同一 correlationId 再次 sendRequest 会抛
-        ``DuplicateCorrelationIdException``。早期实现把该异常记为 WARNING 并在下一轮
-        重试，配合无节流自旋造成重复发送风暴（实测日志中 577 次 Duplicate）。
-        返回 True 表示请求已在途（本次发出 **或** 上次仍在途）——调用方应保持 pending；
-        返回 False 表示真正发送失败（未发出），调用方可不置 pending 以便下轮重试。
+        - `(True, True)`：本次 sendRequest 成功（调用方置 pending 并记录本次查询）；
+        - `(True, False)`：DuplicateCorrelationIdException，上次请求仍在途——
+          调用方保持 pending，但**不得**把本次新增 ticker 记为已查询；
+        - `(False, False)`：真正发送失败，调用方不置 pending，下轮可重试。
         """
         try:
             sess.sendRequest(request, correlationId=correlation_id)
-            return True
+            return True, True
         except blpapi.DuplicateCorrelationIdException:
             logger.debug("refdata 请求已在途，跳过重复发送: %s", label)
-            return True
+            return True, False
         except Exception as e:
             logger.warning(f"Failed to send {label} refdata request: {e}")
-            return False
+            return False, False
 
     def add_mktdata_tickers(
         self, tickers, *, now=None, priorities=None, pool_id=None,
@@ -1435,10 +1442,15 @@ class MarketDataEnrichmentService:
                 securities.appendValue(f"USD{ccy} Curncy")
             fields = req.getElement("fields")
             fields.appendValue("PX_LAST")
-            if self._send_refdata_request(sess, req, self._fx_refdata_cid, "FX"):
+            in_flight, sent_now = self._send_refdata_request(
+                sess, req, self._fx_refdata_cid, "FX"
+            )
+            if in_flight:
                 self._fx_refdata_pending = True
-                logger.info(f"Sent FX refdata request for {len(currencies)} currencies: {sorted(currencies)}")
-            self._fx_last_refresh = now
+                if sent_now:
+                    logger.info(f"Sent FX refdata request for {len(currencies)} currencies: {sorted(currencies)}")
+            if sent_now:
+                self._fx_last_refresh = now
         except Exception as e:
             logger.warning(f"Failed to send FX refdata request: {e}")
 
@@ -1565,10 +1577,15 @@ class MarketDataEnrichmentService:
                 securities.appendValue(t)
             fields = req.getElement("fields")
             fields.appendValue("CRNCY")
-            if self._send_refdata_request(sess, req, self._crncy_refdata_cid, "CRNCY"):
+            in_flight, sent_now = self._send_refdata_request(
+                sess, req, self._crncy_refdata_cid, "CRNCY"
+            )
+            if in_flight:
                 self._crncy_refdata_pending = True
-                logger.info(f"Sent CRNCY refdata request for {len(new_tickers)} tickers")
-            self._crncy_queried_tickers |= new_tickers
+                if sent_now:
+                    logger.info(f"Sent CRNCY refdata request for {len(new_tickers)} tickers")
+            if sent_now:
+                self._crncy_queried_tickers |= new_tickers
         except Exception as e:
             logger.warning(f"Failed to send CRNCY refdata request: {e}")
 
@@ -1642,13 +1659,18 @@ class MarketDataEnrichmentService:
                 securities.appendValue(t)
             fields = req.getElement("fields")
             fields.appendValue("PX_ROUND_LOT_SIZE")
-            if self._send_refdata_request(sess, req, self._round_lot_refdata_cid, "round lot"):
+            in_flight, sent_now = self._send_refdata_request(
+                sess, req, self._round_lot_refdata_cid, "round lot"
+            )
+            if in_flight:
                 self._round_lot_refdata_pending = True
-                logger.info(
-                    f"Sent PX_ROUND_LOT_SIZE refdata request for "
-                    f"{len(tickers_to_query)} tickers: {tickers_to_query[:5]}..."
-                )
-            self._round_lot_queried_tickers.update(tickers_to_query)
+                if sent_now:
+                    logger.info(
+                        f"Sent PX_ROUND_LOT_SIZE refdata request for "
+                        f"{len(tickers_to_query)} tickers: {tickers_to_query[:5]}..."
+                    )
+            if sent_now:
+                self._round_lot_queried_tickers.update(tickers_to_query)
         except Exception as e:
             logger.warning(f"Failed to send round lot refdata request: {e}")
 

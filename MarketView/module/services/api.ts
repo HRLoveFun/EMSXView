@@ -98,7 +98,10 @@ export function resolveMarketStateStreamUrl(
   const origin = base
     ? base.replace(/^http/, 'ws')
     : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`;
-  const query = marketStateWhitelistParams(tickers, poolId).toString();
+  const params = marketStateWhitelistParams(tickers, poolId);
+  const token = typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null;
+  if (token) params.set('token', token);
+  const query = params.toString();
   return `${origin}/ws/market-state${query ? `?${query}` : ''}`;
 }
 

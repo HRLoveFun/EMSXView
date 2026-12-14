@@ -34,7 +34,7 @@
 - **依赖**: 不依赖 core backend 与 Bloomberg 会话；core 侧**没有** `/api/marketview/*` 桥接，只能独立运行
 - **未启动的后果**: 前端 Market View 标签页**所有**数据面板返回 500（Vite 代理上游 `ECONNREFUSED`），日志另见 §Troubleshooting
 - **启停**: `emsxview.bat start|stop|restart|status` 与 `service-manager.ps1` 均已覆盖；桌面快捷方式（`scripts/deploy/launch-emsxview.ps1`）经 `service-manager.ps1 start-marketview` 复用同一实现（幂等），两条路径覆盖的服务集合一致；启动失败只告警，不阻断 backend/frontend
-- **生产容器**: `backend/docker-compose.yml` 与 `docker-compose.host.yml` 均包含 `marketview` 服务（镜像由 `MarketView/Dockerfile` 构建）。容器内监听 `MARKETVIEW_HOST=0.0.0.0`，bridge 模式仅把端口发布到 `127.0.0.1:<MARKETVIEW_PORT>`；Nginx 的 `location /api/marketview/` 直接转发到该服务（core 后端不挂载）。数据根以只读方式挂载到 `/data`（`EMSXVIEW_DATA_DIR`），导出收件箱挂载到 `/export-inbox`（`EMSXVIEW_EXPORT_INBOX_DIR`）。
+- **生产容器**: `backend/docker-compose.yml` 与 `docker-compose.host.yml` 均包含 `marketview` 服务（镜像由 `MarketView/Dockerfile` 构建）。容器内监听 `MARKETVIEW_HOST=0.0.0.0`，bridge 模式仅把端口发布到 `127.0.0.1:<MARKETVIEW_PORT>`；Nginx 的 `location /api/marketview/` 直接转发到该服务（core 后端不挂载）。数据根以只读方式挂载到 `/data`（`EMSXVIEW_DATA_DIR`）并同时提供给 backend 与 marketview，导出收件箱挂载到 `/export-inbox`（`EMSXVIEW_EXPORT_INBOX_DIR`）。
 
 ## Synchronized Startup Process
 
@@ -189,7 +189,7 @@ powershell -ExecutionPolicy Bypass -File "service-manager.ps1" start -Environmen
 | `EMSXVIEW_RUNNER_URL` | 数据管道 Runner 地址（代理目标） | `http://127.0.0.1:8100` |
 | `EMSXVIEW_GATEWAY_MODE` | 行情/参考数据通道：`off` 纯直连 / `shadow` 双跑比对 / `on` 以网关为准（`on` 故障时手动改回 `off` 重启回滚） | `off` |
 | `EMSXVIEW_GATEWAY_URL` | 上游网关 HTTP 基址（`emsx-gateway`） | `http://127.0.0.1:8101` |
-| `EMSXVIEW_GATEWAY_WS_URL` | 上游网关 WS 基址（跨机/反代时与 HTTP 分开配置） | `ws://127.0.0.1:8101` |
+| `EMSXVIEW_GATEWAY_WS_URL` | 上游网关 WS 基址；空 = 从 `EMSXVIEW_GATEWAY_URL` 派生（http→ws / https→wss），跨机/反代时显式覆盖 | 空 |
 | `EMSXVIEW_GATEWAY_SHADOW_DIR` | shadow 比对 JSONL 落盘目录 | 空（`<后端工作目录>/logs/gateway_shadow`） |
 | `TCA_EVAL_MAX_ROUTES` | 评估报告 / 券商分项得分单次最多路由数（默认 2000；长窗口可提高，避免「已截断」影响 D1/排名样本） | `2000` |
 

@@ -280,7 +280,7 @@ export function getAuthHeaders(): HeadersInit {
 | GET | `/api/marketview/snapshot?pool_id=&limit=&sort_by=` | 市场快照数据 |
 | GET | `/api/marketview/intraday-features?tickers=&bucket_minutes=` | 日内特征数据 |
 | GET | `/api/market-state/snapshot?tickers=&pool_id=` | 盘中市场状态快照；`pool_id` 由服务端展开整池白名单（整池不要用 tickers，避免超 8KB 握手行） |
-| WS | `/ws/market-state?tickers=&pool_id=` | 每 5 秒推送市场状态；白名单可为 `tickers` 或 `pool_id` |
+| WS | `/ws/market-state?tickers=&pool_id=&token=` | 每 5 秒推送市场状态；白名单可为 `tickers` 或 `pool_id`；与 REST 同源鉴权（`token` query，BYPASS_AUTH 时可省） |
 | POST | `/api/market-state/subscribe` | 注册池内额外 mktdata 订阅；请求 `tickers`（可选 `priorities`），响应含 `accepted/rejected/total_extra`、`session_filtered`、`subscription_truncated`（DL-31/218） |
 
 ### 5.9 Debug Router (`🔒`)
@@ -318,7 +318,10 @@ export function getAuthHeaders(): HeadersInit {
 
 ```
 ws://<host>:<API_PORT>/ws/orders        # 默认 ws://localhost:3000/ws/orders
+ws://<host>:<API_PORT>/ws/market-state  # 盘中市场状态推送（?token=... 鉴权）
 ```
+
+两条 WS 使用独立连接处理：`/ws/orders` 通过 `realtime_gw` 广播订单/路由增量；`/ws/market-state` 不注册进订单广播表，只发送 `market_state` 快照（避免未授权/行情客户端收到订单数据）。
 
 ### 协议
 

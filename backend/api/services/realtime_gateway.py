@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 # Ring-buffer size for cursor replay (keep last N events)
 _DEFAULT_BUFFER_SIZE = 2000
 
+# 单客户端发送超时：慢/半开连接不得无限拖住其他客户端广播。
+_SEND_TIMEOUT_SECONDS = 5.0
+
 
 class RealtimeGateway:
     """Connection registry + delta broadcaster + cursor replay buffer."""
@@ -89,15 +92,18 @@ class RealtimeGateway:
             self._cursor += 1
             event["cursor"] = self._cursor
             self._buffer.append((self._cursor, event))
+            connections = list(self._connections)
 
-        if not self._connections:
+        if not connections:
             return
 
         payload = json.dumps(event)
         dead: list[WebSocket] = []
-        for ws in self._connections:
+        for ws in connections:
             try:
-                await ws.send_text(payload)
+                await asyncio.wait_for(
+                    ws.send_text(payload), timeout=_SEND_TIMEOUT_SECONDS
+                )
             except Exception:
                 dead.append(ws)
         for ws in dead:
@@ -109,14 +115,17 @@ class RealtimeGateway:
 
     async def replay_since(self, ws: WebSocket, since_cursor: int) -> int:
         """Send all buffered events with cursor > since_cursor. Return count sent."""
+        async with self._lock:
+            snapshot = [
+                event for cursor, event in self._buffer if cursor > since_cursor
+            ]
         count = 0
-        for cursor, event in self._buffer:
-            if cursor > since_cursor:
-                try:
-                    await ws.send_text(json.dumps(event))
-                    count += 1
-                except Exception:
-                    break
+        for event in snapshot:
+            try:
+                await ws.send_text(json.dumps(event))
+                count += 1
+            except Exception:
+                break
         return count
 
     @property

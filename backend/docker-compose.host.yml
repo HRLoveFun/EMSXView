@@ -28,11 +28,15 @@ services:
       # mode has no bundled Redis service: point this at the host instance.
       - EMSXVIEW_HANDOFF_BACKEND=redis
       - EMSXVIEW_REDIS_URL=${EMSXVIEW_REDIS_URL:-redis://localhost:6379/0}
+      # 分析库只读数据根（与 MarketView 一致）：宿主路径由 .env 的 EMSXVIEW_DATA_DIR 指定
+      - EMSXVIEW_DATA_DIR=/data
       # DL-02/060：显式化运营库连接串兜底——未在 .env 覆盖时保持 PostgreSQL 默认，
       # 防止 db.py 新的 SQLite 默认解析把容器部署悄悄切到 SQLite（行为零变化）
       - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://emsx:emsx@postgres:5432/emsx}
     volumes:
       - ./logs:/app/logs
+      # 分析库只读挂载（宿主 EMSXVIEW_DATA_DIR → 容器 /data）
+      - ${EMSXVIEW_DATA_DIR:-/data}:/data:ro
       - /etc/localtime:/etc/localtime:ro
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]

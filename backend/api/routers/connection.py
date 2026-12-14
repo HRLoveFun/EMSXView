@@ -117,7 +117,7 @@ async def reconnect_bloomberg(
 ) -> ApiResponse:
     """Force reconnection to Bloomberg."""
     from fastapi import HTTPException
-    bloomberg.disconnect()
+    await asyncio.to_thread(bloomberg.disconnect)
     connected = await bloomberg.connect()
     if connected:
         return ApiResponse(success=True, message="Reconnected to Bloomberg")

@@ -16,10 +16,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
+from urllib.request import pathname2url
 
 from data_access.config import Config, intraday_db_path
 from platform_data.contracts import (
@@ -43,6 +45,9 @@ _DATE_COLUMNS: dict[str, str] = {
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+logger = logging.getLogger(__name__)
 
 
 def _dataset_status(entry: dict[str, Any]) -> IntradayDatasetStatus:
@@ -161,6 +166,9 @@ class IntradayStoreReader:
                 else:
                     count += conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             except sqlite3.Error:
+                logger.warning(
+                    "intraday reader status query failed: %s", path, exc_info=True
+                )
                 continue
             finally:
                 conn.close()
@@ -177,10 +185,11 @@ class IntradayStoreReader:
         if not target.exists():
             return None
         try:
-            conn = sqlite3.connect(
-                f"file:{target.as_posix()}?mode=ro", uri=True, timeout=2.0
-            )
+            # 与 data_access/storage/connection.py 一致：Windows 盘符/空格/中文/# 必须 URI 转义
+            uri = "file:" + pathname2url(str(target)) + "?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=2.0)
         except sqlite3.Error:
+            logger.warning("intraday reader open failed: %s", target, exc_info=True)
             return None
         conn.row_factory = sqlite3.Row
         return conn
@@ -210,6 +219,9 @@ class IntradayStoreReader:
             try:
                 rows.extend(dict(row) for row in conn.execute(sql, params))
             except sqlite3.Error:
+                logger.warning(
+                    "intraday reader query failed: %s (%s)", path, table, exc_info=True
+                )
                 continue
             finally:
                 conn.close()

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
@@ -18,9 +19,10 @@ from config import settings
 from deps import get_bloomberg_service, verify_token
 from schemas import ApiResponse
 from services import market_state_service as mss
-from services.realtime_gateway import realtime_gw
+from services.auth_service import authenticate as _authenticate
 
 router = APIRouter(tags=["MarketState"])
+logger = logging.getLogger("main")
 
 #: 单次请求/单条 WS 连接的 ticker 白名单上限（与 /subscribe 的 max_length 对齐）。
 #: 全量指数池最大 600（SXXP），SPX 为 503；上限必须覆盖最大池，否则前端整池订阅
@@ -174,20 +176,30 @@ async def ws_market_state(
     ws: WebSocket,
     tickers: str | None = Query(default=None, description=TICKERS_QUERY),
     pool_id: str | None = Query(default=None, description=POOL_QUERY),
+    token: str | None = Query(default=None, description="认证 token（BYPASS_AUTH 时可省略）"),
 ):
     """每 5 秒推送一次快照；开关关闭时推送 `enabled:false` 心跳。
 
     `tickers`/`pool_id` 与 REST 同义：连接期固定白名单（前端切换股票池时以新
     URL 重连），服务端按白名单裁剪推送内容并跳过无关标的的基线查询。白名单
     超限或池不可用时直接拒绝握手，不降级成「推送全部标的」。
+
+    鉴权与 REST 同源：先 accept 再校验 token，失败以 4401 关闭让客户端可观测；
+    该连接不注册进 order/route 广播网关，避免把订单数据推给行情客户端。
     """
+    await ws.accept()
+    try:
+        _authenticate(token)
+    except HTTPException:
+        logger.warning("MarketState WS 未认证连接被拒绝")
+        await ws.close(code=4401, reason="Unauthorized")
+        return
     try:
         # 池展开涉及 SQLite 读取，放到线程池，避免阻塞事件循环
         wanted = await asyncio.to_thread(resolve_tickers, tickers, pool_id)
     except HTTPException:
         await ws.close(code=1008)
         return
-    await realtime_gw.connect(ws)
     try:
         while True:
             if mss.intraday_state_enabled():
@@ -205,7 +217,6 @@ async def ws_market_state(
                 )
             await asyncio.sleep(max(0.05, float(settings.EMSXVIEW_MARKET_STATE_PUSH_INTERVAL)))
     except (WebSocketDisconnect, RuntimeError):
-        realtime_gw.disconnect(ws)
+        return
     except Exception:
-        realtime_gw.disconnect(ws)
         raise

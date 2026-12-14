@@ -261,6 +261,10 @@ class BloombergEMSXService:
         self._enrich.stop()
         self._conn.disconnect()
 
+    async def disconnect_async(self) -> None:
+        """事件循环内调用：同步 stop/断开移出主线程，避免阻塞事件循环。"""
+        await asyncio.to_thread(self.disconnect)
+
     def get_status(self):
         return self._conn.get_status()
 

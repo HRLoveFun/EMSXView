@@ -24,4 +24,14 @@ describe('resolveMarketStateStreamUrl', () => {
     expect(url).toContain('tickers=');
     expect(url).not.toContain('pool_id');
   });
+
+  it('appends token query when localStorage has emsx_token', () => {
+    localStorage.setItem('emsx_token', 'abc.def.ghi');
+    try {
+      const url = resolveMarketStateStreamUrl(['AAPL US Equity'], 'SPX');
+      expect(new URL(url).searchParams.get('token')).toBe('abc.def.ghi');
+    } finally {
+      localStorage.removeItem('emsx_token');
+    }
+  });
 });

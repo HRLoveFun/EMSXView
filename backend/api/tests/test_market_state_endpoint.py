@@ -162,3 +162,27 @@ async def test_gateway_broadcasts_market_state():
     assert payload["type"] == "market_state"
     assert payload["data"]["enabled"] is False
     assert isinstance(payload["cursor"], int)
+
+
+def test_market_state_ws_not_registered_in_order_gateway():
+    """行情 WS 不得注册进 order/route 广播表（否则会收到订单数据）。"""
+    from services.realtime_gateway import realtime_gw
+
+    client = _client()
+    with client:
+        with client.websocket_connect("/ws/market-state?tickers=MSFT%20US%20Equity") as ws:
+            message = ws.receive_json()
+            assert message["type"] == "market_state"
+            assert realtime_gw.client_count == 0
+
+
+def test_market_state_ws_rejects_missing_token_when_auth_required(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.setattr(settings, "BYPASS_AUTH", False)
+    client = _client()
+    with client:
+        with client.websocket_connect("/ws/market-state?tickers=MSFT%20US%20Equity") as ws:
+            with pytest.raises(WebSocketDisconnect) as exc_info:
+                ws.receive_json()
+    assert exc_info.value.code == 4401

@@ -53,7 +53,13 @@ export function useRoutesStream({
   useEffect(() => {
     if (!client || !enabled) return;
     const unsub = client.on('route', applyDelta);
-    return unsub;
+    const unsubReset = client.onReset(() => {
+      storeRef.current.resetCursors();
+    });
+    return () => {
+      unsub();
+      unsubReset();
+    };
   }, [client, enabled, applyDelta]);
 
   return { routes, applyDelta, resetFromSnapshot };

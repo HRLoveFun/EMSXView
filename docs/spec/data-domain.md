@@ -332,7 +332,7 @@ D+1），读适配器已按交易日期合并两个文件并按业务键去重�
 - 契约镜像：`platform_data/contracts/gateway_schema.json`（上游 schema 逐字节镜像）+ `gateway_contracts.py`（Python 投影），由 `backend/api/tests/test_gateway_contract_mirror.py` 锁定；
 - 影子比对：`EMSXVIEW_GATEWAY_MODE=shadow` 时 `MarketDataEnrichmentService` 启守护线程，每 30s 把直连采样集合镜像订阅到网关（`/quote` 只读订阅缓存，不镜像订阅会全是缺值），逐字段比对后按天写 `<EMSXVIEW_GATEWAY_SHADOW_DIR>/gateway_shadow_YYYYMMDD.jsonl`（默认 `<后端工作目录>/logs/gateway_shadow`）；网关重启后 `_meta.subscribed=false` 或 `/quote` 返回 2004 视为订阅账本已空，清空本地订阅记忆并在下一轮重订；`python -m services.gateway_shadow <jsonl...>` 出一致率报表；
 - `on` 消费：`EMSXVIEW_GATEWAY_MODE=on` 时**不启动**直连 mktdata 事件泵（直连会话保留但不订阅），由 `services/gateway_mktdata.py::GatewayMktdataFeed` 在守护线程消费 WS——`snapshot`/`tick` 写五张缓存表、`status` 记 `dropped`、`heartbeat` 只刷新存活；断链指数退避 1s→30s，缓存冻结不清空，超过 60s 标记陈旧；订阅集合变化时重开 WS。FX/CRNCY/整手/permfail 四个 refdata 查询改走 `GET /refdata`，`PX_ROUND_LOT_SIZE` 缺席映射 `-1`，`degraded`/`source=stale` 透出；
-- 开关：`EMSXVIEW_GATEWAY_MODE=off|shadow|on`，**当前默认 `off`（纯直连，行为不变）**；shadow / on 依赖上游 `emsx-gateway` 在 `:8101` 运行（`EMSXVIEW_GATEWAY_URL` / `EMSXVIEW_GATEWAY_WS_URL` 可改）；
+- 开关：`EMSXVIEW_GATEWAY_MODE=off|shadow|on`，**当前默认 `off`（纯直连，行为不变）**；shadow / on 依赖上游 `emsx-gateway` 在 `:8101` 运行（`EMSXVIEW_GATEWAY_URL` 可改，`EMSXVIEW_GATEWAY_WS_URL` 缺省从前者派生、可显式覆盖）；
 - 范围：只覆盖行情与参考数据；交易链路（`//blp/emapisvc` 下单/改单/撤单/订单订阅）**不经网关**，保持直连；
 - 降级：网关不可用或熔断打开时，客户端抛 `GatewayUnavailable`，不得静默返回空数据。`on` 首轮**不自动回落**（上游 015 §7 Q1 裁决）：断链只冻结缓存并告警，由运维改 `EMSXVIEW_GATEWAY_MODE=off` 重启后端回滚（≤10s）。
 

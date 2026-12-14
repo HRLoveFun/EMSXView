@@ -126,11 +126,15 @@ class EMSXRequestHandler:
 
             messages: List[Message] = []
             timeout_ms = self._settings.BLOOMBERG_TIMEOUT
-            deadline = datetime.now().timestamp() * 1000 + timeout_ms
+            deadline = time.monotonic() + timeout_ms / 1000.0
 
             while True:
-                remaining = max(0, int(deadline - datetime.now().timestamp() * 1000))
-                event = sess.nextEvent(remaining)
+                remaining_seconds = deadline - time.monotonic()
+                if remaining_seconds <= 0:
+                    raise self._timeout_error(cid)
+                # blpapi 的 nextEvent(0) 是永久阻塞语义，必须至少传 1ms。
+                remaining_ms = max(1, int(remaining_seconds * 1000))
+                event = sess.nextEvent(remaining_ms)
                 etype = event.eventType()
 
                 if etype in (Event.PARTIAL_RESPONSE, Event.RESPONSE):
@@ -142,19 +146,21 @@ class EMSXRequestHandler:
                     if etype == Event.RESPONSE and matched_response:
                         break
                 elif etype == Event.TIMEOUT:
-                    # 结果未知 (S7/037)：请求可能已被券商接收，仅响应未返回。
-                    # detail 结构化携带 outcome 与 correlation 供核对，上层
-                    # （审计/调用方）据此归入 unknown 而非 fail。
-                    raise HTTPException(
-                        504,
-                        detail={
-                            "message": "Bloomberg request timed out",
-                            "outcome": "unknown",
-                            "correlation": str(cid.value()),
-                        },
-                    )
+                    raise self._timeout_error(cid)
 
             return messages
+
+    @staticmethod
+    def _timeout_error(cid: blpapi.CorrelationId) -> HTTPException:
+        """结果未知 (S7/037)：请求可能已被券商接收，仅响应未返回。"""
+        return HTTPException(
+            504,
+            detail={
+                "message": "Bloomberg request timed out",
+                "outcome": "unknown",
+                "correlation": str(cid.value()),
+            },
+        )
 
     async def _send_request_async(self, request: Request) -> List[Message]:
         loop = asyncio.get_running_loop()

@@ -97,120 +97,146 @@ class BloombergConnectionManager:
 
     async def connect(self) -> bool:
         async with self._lock:
+            # 早退必须放在清理旧会话之前：健康连接不能被重复 connect() 拆掉。
             if self.connected and self.session:
                 return True
+            # sync blpapi start/openService 可能阻塞 30-120s，必须移出事件循环。
+            return await asyncio.to_thread(self._connect_sync)
 
-            session = None
+    def _connect_sync(self) -> bool:
+        # 走到这里说明主会话未连接；若仍残留旧 main/request/mktdata 会话
+        # （订阅失败/会话终止后 connected=False），先统一 stop 并清空，避免泄漏。
+        if (
+            self.session is not None
+            or self._request_sessions
+            or self._mktdata_session is not None
+        ):
             try:
-                logger.info(
-                    f"Connecting to Bloomberg at {self._settings.BLOOMBERG_HOST}:{self._settings.BLOOMBERG_PORT}"
-                )
+                self.disconnect()
+            except Exception as exc:  # noqa: BLE001 - 清理失败不应阻断重连
+                logger.warning("清理旧 Bloomberg 会话失败: %s", exc)
 
-                session_options = SessionOptions()
-                session_options.setServerAddress(
-                    self._settings.BLOOMBERG_HOST,
-                    self._settings.BLOOMBERG_PORT,
-                    0,
-                )
-                session_options.setAutoRestartOnDisconnection(True)
-                session_options.setNumStartAttempts(3)
+        session = None
+        sessions: List[Session] = []
+        locks: List[threading.Lock] = []
+        mktdata_session = None
+        try:
+            logger.info(
+                f"Connecting to Bloomberg at {self._settings.BLOOMBERG_HOST}:{self._settings.BLOOMBERG_PORT}"
+            )
 
-                session = Session(session_options)
-                if not session.start():
-                    self.last_error = "Failed to start Bloomberg session"
-                    logger.error(self.last_error)
-                    if session:
-                        try:
-                            session.stop()
-                        except Exception:
-                            pass
-                    return False
+            session_options = SessionOptions()
+            session_options.setServerAddress(
+                self._settings.BLOOMBERG_HOST,
+                self._settings.BLOOMBERG_PORT,
+                0,
+            )
+            session_options.setAutoRestartOnDisconnection(True)
+            session_options.setNumStartAttempts(3)
 
-                opened_svc = None
-                for svc_name in EMSX_SERVICES:
-                    if session.openService(svc_name):
-                        self.service = session.getService(svc_name)
-                        self.active_service_name = svc_name
-                        opened_svc = svc_name
-                        logger.info(f"Opened Bloomberg EMSX service: {svc_name}")
-                        break
-                    else:
-                        logger.warning(f"Could not open {svc_name}, trying next...")
-
-                if not opened_svc:
-                    self.last_error = "Failed to open any EMSX service"
-                    logger.error(self.last_error)
-                    session.stop()
-                    return False
-
-                self.session = session
-                self.connected = True
-                self.connection_time = datetime.now()
-                self.last_error = None
-
-                pool_size = max(1, int(self._settings.REQUEST_SESSION_POOL_SIZE))
-                sessions: List[Session] = []
-                locks: List[threading.Lock] = []
-                for i in range(pool_size):
-                    sess = self._create_request_session(i)
-                    if sess:
-                        sessions.append(sess)
-                        locks.append(threading.Lock())
-                if sessions:
-                    self._request_sessions = sessions
-                    self._request_locks = locks
-                    self._request_service = sessions[0].getService(opened_svc)
-                    self._pool_index = 0
-
-                mktdata_session = None
+            session = Session(session_options)
+            if not session.start():
+                self.last_error = "Failed to start Bloomberg session"
+                logger.error(self.last_error)
                 try:
-                    mktdata_opts = SessionOptions()
-                    mktdata_opts.setServerAddress(
-                        self._settings.BLOOMBERG_HOST, self._settings.BLOOMBERG_PORT, 0
-                    )
-                    mktdata_session = Session(mktdata_opts)
-                    if mktdata_session.start() and mktdata_session.openService("//blp/mktdata"):
-                        self._mktdata_session = mktdata_session
-                        self._mktdata_connected = True
-                        logger.info("Opened dedicated mktdata session for real-time market data subscriptions")
-                        try:
-                            if mktdata_session.openService("//blp/refdata"):
-                                self._refdata_service_available = True
-                                logger.info("Opened //blp/refdata on mktdata session for hourly FX rate lookups")
-                        except Exception as e:
-                            logger.warning(f"Could not open //blp/refdata on mktdata session: {e}")
-                    else:
-                        logger.warning("Could not open mktdata session — market data enrichment will be unavailable")
-                        if mktdata_session:
-                            try:
-                                mktdata_session.stop()
-                            except Exception:
-                                pass
-                        self._mktdata_session = None
-                        self._mktdata_connected = False
-                except Exception as e:
-                    logger.warning(f"Failed to open mktdata session: {e}")
-                    if mktdata_session:
-                        try:
-                            mktdata_session.stop()
-                        except Exception:
-                            pass
+                    session.stop()
+                except Exception:
+                    pass
+                self._clear_session_state()
+                return False
+
+            opened_svc = None
+            for svc_name in EMSX_SERVICES:
+                if session.openService(svc_name):
+                    self.service = session.getService(svc_name)
+                    self.active_service_name = svc_name
+                    opened_svc = svc_name
+                    logger.info(f"Opened Bloomberg EMSX service: {svc_name}")
+                    break
+                else:
+                    logger.warning(f"Could not open {svc_name}, trying next...")
+
+            if not opened_svc:
+                self.last_error = "Failed to open any EMSX service"
+                logger.error(self.last_error)
+                try:
+                    session.stop()
+                except Exception:
+                    pass
+                self._clear_session_state()
+                return False
+
+            self.session = session
+            self.connected = True
+            self.connection_time = datetime.now()
+            self.last_error = None
+
+            pool_size = max(1, int(self._settings.REQUEST_SESSION_POOL_SIZE))
+            for i in range(pool_size):
+                sess = self._create_request_session(i)
+                if sess:
+                    sessions.append(sess)
+                    locks.append(threading.Lock())
+            if sessions:
+                self._request_sessions = sessions
+                self._request_locks = locks
+                self._request_service = sessions[0].getService(opened_svc)
+                self._pool_index = 0
+
+            try:
+                mktdata_opts = SessionOptions()
+                mktdata_opts.setServerAddress(
+                    self._settings.BLOOMBERG_HOST, self._settings.BLOOMBERG_PORT, 0
+                )
+                mktdata_session = Session(mktdata_opts)
+                if mktdata_session.start() and mktdata_session.openService("//blp/mktdata"):
+                    self._mktdata_session = mktdata_session
+                    self._mktdata_connected = True
+                    logger.info("Opened dedicated mktdata session for real-time market data subscriptions")
+                    try:
+                        if mktdata_session.openService("//blp/refdata"):
+                            self._refdata_service_available = True
+                            logger.info("Opened //blp/refdata on mktdata session for hourly FX rate lookups")
+                    except Exception as e:
+                        logger.warning(f"Could not open //blp/refdata on mktdata session: {e}")
+                else:
+                    logger.warning("Could not open mktdata session — market data enrichment will be unavailable")
                     self._mktdata_session = None
                     self._mktdata_connected = False
-
-                logger.info("Bloomberg connection established (threads not started)")
-                return True
-
             except Exception as e:
-                self.last_error = f"Connection error: {str(e)}"
-                logger.exception(self.last_error)
-                self.connected = False
-                if session:
+                logger.warning(f"Failed to open mktdata session: {e}")
+                self._mktdata_session = None
+                self._mktdata_connected = False
+
+            logger.info("Bloomberg connection established (threads not started)")
+            return True
+
+        except Exception as e:
+            self.last_error = f"Connection error: {str(e)}"
+            logger.exception(self.last_error)
+            for sess in [session, mktdata_session, *sessions]:
+                if sess is not None:
                     try:
-                        session.stop()
+                        sess.stop()
                     except Exception:
                         pass
-                return False
+            self._clear_session_state()
+            return False
+
+    def _clear_session_state(self) -> None:
+        """失败路径统一清空连接字段，避免残留已 stop 的死会话。"""
+        self.session = None
+        self.service = None
+        self.active_service_name = None
+        self._request_sessions = []
+        self._request_locks = []
+        self._request_service = None
+        self._pool_index = 0
+        self._mktdata_session = None
+        self._mktdata_connected = False
+        self._refdata_service_available = False
+        self.connected = False
+        self.connection_time = None
 
     def disconnect(self):
         logger.info("Disconnecting from Bloomberg...")
@@ -249,6 +275,11 @@ class BloombergConnectionManager:
 
         self.connected = False
         self.connection_time = None
+        self._refdata_service_available = False
+        self._mktdata_connected = False
+        self._mktdata_session = None
+        self._request_service = None
+        self._pool_index = 0
         logger.info("Bloomberg disconnect complete")
 
     def get_status(self) -> ConnectionStatus:

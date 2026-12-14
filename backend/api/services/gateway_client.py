@@ -23,7 +23,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable, Iterable, Optional
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 import httpx
 
@@ -335,9 +335,11 @@ class GatewayClient:
         ws_base_url: Optional[str] = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
-        # 015 §4.3 缺陷 8：WS 地址独立配置。缺省回落 HTTP base_url（同机部署）；
-        # 跨机/反代时由 `EMSXVIEW_GATEWAY_WS_URL` 显式指定，不再被忽略。
-        self._ws_base_url = (ws_base_url or base_url).rstrip("/")
+        # 015 §4.3 缺陷 8：WS 地址独立配置；缺省从 HTTP base_url 派生
+        # （http→ws / https→wss，丢弃 path），跨机/反代时显式覆盖。
+        self._ws_base_url = (
+            ws_base_url.rstrip("/") if ws_base_url else _derive_ws_base(base_url)
+        )
         self._breaker = breaker or CircuitBreaker()
         self._client = httpx.AsyncClient(
             base_url=self._base_url + HTTP_PREFIX,
@@ -390,7 +392,12 @@ class GatewayClient:
         if not isinstance(payload, dict) or "code" not in payload:
             self._breaker.record_failure()
             raise GatewayError(ErrorCode.INTERNAL_ERROR, "响应缺少 envelope")
-        code = int(payload["code"])
+        code = payload["code"]
+        try:
+            code = int(code)
+        except (TypeError, ValueError) as exc:
+            self._breaker.record_failure()
+            raise GatewayError(ErrorCode.INTERNAL_ERROR, f"envelope.code 非法: {code!r}") from exc
         if code == ErrorCode.OK:
             self._record_ok(payload)
             return payload
@@ -415,9 +422,29 @@ class GatewayClient:
 
     async def health(self) -> dict:
         """健康检查；不发熔断计数（探活失败不应影响业务熔断状态）。"""
-        response = await self._client.get("/health")
-        payload = response.json()
-        return payload.get("data") or {}
+        try:
+            response = await self._client.get("/health")
+        except httpx.TimeoutException as exc:
+            raise GatewayError(ErrorCode.UPSTREAM_TIMEOUT, str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise GatewayUnavailable(str(exc)) from exc
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise GatewayError(ErrorCode.INTERNAL_ERROR, "health 响应不是合法 JSON") from exc
+        if not isinstance(payload, dict):
+            raise GatewayError(ErrorCode.INTERNAL_ERROR, "health 响应结构非法")
+        code = payload.get("code", 0)
+        try:
+            code = int(code)
+        except (TypeError, ValueError) as exc:
+            raise GatewayError(ErrorCode.INTERNAL_ERROR, f"health code 非法: {code!r}") from exc
+        if code != ErrorCode.OK:
+            raise GatewayError(code, str(payload.get("message", "")))
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise GatewayError(ErrorCode.INTERNAL_ERROR, "health data 结构非法")
+        return data
 
     async def ensure_compatible(self) -> dict:
         """启动期契约校验：版本不一致即拒绝启用网关通道。"""
@@ -584,6 +611,20 @@ async def _default_connect(url: str) -> Any:
     import websockets
 
     return await websockets.connect(url)
+
+
+def _derive_ws_base(http_base_url: str) -> str:
+    """从 HTTP 基址派生 WS 基址（只保留 scheme/host/port，丢弃 path）。"""
+    text = str(http_base_url or "").strip().rstrip("/")
+    parts = urlsplit(text)
+    scheme = parts.scheme.lower()
+    if scheme in ("ws", "wss"):
+        ws_scheme = scheme
+    elif scheme == "https":
+        ws_scheme = "wss"
+    else:
+        ws_scheme = "ws"
+    return urlunsplit((ws_scheme, parts.netloc, "", "", "")).rstrip("/")
 
 
 # ── 工具 ──────────────────────────────────────────────────────────────────────
