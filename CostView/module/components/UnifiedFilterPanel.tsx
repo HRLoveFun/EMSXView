@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 import { cn } from '@shared/lib/utils';
 import {
   FILTER_FIELD_META,
+  PERIOD_LABELS,
   TAB_LABELS,
   filterApplyMode,
   frozenReason,
@@ -32,17 +33,6 @@ import type {
 import { DateRangeField } from './DateRangeField';
 import { SearchableSelect } from './SearchableSelect';
 import { SegmentedField, type SegmentedOption } from './SegmentedField';
-
-const PRESET_LABELS: Record<FilterPeriodPreset, string> = {
-  today: '当天',
-  prev: '上一交易日',
-  day: '最近数据日',
-  week: '上周',
-  month: '上月',
-  quarter: '上季度',
-  year: '去年',
-  custom: '自定义',
-};
 
 const GRANULARITY_OPTIONS: Array<SegmentedOption<'day' | 'week' | 'month'>> = [
   { value: 'day', label: '按日' },
@@ -99,7 +89,7 @@ interface UnifiedFilterPanelProps {
  * —— 控件 disabled + 回调短路 + 模块级写入守卫，三重保证。
  *
  * 时间行同样是固定模板：时间范围 / 日期区间 / 聚合粒度三格始终占位，
- * 不适用的按能力矩阵冻结（日期区间在非「自定义」期间下也冻结），保证同一块
+ * 不适用的按能力矩阵冻结（日期区间在非「自定义」时间范围下也冻结），保证同一块
  * 面板在任何子模块上看到的字段集合一致，只有可用性随页签变化。
  */
 export function UnifiedFilterPanel({
@@ -137,7 +127,7 @@ export function UnifiedFilterPanel({
 
   const presetOptions: Array<SegmentedOption<string>> = presetOptionsFor(activeTab).map((value) => ({
     value,
-    label: PRESET_LABELS[value],
+    label: PERIOD_LABELS[value],
   }));
 
   const today = localToday();
@@ -214,7 +204,7 @@ export function UnifiedFilterPanel({
               label="时间范围"
               className="w-44"
               options={presetOptions.map((option) => option.value)}
-              displayNames={PRESET_LABELS}
+              displayNames={PERIOD_LABELS}
               value={presetValue ? [presetValue] : []}
               multiple={false}
               preserveOrder
@@ -260,7 +250,7 @@ export function UnifiedFilterPanel({
 
         {/* ── 维度筛选（同一字段跨子模块逻辑与可选值统一） ── */}
         {/* items-start：字段块变高（如已选 chip）时向下生长，触发框位置不动 */}
-        <div className="grid grid-cols-2 items-start gap-3 border-t border-muted pt-3 md:grid-cols-4 xl:grid-cols-7">
+        <div className="grid grid-cols-2 items-start gap-3 border-t border-muted pt-3 md:grid-cols-3 xl:grid-cols-6">
           <FrozenField fieldKey="exchanges" applicable={applicable.exchanges} activeTab={activeTab}>
             <SearchableSelect
               label="市场"
@@ -315,16 +305,6 @@ export function UnifiedFilterPanel({
               onChange={(values) => update({ brokers: values })}
               recentScope="unified.brokers"
               columns={2}
-            />
-          </FrozenField>
-          <FrozenField fieldKey="strategyTypes" applicable={applicable.strategyTypes} activeTab={activeTab}>
-            <SearchableSelect
-              label="策略类型"
-              options={options.strategyTypes}
-              value={filters.strategyTypes}
-              disabled={!applicable.strategyTypes}
-              onChange={(values) => update({ strategyTypes: values })}
-              recentScope="unified.strategyTypes"
             />
           </FrozenField>
           <FrozenField fieldKey="sides" applicable={applicable.sides} activeTab={activeTab}>

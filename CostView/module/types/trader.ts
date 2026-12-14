@@ -139,7 +139,6 @@ export interface TraderFilterState {
   traders: string[];
   tickers: string[];
   sides: string[];
-  strategyTypes: string[];
   algos: string[];
   brokers: string[];
   completionBucket: TraderCompletionBucket | '';

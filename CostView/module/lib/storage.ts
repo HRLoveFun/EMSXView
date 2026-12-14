@@ -178,9 +178,9 @@ export function loadUnifiedFilters(): CostViewUnifiedFilters {
   const preset = storedPreset === 'custom' && !isCompleteRange({ startDate, endDate })
     ? DEFAULT_UNIFIED_FILTERS.preset
     : storedPreset;
+  // 逐字段重建（而不是 spread 旧对象）：已下线的筛选项（如策略类型）不会
+  // 因为本地历史值继续残留到新一轮保存中。
   return {
-    ...DEFAULT_UNIFIED_FILTERS,
-    ...parsed,
     preset,
     startDate,
     endDate,
@@ -189,9 +189,11 @@ export function loadUnifiedFilters(): CostViewUnifiedFilters {
     traders: toStringArray(parsed.traders),
     tickers: toStringArray(parsed.tickers),
     sides: toStringArray(parsed.sides),
-    strategyTypes: toStringArray(parsed.strategyTypes),
     algos: toStringArray(parsed.algos),
     brokers: toStringArray(parsed.brokers),
+    granularity: parsed.granularity === 'week' || parsed.granularity === 'month'
+      ? parsed.granularity
+      : DEFAULT_UNIFIED_FILTERS.granularity,
     // 排序值必须是 `key:dir` 形态，历史脏值回落默认
     sort: typeof parsed.sort === 'string' && parsed.sort.includes(':')
       ? parsed.sort

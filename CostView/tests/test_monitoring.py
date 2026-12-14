@@ -1187,6 +1187,19 @@ class TestEvaluateMetrics:
         assert [hit["key"] for hit in from_order] == ["fill_pct"]
         assert from_order[0]["severity"] == "critical"
 
+    def test_hit_value_is_rounded_to_two_decimals(self) -> None:
+        from CostView.src.monitoring.anomaly_query import ThresholdRules, evaluate_metrics
+
+        rules = ThresholdRules.from_payload(None)
+        hits = {
+            hit["key"]: hit["value"]
+            for hit in evaluate_metrics(
+                {"pnl_vwap_bps": 190.0461, "volume_pct_adv20": 27.8985}, rules,
+            )
+        }
+        assert hits["pnl_vwap_bps"] == 190.05
+        assert hits["volume_pct_adv20"] == 27.9
+
     def test_order_values_skip_unavailable_fields(self) -> None:
         from CostView.src.monitoring.anomaly_query import order_rule_values
 

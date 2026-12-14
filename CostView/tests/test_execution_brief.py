@@ -65,12 +65,24 @@ def test_brief_overview_and_buckets(tmp_path):
     assert data["coverage"]["order_notional_usd"] == pytest.approx(
         (1000 * 100.0 + 500 * 110.0) + 1000 * 50.0 + 5000 * 20.0, rel=1e-9,
     )
+    # 双币口径：夹具全部 USD（fx=1），本币金额与 USD 金额一致
+    assert data["coverage"]["currencies"] == ["USD"]
+    assert data["coverage"]["order_notional_local"] == pytest.approx(
+        data["coverage"]["order_notional_usd"], rel=1e-9,
+    )
+    assert data["overview"]["order_notional_local"] == pytest.approx(
+        data["overview"]["order_notional_usd"], rel=1e-9,
+    )
     # 买卖拆分：BUY 2 单 / SELL 1 单
     assert data["sides"]["buy"]["orders"] == 2
     assert data["sides"]["sell"]["orders"] == 1
     assert data["sides"]["buy"]["completion"] == pytest.approx(900 / 6500)
     assert data["sides"]["sell"]["completion"] == pytest.approx(1.0)
 
+    # 分桶展示顺序：数据矛盾优先暴露，其次零成交 / 部分 / 完全
+    assert [b["key"] for b in data["completion_buckets"]] == [
+        "overfill", "zero", "partial", "complete",
+    ]
     buckets = {b["key"]: b for b in data["completion_buckets"]}
     assert buckets["complete"]["orders"] == 1
     assert buckets["partial"]["orders"] == 1
@@ -98,20 +110,61 @@ def test_brief_cost_and_unfilled(tmp_path):
     assert data["top_orders"]["by_opportunity"][0]["order_id"] == "Z1"
 
 
-def test_brief_strategy_mix_and_traders(tmp_path):
+def test_brief_traders_and_route_stats(tmp_path):
     mgr = make_manager(tmp_path, _rows())
     data = execution_brief.build_brief(
         start_date="20261020", end_date="20261022", mgr=mgr,
     )
 
-    strategies = {item["key"]: item for item in data["strategy_mix"]}
-    assert strategies["VWAP"]["orders"] == 1
-    assert strategies["ARRIVAL"]["orders"] == 1
-    assert strategies["POV"]["orders"] == 1
+    # 策略类型分布面板已下线：payload 不再下发 strategy_mix
+    assert "strategy_mix" not in data
 
     traders = {item["key"]: item for item in data["top_traders"]}
     assert traders["HRCHEN"]["orders"] == 2
     assert traders["LI"]["orders"] == 1
+
+    # Route 级对照：4 条 route / 3 单，与订单级同筛选
+    route_stats = data["route_stats"]
+    assert route_stats["available"] is True
+    assert route_stats["overview"]["orders"] == 3
+    assert route_stats["overview"]["route_count"] == 4
+    assert route_stats["sides"]["buy"]["route_count"] == 3
+    assert route_stats["sides"]["sell"]["route_count"] == 1
+    route_buckets = {b["key"]: b for b in route_stats["completion_buckets"]}
+    assert route_buckets["partial"]["route_count"] == 2
+    assert route_buckets["partial"]["orders"] == 1
+    # Route 级维度占比按 route 数计算
+    assert route_stats["broker_mix"][0]["share_of_routes"] == pytest.approx(1.0)
+
+
+def test_brief_hides_local_amount_for_mixed_currencies(tmp_path):
+    """多币种期间本币不可直接相加：合计为 None，但币种清单仍披露。"""
+    db = tmp_path / "fill_bdib.db"
+    conn = sqlite3.connect(str(db))
+    conn.execute(TCA_DDL)
+    conn.execute("ALTER TABLE tca_route_summary ADD COLUMN fx_rate REAL")
+    insert_route(
+        conn, "US1", "20261022", Currency="USD", fill=100.0,
+        RouteShares=100.0, p_avg=10.0, fx_rate=1.0,
+    )
+    insert_route(
+        conn, "HK1", "20261022", Currency="HKD", fill=100.0,
+        RouteShares=100.0, p_avg=10.0, fx_rate=0.128,
+    )
+    conn.commit()
+    conn.close()
+
+    mgr = ConnectionManager(path_overrides={"fill_bdib": db})
+    data = execution_brief.build_brief(
+        start_date="20261022", end_date="20261022", mgr=mgr,
+    )
+
+    assert data["coverage"]["currencies"] == ["HKD", "USD"]
+    assert data["coverage"]["order_notional_local"] is None
+    assert data["coverage"]["order_notional_usd"] == pytest.approx(1000.0 + 128.0)
+    # 同一行内订单级 / Route 级都按同一规则隐藏本币合计
+    assert data["overview"]["order_notional_local"] is None
+    assert data["route_stats"]["overview"]["order_notional_local"] is None
 
 
 def test_brief_anomaly_and_data_gaps(tmp_path):

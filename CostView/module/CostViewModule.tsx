@@ -108,7 +108,6 @@ export default function CostViewModule() {
       exchanges: data.exchanges ?? [],
       traders: data.traders ?? [],
       tickers: data.symbols ?? [],
-      strategyTypes: data.strategy_types ?? [],
       algos: data.algos ?? [],
       brokers: data.brokers ?? [],
     };

@@ -10,7 +10,6 @@ const OPTIONS = {
   exchanges: ['US', 'HK'],
   traders: ['HRCHEN'],
   tickers: ['AAPL US Equity'],
-  strategyTypes: ['VWAP'],
   algos: ['VWAP', 'TWAP'],
   brokers: ['BrokerA'],
 };
@@ -131,10 +130,10 @@ describe('UnifiedFilterPanel 冻结语义', () => {
     await user.click(screen.getByRole('button', { name: '时间范围' }));
     // 枚举保序：已选置顶，其余按预设顺序（不是字典序）
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
-      '最近数据日', '上周', '上月', '上季度', '去年', '自定义',
+      '最近数据日', '每周', '每月', '每季', '每年', '自定义',
     ]);
 
-    await user.click(screen.getByRole('option', { name: '上月' }));
+    await user.click(screen.getByRole('option', { name: '每月' }));
     expect(onChange).toHaveBeenCalledWith({ preset: 'month' });
   });
 

@@ -1,7 +1,9 @@
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { costToneClass, formatSignedBps } from '../../lib/cost-sign';
-import { formatInt, formatMoney, formatPct, formatShares } from '../../lib/report-format';
+import {
+  formatDualMoney, formatInt, formatPct, formatShares, formatTradeDate,
+} from '../../lib/report-format';
 import { SegmentedField } from '../SegmentedField';
 import type {
   ExecutionBriefBlock,
@@ -43,13 +45,14 @@ export function SideSplitTable({
             <tr className="text-muted-foreground">
               <th className="py-1 pr-2 text-left">方向</th>
               <th className="py-1 pr-2 text-right">订单</th>
+              <th className="py-1 pr-2 text-right">Route</th>
               <th className="py-1 pr-2 text-right">委托股数</th>
               <th className="py-1 pr-2 text-right">成交股数</th>
-              <th className="py-1 pr-2 text-right">委托金额</th>
-              <th className="py-1 pr-2 text-right">成交金额</th>
+              <th className="py-1 pr-2 text-right">委托金额（USD / 本币）</th>
+              <th className="py-1 pr-2 text-right">成交金额（USD / 本币）</th>
               <th className="py-1 pr-2 text-right">完成率</th>
               <th className="py-1 pr-2 text-right">加权 arrival</th>
-              <th className="py-1 text-right">机会成本</th>
+              <th className="py-1 text-right">机会成本（USD / 本币）</th>
             </tr>
           </thead>
           <tbody>
@@ -57,16 +60,29 @@ export function SideSplitTable({
               <tr key={row.key} className="border-t border-muted">
                 <td className="py-1 pr-2 text-left">{row.label}</td>
                 <td className="py-1 pr-2 text-right">{formatInt(row.block.orders)}</td>
+                <td className="py-1 pr-2 text-right">{formatInt(row.block.route_count)}</td>
                 <td className="py-1 pr-2 text-right">{formatShares(row.block.order_shares)}</td>
                 <td className="py-1 pr-2 text-right">{formatShares(row.block.fill_shares)}</td>
-                <td className="py-1 pr-2 text-right">{formatMoney(row.block.order_notional_usd)}</td>
-                <td className="py-1 pr-2 text-right">{formatMoney(row.block.fill_notional_usd)}</td>
+                <td className="py-1 pr-2 text-right">
+                  {formatDualMoney(
+                    row.block.order_notional_usd, row.block.order_notional_local, row.block.currency,
+                  )}
+                </td>
+                <td className="py-1 pr-2 text-right">
+                  {formatDualMoney(
+                    row.block.fill_notional_usd, row.block.fill_notional_local, row.block.currency,
+                  )}
+                </td>
                 <td className="py-1 pr-2 text-right">{formatPct(row.block.completion)}</td>
                 <td className={`py-1 pr-2 text-right ${costToneClass(row.block.arrival_cost_bps)}`}>
                   {formatSignedBps(row.block.arrival_cost_bps)}
                 </td>
                 <td className="py-1 text-right">
-                  {formatMoney(row.block.opportunity_cost_usd)}
+                  {formatDualMoney(
+                    row.block.opportunity_cost_usd,
+                    row.block.opportunity_cost_local,
+                    row.block.currency,
+                  )}
                 </td>
               </tr>
             ))}
@@ -82,12 +98,17 @@ export function SideSplitTable({
   );
 }
 
-/** 完成状态分桶：完全成交 / 部分成交 / 零成交 / 超成交（数据矛盾单列）。 */
+/** 完成状态分桶：超成交（数据矛盾）/ 零成交 / 部分成交 / 完全成交。 */
 export function CompletionBucketsTable({
   buckets,
+  shareMetric = 'orders',
 }: {
   buckets: ExecutionBriefCompletionBucket[];
+  /** 占比口径：订单级按订单数，Route 级按 route 数 */
+  shareMetric?: 'orders' | 'routes';
 }) {
+  // 后端已按 share_key 计算：Route 级分组下 share_of_orders 即 route 占比。
+  const shareOf = (bucket: ExecutionBriefCompletionBucket) => bucket.share_of_orders;
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -99,9 +120,12 @@ export function CompletionBucketsTable({
             <tr className="text-muted-foreground">
               <th className="py-1 pr-2 text-left">状态</th>
               <th className="py-1 pr-2 text-right">订单</th>
-              <th className="py-1 pr-2 text-right">订单占比</th>
+              <th className="py-1 pr-2 text-right">Route</th>
+              <th className="py-1 pr-2 text-right">
+                {shareMetric === 'routes' ? 'Route 占比' : '订单占比'}
+              </th>
               <th className="py-1 pr-2 text-right">委托股数</th>
-              <th className="py-1 pr-2 text-right">委托金额</th>
+              <th className="py-1 pr-2 text-right">委托金额（USD / 本币）</th>
               <th className="py-1 pr-2 text-right">金额占比</th>
               <th className="py-1 text-right">完成率</th>
             </tr>
@@ -123,9 +147,14 @@ export function CompletionBucketsTable({
                   </span>
                 </td>
                 <td className="py-1 pr-2 text-right">{formatInt(bucket.orders)}</td>
-                <td className="py-1 pr-2 text-right">{formatPct(bucket.share_of_orders)}</td>
+                <td className="py-1 pr-2 text-right">{formatInt(bucket.route_count)}</td>
+                <td className="py-1 pr-2 text-right">{formatPct(shareOf(bucket))}</td>
                 <td className="py-1 pr-2 text-right">{formatShares(bucket.order_shares)}</td>
-                <td className="py-1 pr-2 text-right">{formatMoney(bucket.order_notional_usd)}</td>
+                <td className="py-1 pr-2 text-right">
+                  {formatDualMoney(
+                    bucket.order_notional_usd, bucket.order_notional_local, bucket.currency,
+                  )}
+                </td>
                 <td className="py-1 pr-2 text-right">{formatPct(bucket.share_of_notional)}</td>
                 <td className="py-1 text-right">{formatPct(bucket.completion)}</td>
               </tr>
@@ -145,11 +174,15 @@ export function DimensionMixTable({
   title,
   rows,
   emptyText = '本期无数据',
+  shareMetric = 'orders',
 }: {
   title: string;
   rows: ExecutionBriefDimensionRow[];
   emptyText?: string;
+  /** 占比口径：订单级按订单数，Route 级按 route 数 */
+  shareMetric?: 'orders' | 'routes';
 }) {
+  const shareHeader = shareMetric === 'routes' ? 'Route 占比' : '订单占比';
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -164,8 +197,9 @@ export function DimensionMixTable({
               <tr className="text-muted-foreground">
                 <th className="py-1 pr-2 text-left">名称</th>
                 <th className="py-1 pr-2 text-right">订单</th>
-                <th className="py-1 pr-2 text-right">占比</th>
-                <th className="py-1 pr-2 text-right">委托金额</th>
+                <th className="py-1 pr-2 text-right">Route</th>
+                <th className="py-1 pr-2 text-right">{shareHeader}</th>
+                <th className="py-1 pr-2 text-right">委托金额（USD / 本币）</th>
                 <th className="py-1 pr-2 text-right">完成率</th>
                 <th className="py-1 text-right">加权 arrival</th>
               </tr>
@@ -177,8 +211,17 @@ export function DimensionMixTable({
                     {row.label}
                   </td>
                   <td className="py-1 pr-2 text-right">{formatInt(row.orders)}</td>
-                  <td className="py-1 pr-2 text-right">{formatPct(row.share_of_orders)}</td>
-                  <td className="py-1 pr-2 text-right">{formatMoney(row.order_notional_usd)}</td>
+                  <td className="py-1 pr-2 text-right">{formatInt(row.route_count)}</td>
+                  <td className="py-1 pr-2 text-right">
+                    {formatPct(
+                      shareMetric === 'routes' ? row.share_of_routes : row.share_of_orders,
+                    )}
+                  </td>
+                  <td className="py-1 pr-2 text-right">
+                    {formatDualMoney(
+                      row.order_notional_usd, row.order_notional_local, row.currency,
+                    )}
+                  </td>
                   <td className="py-1 pr-2 text-right">{formatPct(row.completion)}</td>
                   <td className={`py-1 text-right ${costToneClass(row.arrival_cost_bps)}`}>
                     {formatSignedBps(row.arrival_cost_bps)}
@@ -203,8 +246,14 @@ const ORDER_METRIC_OPTIONS: Array<{ value: OrderMetric; label: string }> = [
 
 function orderMetricValue(row: ExecutionBriefOrderRow, metric: OrderMetric): string {
   if (metric === 'by_arrival') return formatSignedBps(row.arrival_cost_bps);
-  if (metric === 'by_unfilled') return formatMoney(row.unfilled_notional_usd);
-  return formatMoney(row.opportunity_cost_usd);
+  if (metric === 'by_unfilled') {
+    return formatDualMoney(
+      row.unfilled_notional_usd, row.unfilled_notional_local, row.currency,
+    );
+  }
+  return formatDualMoney(
+    row.opportunity_cost_usd, row.opportunity_cost_local, row.currency,
+  );
 }
 
 /** 重点订单 Top N：按成本 / 未成交 / 机会成本切换同一张表。 */
@@ -242,8 +291,8 @@ export function TopOrdersTable({
                 <th className="py-1 pr-2 text-left">标的</th>
                 <th className="py-1 pr-2 text-left">方向</th>
                 <th className="py-1 pr-2 text-right">完成率</th>
-                <th className="py-1 pr-2 text-right">委托金额</th>
-                <th className="py-1 pr-2 text-right">未成交</th>
+                <th className="py-1 pr-2 text-right">委托金额（USD / 本币）</th>
+                <th className="py-1 pr-2 text-right">未成交（USD / 本币）</th>
                 <th className="py-1 pr-2 text-right">arrival</th>
                 <th className="py-1 pr-2 text-right">IS</th>
                 <th className="py-1 pr-2 text-left">交易员</th>
@@ -254,14 +303,22 @@ export function TopOrdersTable({
               {rows.map((row) => (
                 <tr key={`${row.order_id}-${row.order_as_of_date}`} className="border-t border-muted">
                   <td className="py-1 pr-2 font-mono text-left">{row.order_id}</td>
-                  <td className="py-1 pr-2 text-left">{row.order_as_of_date}</td>
+                  <td className="py-1 pr-2 text-left">{formatTradeDate(row.order_as_of_date)}</td>
                   <td className="max-w-[12rem] truncate py-1 pr-2 text-left" title={row.ticker ?? ''}>
                     {row.ticker ?? nbsp}
                   </td>
                   <td className="py-1 pr-2 text-left">{row.side ?? nbsp}</td>
                   <td className="py-1 pr-2 text-right">{formatPct(row.completion)}</td>
-                  <td className="py-1 pr-2 text-right">{formatMoney(row.order_notional_usd)}</td>
-                  <td className="py-1 pr-2 text-right">{formatMoney(row.unfilled_notional_usd)}</td>
+                  <td className="py-1 pr-2 text-right">
+                    {formatDualMoney(
+                      row.order_notional_usd, row.order_notional_local, row.currency,
+                    )}
+                  </td>
+                  <td className="py-1 pr-2 text-right">
+                    {formatDualMoney(
+                      row.unfilled_notional_usd, row.unfilled_notional_local, row.currency,
+                    )}
+                  </td>
                   <td className={`py-1 pr-2 text-right ${costToneClass(row.arrival_cost_bps)}`}>
                     {formatSignedBps(row.arrival_cost_bps)}
                   </td>
@@ -321,7 +378,10 @@ export function AnomalyPanel({ anomaly }: { anomaly: TraderAnomalySummary }) {
                   <td className="py-1 pr-2 text-left">{order.ticker ?? nbsp}</td>
                   <td className="py-1 pr-2 text-left">{order.side ?? nbsp}</td>
                   <td className="py-1 pr-2 text-left">
-                    {order.reasons.map((reason) => `${reason.label} ${reason.value}${reason.unit}`).join('；')}
+                    {order.reasons.map((reason) => (
+                      // 后端已按 2 位小数计算；toFixed(2) 只负责补齐尾零（27.9 → 27.90）
+                      `${reason.label} ${Number(reason.value).toFixed(2)}${reason.unit}`
+                    )).join('；')}
                   </td>
                 </tr>
               ))}

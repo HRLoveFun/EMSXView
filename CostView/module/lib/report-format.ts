@@ -18,6 +18,52 @@ export const formatMoney = (value: number | null): string => {
   return `$${value.toFixed(0)}`;
 };
 
+/** 紧凑金额（无币种符号、保留正负号），供本币金额展示复用 */
+const formatCompactMoney = (value: number): string => {
+  const prefix = value < 0 ? '-' : '';
+  const abs = Math.abs(value);
+  if (abs >= 1e9) return `${prefix}${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${prefix}${(abs / 1e6).toFixed(2)}M`;
+  if (abs >= 1e3) return `${prefix}${(abs / 1e3).toFixed(1)}K`;
+  return `${prefix}${abs.toFixed(0)}`;
+};
+
+/**
+ * 本币金额：带 ISO 币种代码（如 ``HKD 9.36M``）；缺币种 → —。
+ *
+ * 多币种期间后端不下发本币合计（``currency`` 为 null），这里同样显示「—」，
+ * 不把不同币种直接相加后冒充本币金额。
+ */
+export const formatLocalMoney = (
+  value: number | null,
+  currency: string | null | undefined,
+): string => {
+  if (value == null || !Number.isFinite(value) || !currency) return '—';
+  return `${currency.toUpperCase()} ${formatCompactMoney(value)}`;
+};
+
+/** 双币展示：``美元 / 本币``；任一侧不可得时保留占位，口径缺口可见 */
+export const formatDualMoney = (
+  usd: number | null,
+  local: number | null,
+  currency: string | null | undefined,
+): string => `${formatMoney(usd)} / ${formatLocalMoney(local, currency)}`;
+
+/**
+ * 交易日统一展示：``YYYYMMDD`` / ISO 时间戳 → ``YYYY-MM-DD``，其余原样返回。
+ *
+ * CostView 后端多数日期字段是紧凑 ``YYYYMMDD``（tca_route_summary 原值），
+ * 而周期解析字段是 ISO；展示层统一用本函数，避免同页出现两种格式。
+ */
+export const formatTradeDate = (value: string | null | undefined): string => {
+  if (!value) return '—';
+  if (/^\d{8}$/.test(value)) {
+    return `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10);
+  return value;
+};
+
 export const formatShares = (value: number | null): string => {
   if (value == null || !Number.isFinite(value)) return '—';
   if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`;

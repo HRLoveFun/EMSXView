@@ -1,5 +1,7 @@
 import { fmtInt, fmtNum } from '@shared/lib/format-utils';
-import { fmtBps, fmtCurrency, fmtDurationSec, fmtNotional, fmtPercent } from '../lib/report-format';
+import {
+  fmtBps, fmtCurrency, fmtDurationSec, fmtNotional, fmtPercent, formatTradeDate,
+} from '../lib/report-format';
 import { getHighestOrderSeverity, getOrderAlertDetails, getSeverityText, getSeverityTone } from '../lib/thresholds';
 import type { CostViewConfig, TcaReport, TcaRouteSummary } from '../types';
 
@@ -97,7 +99,7 @@ export function TcaOrderTable({ config, report, selectedRouteKey, onPageChange, 
                     <div>{route.order_id}</div>
                     <div className="mt-1 text-[11px] text-muted-foreground">{route.route_id}</div>
                   </td>
-                  <td className="px-3 py-3 text-xs">{route.order_as_of_date}</td>
+                  <td className="px-3 py-3 text-xs">{formatTradeDate(route.order_as_of_date)}</td>
                   <td className="max-w-[180px] px-3 py-3 truncate" title={route.equ_ticker ?? ''}>{route.equ_ticker ?? '—'}</td>
                   <td className="px-3 py-3">{route.broker ?? '—'}</td>
                   <td className="px-3 py-3">

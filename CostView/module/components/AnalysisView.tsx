@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { averageMetric, countAlertOrders, evaluateThreshold, getSeverityText, getSeverityTone, weightedPnlVwap } from '../lib/thresholds';
 import { PNL_VWAP_LABELS, PNL_VWAP_SIGN_NOTE, PNL_VWAP_TOOLTIPS } from '../lib/metric-labels';
-import { formatShares } from '../lib/report-format';
+import { formatShares, formatTradeDate } from '../lib/report-format';
 import type { AlertSeverity, CostViewConfig, TcaRouteSummary, TcaReport } from '../types';
 import type { TcaOrderReport } from '../services/api';
 import { TcaOrderTable } from './TcaOrderTable';
@@ -208,7 +208,7 @@ export function AnalysisView({ config, error, isLoading, report, orderReport, vi
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">Selected Route Detail</CardTitle>
-                <p className="text-sm text-muted-foreground">{selectedRoute.order_id} · {selectedRoute.route_id} · {selectedRoute.equ_ticker ?? 'Unknown symbol'} · {selectedRoute.order_as_of_date}</p>
+                <p className="text-sm text-muted-foreground">{selectedRoute.order_id} · {selectedRoute.route_id} · {selectedRoute.equ_ticker ?? 'Unknown symbol'} · {formatTradeDate(selectedRoute.order_as_of_date)}</p>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

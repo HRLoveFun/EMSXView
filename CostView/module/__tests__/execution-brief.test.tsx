@@ -19,14 +19,19 @@ const block = {
   route_count: 3,
   order_shares: 2500,
   fill_shares: 900,
+  currency: 'USD',
   order_notional_usd: 220000,
   fill_notional_usd: 90000,
   unfilled_notional_usd: 130000,
+  order_notional_local: 220000,
+  fill_notional_local: 90000,
+  unfilled_notional_local: 130000,
   completion: 0.36,
   arrival_cost_bps: -11.5,
   wagner_is_bps: -18.0,
   pnl_vwap: -7.5,
   opportunity_cost_usd: -60,
+  opportunity_cost_local: -60,
   delay_cost_usd: -25,
   trading_cost_usd: -38,
 };
@@ -60,7 +65,9 @@ const brief: ExecutionBriefPayload = {
   filters: { trader: [], ticker: [], exchange: [], side: [], strategy_type: [], algo: [], broker: [] },
   coverage: {
     orders: 2, symbols: 2, traders: 1, exchanges: ['US'], route_count: 3,
+    currencies: ['USD'],
     fill_notional_usd: 90000, order_notional_usd: 220000,
+    fill_notional_local: 90000, order_notional_local: 220000,
     fx_missing_orders: 0, order_notional_unpriced_orders: 0, unpriced_routes: 0,
   },
   overview: { ...block, zero_fill_orders: 1 },
@@ -71,34 +78,87 @@ const brief: ExecutionBriefPayload = {
     mixed_orders: 0,
   },
   completion_buckets: [
-    { key: 'complete', label: '完全成交', orders: 0, order_shares: 0, fill_shares: 0,
-      order_notional_usd: 0, completion: null, share_of_orders: 0, share_of_notional: 0 },
     { key: 'overfill', label: '超成交（数据矛盾）', orders: 0, order_shares: 0, fill_shares: 0,
-      order_notional_usd: 0, completion: null, share_of_orders: 0, share_of_notional: 0 },
-    { key: 'partial', label: '部分成交', orders: 1, order_shares: 1500, fill_shares: 900,
-      order_notional_usd: 120000, completion: 0.6, share_of_orders: 0.5, share_of_notional: 0.55 },
+      currency: 'USD', order_notional_usd: 0, order_notional_local: 0,
+      route_count: 0, completion: null, share_of_orders: 0, share_of_notional: 0 },
     { key: 'zero', label: '零成交', orders: 1, order_shares: 1000, fill_shares: 0,
-      order_notional_usd: 100000, completion: 0, share_of_orders: 0.5, share_of_notional: 0.45 },
+      currency: 'USD', order_notional_usd: 100000, order_notional_local: 100000,
+      route_count: 1, completion: 0, share_of_orders: 0.5, share_of_notional: 0.45 },
+    { key: 'partial', label: '部分成交', orders: 1, order_shares: 1500, fill_shares: 900,
+      currency: 'USD', order_notional_usd: 120000, order_notional_local: 120000,
+      route_count: 2, completion: 0.6, share_of_orders: 0.5, share_of_notional: 0.55 },
+    { key: 'complete', label: '完全成交', orders: 0, order_shares: 0, fill_shares: 0,
+      currency: 'USD', order_notional_usd: 0, order_notional_local: 0,
+      route_count: 0, completion: null, share_of_orders: 0, share_of_notional: 0 },
   ],
-  strategy_mix: [
-    { key: 'VWAP', label: 'VWAP', orders: 2, route_count: 3,
-      order_notional_usd: 220000, fill_notional_usd: 90000, completion: 0.36,
-      arrival_cost_bps: -11.5, wagner_is_bps: -18, opportunity_cost_usd: -60, share_of_orders: 1 },
-  ],
+  route_stats: {
+    available: true,
+    overview: { ...block, route_count: 3 },
+    sides: {
+      buy: { ...block, route_count: 2 },
+      sell: { ...block, orders: 0, route_count: 1 },
+      other: { ...block, orders: 0, route_count: 0 },
+      mixed_orders: 0,
+    },
+    completion_buckets: [
+      { key: 'overfill', label: '超成交（数据矛盾）', orders: 0, order_shares: 0,
+        fill_shares: 0, currency: 'USD', order_notional_usd: 0, order_notional_local: 0,
+        route_count: 0, completion: null, share_of_orders: 0, share_of_notional: 0 },
+      { key: 'zero', label: '零成交', orders: 1, order_shares: 1000, fill_shares: 0,
+        currency: 'USD', order_notional_usd: 100000, order_notional_local: 100000,
+        route_count: 1, completion: 0, share_of_orders: 1 / 3, share_of_notional: 0.45 },
+      { key: 'partial', label: '部分成交', orders: 1, order_shares: 1500, fill_shares: 900,
+        currency: 'USD', order_notional_usd: 120000, order_notional_local: 120000,
+        route_count: 2, completion: 0.6, share_of_orders: 2 / 3, share_of_notional: 0.55 },
+      { key: 'complete', label: '完全成交', orders: 0, order_shares: 0, fill_shares: 0,
+        currency: 'USD', order_notional_usd: 0, order_notional_local: 0,
+        route_count: 0, completion: null, share_of_orders: 0, share_of_notional: 0 },
+    ],
+    algo_mix: [
+      { key: 'vwap', label: 'vwap', orders: 2, route_count: 3, currency: 'USD',
+        order_notional_usd: 220000, fill_notional_usd: 90000,
+        order_notional_local: 220000, fill_notional_local: 90000,
+        completion: 0.36, arrival_cost_bps: -11.5, wagner_is_bps: -18,
+        opportunity_cost_usd: -60, opportunity_cost_local: -60,
+        share_of_orders: 1, share_of_routes: 1 },
+    ],
+    broker_mix: [
+      { key: 'BROKER_A', label: 'BROKER_A', orders: 2, route_count: 3, currency: 'USD',
+        order_notional_usd: 220000, fill_notional_usd: 90000,
+        order_notional_local: 220000, fill_notional_local: 90000,
+        completion: 0.36, arrival_cost_bps: -11.5, wagner_is_bps: -18,
+        opportunity_cost_usd: -60, opportunity_cost_local: -60,
+        share_of_orders: 1, share_of_routes: 1 },
+    ],
+    top_traders: [
+      { key: 'HRCHEN', label: 'HRCHEN', orders: 2, route_count: 3, currency: 'USD',
+        order_notional_usd: 220000, fill_notional_usd: 90000,
+        order_notional_local: 220000, fill_notional_local: 90000,
+        completion: 0.36, arrival_cost_bps: -11.5, wagner_is_bps: -18,
+        opportunity_cost_usd: -60, opportunity_cost_local: -60,
+        share_of_orders: 1, share_of_routes: 1 },
+    ],
+  },
   algo_mix: [
-    { key: 'vwap', label: 'vwap', orders: 2, route_count: 3,
-      order_notional_usd: 220000, fill_notional_usd: 90000, completion: 0.36,
-      arrival_cost_bps: -11.5, wagner_is_bps: -18, opportunity_cost_usd: -60, share_of_orders: 1 },
+    { key: 'vwap', label: 'vwap', orders: 2, route_count: 3, currency: 'USD',
+      order_notional_usd: 220000, fill_notional_usd: 90000,
+      order_notional_local: 220000, fill_notional_local: 90000,
+      completion: 0.36, arrival_cost_bps: -11.5, wagner_is_bps: -18,
+      opportunity_cost_usd: -60, opportunity_cost_local: -60, share_of_orders: 1, share_of_routes: 1 },
   ],
   broker_mix: [
-    { key: 'BROKER_A', label: 'BROKER_A', orders: 2, route_count: 3,
-      order_notional_usd: 220000, fill_notional_usd: 90000, completion: 0.36,
-      arrival_cost_bps: -11.5, wagner_is_bps: -18, opportunity_cost_usd: -60, share_of_orders: 1 },
+    { key: 'BROKER_A', label: 'BROKER_A', orders: 2, route_count: 3, currency: 'USD',
+      order_notional_usd: 220000, fill_notional_usd: 90000,
+      order_notional_local: 220000, fill_notional_local: 90000,
+      completion: 0.36, arrival_cost_bps: -11.5, wagner_is_bps: -18,
+      opportunity_cost_usd: -60, opportunity_cost_local: -60, share_of_orders: 1, share_of_routes: 1 },
   ],
   top_traders: [
-    { key: 'HRCHEN', label: 'HRCHEN', orders: 2, route_count: 3,
-      order_notional_usd: 220000, fill_notional_usd: 90000, completion: 0.36,
-      arrival_cost_bps: -11.5, wagner_is_bps: -18, opportunity_cost_usd: -60, share_of_orders: 1 },
+    { key: 'HRCHEN', label: 'HRCHEN', orders: 2, route_count: 3, currency: 'USD',
+      order_notional_usd: 220000, fill_notional_usd: 90000,
+      order_notional_local: 220000, fill_notional_local: 90000,
+      completion: 0.36, arrival_cost_bps: -11.5, wagner_is_bps: -18,
+      opportunity_cost_usd: -60, opportunity_cost_local: -60, share_of_orders: 1, share_of_routes: 1 },
   ],
   top_orders: {
     by_arrival: [{
@@ -106,16 +166,22 @@ const brief: ExecutionBriefPayload = {
       exchange: 'US', side: 'BUY', strategy_type: 'VWAP', algo: 'vwap', broker: 'BROKER_A',
       trader_name: 'HRCHEN', route_count: 2, order_shares: 1500, fill_shares: 900,
       completion: 0.6, vwap: null, arrival_cost_bps: -12, wagner_is_bps: -20,
-      pnl_vwap: -8, order_notional_usd: 120000, fill_notional_usd: 90000,
-      unfilled_shares: 600, unfilled_notional_usd: 30000, opportunity_cost_usd: -20,
+      pnl_vwap: -8, currency: 'USD',
+      order_notional_usd: 120000, fill_notional_usd: 90000,
+      order_notional_local: 120000, fill_notional_local: 90000,
+      unfilled_shares: 600, unfilled_notional_usd: 30000, unfilled_notional_local: 30000,
+      opportunity_cost_usd: -20, opportunity_cost_local: -20,
     }],
     by_unfilled: [{
       order_id: 'O2', order_as_of_date: '20261126', ticker: 'MSFT US Equity',
       exchange: 'US', side: 'SELL', strategy_type: 'VWAP', algo: 'vwap', broker: 'BROKER_A',
       trader_name: 'HRCHEN', route_count: 1, order_shares: 1000, fill_shares: 0,
       completion: 0, vwap: null, arrival_cost_bps: null, wagner_is_bps: null,
-      pnl_vwap: null, order_notional_usd: 100000, fill_notional_usd: 0,
-      unfilled_shares: 1000, unfilled_notional_usd: 100000, opportunity_cost_usd: -40,
+      pnl_vwap: null, currency: 'USD',
+      order_notional_usd: 100000, fill_notional_usd: 0,
+      order_notional_local: 100000, fill_notional_local: 0,
+      unfilled_shares: 1000, unfilled_notional_usd: 100000, unfilled_notional_local: 100000,
+      opportunity_cost_usd: -40, opportunity_cost_local: -40,
     }],
     by_opportunity: [],
   },
@@ -125,7 +191,7 @@ const brief: ExecutionBriefPayload = {
     top_orders: [{
       order_id: 'O2', order_as_of_date: '20261126', ticker: 'MSFT US Equity',
       side: 'BUY', severity: 'critical',
-      reasons: [{ key: 'fill_pct', label: 'Fill Rate', severity: 'critical', value: 0, unit: 'percent' }],
+      reasons: [{ key: 'fill_pct', label: 'Fill Rate', severity: 'critical', value: 190.0461, unit: 'percent' }],
     }],
     scope: 'order-level', note: '订单级口径',
   },
@@ -160,10 +226,14 @@ describe('ExecutionBriefView', () => {
     renderView();
 
     await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
-    expect(screen.getByText('委托金额（USD）')).toBeInTheDocument();
-    expect(screen.getByText('买卖拆分')).toBeInTheDocument();
-    expect(screen.getByText('完成状态分桶')).toBeInTheDocument();
-    expect(screen.getByText('零成交')).toBeInTheDocument();
+    expect(screen.getAllByText('委托金额（USD / 本币）').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('买卖拆分')).toHaveLength(2);
+    expect(screen.getByText('订单级')).toBeInTheDocument();
+    expect(screen.getByText('Route 级')).toBeInTheDocument();
+    expect(screen.getAllByText('完成状态分桶')).toHaveLength(2);
+    expect(screen.getAllByText('零成交').length).toBeGreaterThan(0);
+    // 命中规则数值统一 2 位小数（后端 round(..., 2) + 前端 toFixed(2) 补尾零）
+    expect(screen.getByText(/Fill Rate 190\.05percent/)).toBeInTheDocument();
     expect(screen.getByText('组合 / 账户维度')).toBeInTheDocument();
     expect(screen.getByText('未覆盖')).toBeInTheDocument();
     // Overview 退役后，数据就绪标识并入 Brief 头部
