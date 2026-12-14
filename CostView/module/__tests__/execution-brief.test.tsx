@@ -227,10 +227,10 @@ describe('ExecutionBriefView', () => {
 
     await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
     expect(screen.getAllByText('委托金额（USD / 本币）').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('买卖拆分')).toHaveLength(2);
-    expect(screen.getByText('订单级')).toBeInTheDocument();
-    expect(screen.getByText('Route 级')).toBeInTheDocument();
-    expect(screen.getAllByText('完成状态分桶')).toHaveLength(2);
+    expect(screen.getByText('买卖拆分')).toBeInTheDocument();
+    expect(screen.getByText('完成状态分桶')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '订单级' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Route 级' })).toBeInTheDocument();
     expect(screen.getAllByText('零成交').length).toBeGreaterThan(0);
     // 命中规则数值统一 2 位小数（后端 round(..., 2) + 前端 toFixed(2) 补尾零）
     expect(screen.getByText(/Fill Rate 190\.05percent/)).toBeInTheDocument();
@@ -287,6 +287,34 @@ describe('ExecutionBriefView', () => {
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
 
     await waitFor(() => expect(mockFetchBrief.mock.calls.length).toBe(callsBefore + 1));
+  });
+
+  it('统计面板在订单级与 Route 级间切换，不重复渲染两套面板', async () => {
+    renderView();
+    await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
+
+    expect(screen.getAllByText('订单占比').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Route 占比')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Route 级' }));
+
+    await waitFor(() => expect(screen.getAllByText('Route 占比').length).toBeGreaterThan(0));
+    expect(screen.queryByText('订单占比')).not.toBeInTheDocument();
+    // 同一组面板只渲染一次
+    expect(screen.getByText('买卖拆分')).toBeInTheDocument();
+  });
+
+  it('Route 级不可用时禁用切换并回落订单级', async () => {
+    mockFetchBrief.mockResolvedValue({
+      ...brief,
+      route_stats: { available: false, reason: '盘中临时口径没有逐 route 明细' },
+    });
+    renderView();
+    await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
+
+    expect(screen.getByRole('button', { name: 'Route 级' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '订单级' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/没有逐 route 明细/)).toBeInTheDocument();
   });
 
   it('页面只保留一个手动操作入口：包头「刷新」', async () => {
