@@ -33,7 +33,7 @@ const SINGLE_DAY_PRESETS: readonly BriefPeriodPreset[] = ['today', 'prev', 'day'
 /** 轻区间：数据日变化时自动重查；月/季/年/自定义区间只提示。 */
 const LIGHT_PRESETS = new Set<BriefPeriodPreset>(['today', 'prev', 'day', 'week']);
 
-/** 请求范围 → 实际范围的差异原因（后端 resolution.reason）。 */
+/** 请求时间范围与实际解析结果的差异原因（后端 resolution.reason）。 */
 const RESOLUTION_REASONS: Record<string, string> = {
   formal_requested: '按正式口径查询',
   intraday_requested: '按当日临时口径查询',
@@ -370,7 +370,7 @@ export function ExecutionBriefView({
 
           {data.resolution && (
             <div className="rounded-lg border border-border bg-muted/20 px-4 py-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">实际范围</span>
+              <span className="font-medium text-foreground">时间范围</span>
               <span className="ml-2">请求：{describeRequested(data.resolution)}</span>
               <span className="mx-1">→</span>
               <span>

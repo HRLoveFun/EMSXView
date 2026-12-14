@@ -4,7 +4,7 @@ import type { ExportHtmlThresholdPayload } from './client';
 
 // -- Execution brief（230）-----------------------------------------------------
 
-/** 执行简报查询参数（期间预设或自定义区间；维度多值逗号拼接）。 */
+/** 执行简报查询参数（时间范围预设或自定义区间；维度多值逗号拼接）。 */
 export interface ExecutionBriefQuery {
   preset: BriefPeriodPreset;
   /** custom 模式必填（YYYY-MM-DD 或 YYYYMMDD） */
