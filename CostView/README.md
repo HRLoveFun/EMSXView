@@ -153,6 +153,7 @@ python main.py
 - **金额双币（2026-12-14 起）**：Brief 的委托金额 / 成交金额 / 未成交金额 / 机会成本同时下发 USD 与**本币**两套字段（`*_usd` / `*_local`）。本币合计只在组内币种一致时计算；多币种（如同时含 USD 与 HKD）直接相加没有业务含义，此时本币字段为 `null`、前端显示「—」，并在 `coverage.currencies` 披露币种清单。
 - **Brief 左订单级 / 右 Route 级**：左栏保留订单级面板；右栏 `route_stats` 以同一筛选、同一金额口径输出 Route 级买卖拆分、完成分桶与算法 / 券商 / 交易员分布，占比按 route 数计算，用于与订单级逐块对照。注意两侧筛选语义不同：订单级是「任一路由命中即保留整单」，Route 级是逐 route 行级命中，因此多路由订单在维度筛选下不会逐项加总相等。盘中临时口径没有逐 route 明细，右栏显式提示不可用。
 - **完成分桶顺序（2026-12-14 起）**：超成交（数据矛盾）→ 零成交 → 部分成交 → 完全成交，数据矛盾与未执行优先暴露。
+- **异常命中值精度（2026-12-14 起）**：`anomaly_query.evaluate_metrics` 是命中规则数值的唯一源头，`value` 统一 `round(..., 2)`；Brief 异常摘要与 CSV / HTML 文本再以两位小数渲染（如 `Pnl VWAP 190.05bps`、`ADV20 Participation 27.90percent`）。
 - **时间范围文案单源**：`module/lib/filter-capabilities.ts::PERIOD_OPTIONS` 是预设标签/说明的唯一来源，共用面板下拉与 Brief「实际范围」解析展示共用；日期统一由 `report-format.ts::formatTradeDate` 渲染为 `YYYY-MM-DD`。
 - **Pnl VWAP 必须带口径展示**：Analysis 为路由未加权均值（当前页），Scorecard 为 `|pnl_vwap|` 未加权均值，Report/Brief 为成交额加权，Trader 为订单内股数加权；不得都叫 `Avg Pnl VWAP`。统一文案见 `module/lib/metric-labels.ts`。
 - **页面结构**（2026-12-09）：Overview 页退役，消除「看板继承 Analysis 隐藏筛选」的耦合。默认落地页为 Brief；数据新鲜度并入 Brief 头部（独立走 `/api/tca/data-freshness`），Regime 分布并入 Report，上次导出记录移入 ExportDialog。筛选改为**模块级共用面板**（`components/UnifiedFilterPanel.tsx`），各页消费同一份统一筛选态；生效方式按子模块收敛（见上节），Analysis 由面板 Analyze 手动触发。

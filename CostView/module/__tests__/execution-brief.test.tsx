@@ -191,7 +191,7 @@ const brief: ExecutionBriefPayload = {
     top_orders: [{
       order_id: 'O2', order_as_of_date: '20261126', ticker: 'MSFT US Equity',
       side: 'BUY', severity: 'critical',
-      reasons: [{ key: 'fill_pct', label: 'Fill Rate', severity: 'critical', value: 0, unit: 'percent' }],
+      reasons: [{ key: 'fill_pct', label: 'Fill Rate', severity: 'critical', value: 190.0461, unit: 'percent' }],
     }],
     scope: 'order-level', note: '订单级口径',
   },
@@ -232,6 +232,8 @@ describe('ExecutionBriefView', () => {
     expect(screen.getByText('Route 级')).toBeInTheDocument();
     expect(screen.getAllByText('完成状态分桶')).toHaveLength(2);
     expect(screen.getAllByText('零成交').length).toBeGreaterThan(0);
+    // 命中规则数值统一 2 位小数（后端 round(..., 2) + 前端 toFixed(2) 补尾零）
+    expect(screen.getByText(/Fill Rate 190\.05percent/)).toBeInTheDocument();
     expect(screen.getByText('组合 / 账户维度')).toBeInTheDocument();
     expect(screen.getByText('未覆盖')).toBeInTheDocument();
     // Overview 退役后，数据就绪标识并入 Brief 头部

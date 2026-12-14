@@ -378,7 +378,10 @@ export function AnomalyPanel({ anomaly }: { anomaly: TraderAnomalySummary }) {
                   <td className="py-1 pr-2 text-left">{order.ticker ?? nbsp}</td>
                   <td className="py-1 pr-2 text-left">{order.side ?? nbsp}</td>
                   <td className="py-1 pr-2 text-left">
-                    {order.reasons.map((reason) => `${reason.label} ${reason.value}${reason.unit}`).join('；')}
+                    {order.reasons.map((reason) => (
+                      // 后端已按 2 位小数计算；toFixed(2) 只负责补齐尾零（27.9 → 27.90）
+                      `${reason.label} ${Number(reason.value).toFixed(2)}${reason.unit}`
+                    )).join('；')}
                   </td>
                 </tr>
               ))}

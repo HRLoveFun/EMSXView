@@ -299,7 +299,8 @@ def evaluate_metrics(
         if severity != "none":
             hits.append({
                 "key": key, "label": _RULE_LABELS[key],
-                "value": round(value, 4), "unit": _RULE_UNITS[key],
+                # 命中值统一保留 2 位小数：Brief / Trader 异常摘要与 CSV 共用该源头。
+                "value": round(value, 2), "unit": _RULE_UNITS[key],
                 "severity": severity,
             })
     return hits
@@ -954,9 +955,11 @@ _ANOMALY_CSV_COLUMNS: tuple[str, ...] = (
 
 
 def _format_hit(hit: dict[str, Any]) -> str:
-    """命中规则的可读串：``标签 数值单位 (严重度)``。"""
+    """命中规则的可读串：``标签 数值单位 (严重度)``；数值统一保留 2 位小数。"""
     label = hit.get("label") or hit.get("key") or ""
-    return f"{label} {hit.get('value')}{hit.get('unit')} ({hit.get('severity')})"
+    value = hit.get("value")
+    value_text = f"{value:.2f}" if isinstance(value, (int, float)) else str(value)
+    return f"{label} {value_text}{hit.get('unit')} ({hit.get('severity')})"
 
 
 def export_anomaly_rows_csv(rows: list[dict[str, Any]], path: str | Path) -> Path:
