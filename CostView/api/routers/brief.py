@@ -1,10 +1,10 @@
 """执行简报 router — ``GET /api/tca/brief``（230）。
 
-期间可选：``last=today|prev|day|week|month|quarter|year``、
+时间范围可选：``last=today|prev|day|week|month|quarter|year``、
 显式 ``start_date/end_date``（YYYYMMDD）或单日 ``trade_date``（三者互斥）。
 
 交易日解析按**所选市场的本地日期**（``CostView.src.brief_time``），
-``source`` 只决定同一目标日内的数据来源，不再改变日期或期间：
+``source`` 只决定同一目标日内的数据来源，不再改变日期或时间范围：
 
 - ``formal``：正式库；
 - ``intraday``：当日盘中临时库（仅单日）；
@@ -114,7 +114,7 @@ class BriefResponse(BaseModel):
 async def get_execution_brief(
     last: Optional[str] = Query(
         None, pattern="^(day|prev|today|week|month|quarter|year)$",
-        description="期间预设：today=当天（市场本地）/prev=上一交易日/day=最近数据日/…",
+        description="时间范围预设：today=当天（市场本地）/prev=上一交易日/day=最近数据日/…",
     ),
     start_date: Optional[str] = Query(None, pattern=_DATE_PATTERN),
     end_date: Optional[str] = Query(None, pattern=_DATE_PATTERN),
@@ -145,12 +145,12 @@ async def get_execution_brief(
     if trade_date and (last or start_date or end_date):
         raise HTTPException(
             status_code=422,
-            detail="trade_date 与 last / start_date / end_date 互斥，只能选择一种期间参数",
+            detail="trade_date 与 last / start_date / end_date 互斥，只能选择一种时间范围参数",
         )
     if last and (start_date or end_date):
         raise HTTPException(
             status_code=422,
-            detail="last 与 start_date / end_date 互斥，只能选择一种期间参数",
+            detail="last 与 start_date / end_date 互斥，只能选择一种时间范围参数",
         )
     effective_last = last
     if not last and not start_date and not end_date and not trade_date:
@@ -176,7 +176,7 @@ async def get_execution_brief(
 
         requested_source = source
         if requested_source == "intraday" and not target.single_day:
-            raise ValueError("当日临时口径仅支持单日期间；区间请改用正式口径。")
+            raise ValueError("当日临时口径仅支持单日时间范围；区间请改用正式口径。")
         if requested_source == "intraday" and target.non_trading_day:
             raise ValueError(
                 f"目标日期 {target.trade_date} 为非交易日，没有盘中数据；请改用正式口径。"
