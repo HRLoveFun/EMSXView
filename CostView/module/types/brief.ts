@@ -1,7 +1,7 @@
 import type { LastPreset } from './common';
 import type { TraderAnomalySummary } from './trader';
 
-/** 前端可选期间：单日预设（今天/上一交易日）与相对区间、自定义区间。 */
+/** 前端可选时间范围：单日预设（今天/上一交易日）与相对区间、自定义区间。 */
 export type BriefPeriodPreset = LastPreset | 'today' | 'prev' | 'custom';
 
 /** 后端解析后可能返回的预设（custom 单日会归一为 trade_date）。 */
@@ -15,13 +15,13 @@ interface ExecutionBriefPeriod {
   preset: BriefResolvedPreset;
   label: string;
   as_of_date: string | null;
-  /** 相对期间的计算基准日（非「数据截至日」） */
+  /** 相对时间范围的计算基准日（非「数据截至日」） */
   reference_date?: string | null;
-  /** 期间内实际最新成交日；期间无数据时为 null */
+  /** 时间范围内实际最新成交日；时间范围无数据时为 null */
   data_as_of?: string | null;
 }
 
-/** 请求期间与实际解析结果的差异说明（前端只展示，不参与计算）。 */
+/** 请求时间范围与实际解析结果的差异说明（前端只展示，不参与计算）。 */
 export interface BriefResolution {
   requested: {
     last: string | null;
@@ -214,12 +214,12 @@ export interface ExecutionBriefPayload {
   notes: string[];
   /** 表/视图缺失等数据源提示（缺省 = 无） */
   data_source_warning?: string;
-  /** 数据就绪状态：ok / no_data（期间无数据）/ no_trades（盘中确无订单）/ not_ready */
+  /** 数据就绪状态：ok / no_data（时间范围无数据）/ no_trades（盘中确无订单）/ not_ready */
   data_status?: BriefDataStatus;
   /** 正式库可用区间，空结果时用于提示「最近可用日」 */
   available_range?: { start: string; end: string } | null;
   /** 临时口径快照滞后分钟数（无清单或解析失败时为 null） */
   stale_minutes?: number | null;
-  /** 请求期间 → 实际期间 / 来源 / 原因 */
+  /** 请求时间范围 → 实际时间范围 / 来源 / 原因 */
   resolution?: BriefResolution;
 }
