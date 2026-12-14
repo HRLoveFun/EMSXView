@@ -109,8 +109,10 @@ export interface ExecutionBriefCompletionBucket {
   order_notional_usd: number | null;
   order_notional_local: number | null;
   completion: number | null;
-  /** 订单级按订单数；Route 级分组下按 route 数（语义由所在 panel 决定） */
+  /** 订单占比（按去重订单数） */
   share_of_orders: number | null;
+  /** Route 占比（按 route 数） */
+  share_of_routes: number | null;
   share_of_notional: number | null;
 }
 

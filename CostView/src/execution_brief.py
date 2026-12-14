@@ -766,11 +766,12 @@ def _bucket_key(row: dict[str, Any]) -> str:
 def _completion_buckets(
     rows: list[dict[str, Any]],
     block_fn=_block,
-    *,
-    share_key: str = "orders",
 ) -> list[dict[str, Any]]:
-    """完成状态分桶；``share_key`` 决定占比按订单数还是 route 数计算。"""
-    total_units = len(rows)
+    """完成状态分桶；同时输出订单占比与 Route 占比（两种粒度都有意义）。"""
+    total_orders = len({
+        (row.get("order_id"), row.get("order_as_of_date")) for row in rows
+    })
+    total_routes = sum(_int(r.get("route_count")) or 0 for r in rows)
     total_notional = _sum([_float(r.get("order_notional_usd")) for r in rows])
     buckets = []
     for key, label in _COMPLETION_BUCKETS:
@@ -788,7 +789,10 @@ def _completion_buckets(
             "order_notional_local": block["order_notional_local"],
             "completion": block["completion"],
             "share_of_orders": (
-                block[share_key] / total_units if total_units else None
+                block["orders"] / total_orders if total_orders else None
+            ),
+            "share_of_routes": (
+                block["route_count"] / total_routes if total_routes else None
             ),
             "share_of_notional": (
                 block["order_notional_usd"] / total_notional
@@ -962,9 +966,7 @@ def _route_stats(route_rows: list[dict[str, Any]]) -> dict[str, Any]:
         "available": True,
         "overview": _route_block(route_rows),
         "sides": _side_split(route_rows, _route_block),
-        "completion_buckets": _completion_buckets(
-            route_rows, _route_block, share_key="route_count",
-        ),
+        "completion_buckets": _completion_buckets(route_rows, _route_block),
         "algo_mix": _dimension_rows(route_rows, "algo", 20, _route_block),
         "broker_mix": _dimension_rows(route_rows, "broker", 20, _route_block),
         "top_traders": _dimension_rows(route_rows, "trader_name", 20, _route_block),

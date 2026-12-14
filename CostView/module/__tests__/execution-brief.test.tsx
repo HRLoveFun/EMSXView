@@ -80,16 +80,16 @@ const brief: ExecutionBriefPayload = {
   completion_buckets: [
     { key: 'overfill', label: '超成交（数据矛盾）', orders: 0, order_shares: 0, fill_shares: 0,
       currency: 'USD', order_notional_usd: 0, order_notional_local: 0,
-      route_count: 0, completion: null, share_of_orders: 0, share_of_notional: 0 },
+      route_count: 0, completion: null, share_of_orders: 0, share_of_routes: 0, share_of_notional: 0 },
     { key: 'zero', label: '零成交', orders: 1, order_shares: 1000, fill_shares: 0,
       currency: 'USD', order_notional_usd: 100000, order_notional_local: 100000,
-      route_count: 1, completion: 0, share_of_orders: 0.5, share_of_notional: 0.45 },
+      route_count: 1, completion: 0, share_of_orders: 0.5, share_of_routes: 1 / 3, share_of_notional: 0.45 },
     { key: 'partial', label: '部分成交', orders: 1, order_shares: 1500, fill_shares: 900,
       currency: 'USD', order_notional_usd: 120000, order_notional_local: 120000,
-      route_count: 2, completion: 0.6, share_of_orders: 0.5, share_of_notional: 0.55 },
+      route_count: 2, completion: 0.6, share_of_orders: 0.5, share_of_routes: 2 / 3, share_of_notional: 0.55 },
     { key: 'complete', label: '完全成交', orders: 0, order_shares: 0, fill_shares: 0,
       currency: 'USD', order_notional_usd: 0, order_notional_local: 0,
-      route_count: 0, completion: null, share_of_orders: 0, share_of_notional: 0 },
+      route_count: 0, completion: null, share_of_orders: 0, share_of_routes: 0, share_of_notional: 0 },
   ],
   route_stats: {
     available: true,
@@ -103,16 +103,16 @@ const brief: ExecutionBriefPayload = {
     completion_buckets: [
       { key: 'overfill', label: '超成交（数据矛盾）', orders: 0, order_shares: 0,
         fill_shares: 0, currency: 'USD', order_notional_usd: 0, order_notional_local: 0,
-        route_count: 0, completion: null, share_of_orders: 0, share_of_notional: 0 },
+        route_count: 0, completion: null, share_of_orders: 0, share_of_routes: 0, share_of_notional: 0 },
       { key: 'zero', label: '零成交', orders: 1, order_shares: 1000, fill_shares: 0,
         currency: 'USD', order_notional_usd: 100000, order_notional_local: 100000,
-        route_count: 1, completion: 0, share_of_orders: 1 / 3, share_of_notional: 0.45 },
+        route_count: 1, completion: 0, share_of_orders: 1 / 3, share_of_routes: 1 / 3, share_of_notional: 0.45 },
       { key: 'partial', label: '部分成交', orders: 1, order_shares: 1500, fill_shares: 900,
         currency: 'USD', order_notional_usd: 120000, order_notional_local: 120000,
-        route_count: 2, completion: 0.6, share_of_orders: 2 / 3, share_of_notional: 0.55 },
+        route_count: 2, completion: 0.6, share_of_orders: 2 / 3, share_of_routes: 2 / 3, share_of_notional: 0.55 },
       { key: 'complete', label: '完全成交', orders: 0, order_shares: 0, fill_shares: 0,
         currency: 'USD', order_notional_usd: 0, order_notional_local: 0,
-        route_count: 0, completion: null, share_of_orders: 0, share_of_notional: 0 },
+        route_count: 0, completion: null, share_of_orders: 0, share_of_routes: 0, share_of_notional: 0 },
     ],
     algo_mix: [
       { key: 'vwap', label: 'vwap', orders: 2, route_count: 3, currency: 'USD',
@@ -293,13 +293,16 @@ describe('ExecutionBriefView', () => {
     renderView();
     await waitFor(() => expect(screen.getByText('订单数')).toBeInTheDocument());
 
+    // 订单占比与 Route 占比两列同时展示
     expect(screen.getAllByText('订单占比').length).toBeGreaterThan(0);
-    expect(screen.queryByText('Route 占比')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Route 占比').length).toBeGreaterThan(0);
+    expect(screen.getByText(/按订单汇总/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Route 级' }));
 
-    await waitFor(() => expect(screen.getAllByText('Route 占比').length).toBeGreaterThan(0));
-    expect(screen.queryByText('订单占比')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/按 route 逐行统计/)).toBeInTheDocument());
+    expect(screen.getAllByText('订单占比').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Route 占比').length).toBeGreaterThan(0);
     // 同一组面板只渲染一次
     expect(screen.getByText('买卖拆分')).toBeInTheDocument();
   });

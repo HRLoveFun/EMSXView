@@ -89,6 +89,9 @@ def test_brief_overview_and_buckets(tmp_path):
     assert buckets["zero"]["orders"] == 1
     assert buckets["overfill"]["orders"] == 0
     assert buckets["zero"]["share_of_orders"] == pytest.approx(1 / 3)
+    # Route 占比按 route 数：partial 2/4、zero 1/4、complete 1/4
+    assert buckets["partial"]["share_of_routes"] == pytest.approx(2 / 4)
+    assert buckets["zero"]["share_of_routes"] == pytest.approx(1 / 4)
 
 
 def test_brief_cost_and_unfilled(tmp_path):
@@ -133,6 +136,8 @@ def test_brief_traders_and_route_stats(tmp_path):
     route_buckets = {b["key"]: b for b in route_stats["completion_buckets"]}
     assert route_buckets["partial"]["route_count"] == 2
     assert route_buckets["partial"]["orders"] == 1
+    assert route_buckets["partial"]["share_of_routes"] == pytest.approx(2 / 4)
+    assert route_buckets["partial"]["share_of_orders"] == pytest.approx(1 / 3)
     # Route 级维度占比按 route 数计算
     assert route_stats["broker_mix"][0]["share_of_routes"] == pytest.approx(1.0)
 
