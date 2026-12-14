@@ -57,7 +57,7 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 | Plan | shares/min / 0 位 | Qty ÷ 策略窗口时长（`strategyStartTime`→`strategyEndTime`） | 策略窗口缺失或 end ≤ start |
 | Speed× | 倍 / 2 位 | Speed ÷ Plan | Plan 不可得 |
 | Ahead pp | 百分点 / 1 位 | Fill% − 已过计划窗口占比 | 策略窗口或起始时间缺失 |
-| Ivl Vol | shares / 千分位 | 当前累计市场量 − 基线累计市场量（实时订阅 `VOLUME`） | 无行情、行情过期、ΔVOL ≤ 0 |
+| Ivl Vol | shares / 千分位 | 当前累计市场量 − 基线累计市场量（实时订阅 `VOLUME`；基线缺失时可由 J3 10s bar 按路由起点回填） | 无行情、行情过期、ΔVOL ≤ 0 |
 | Ivl Fill% | 百分比 / 2 位 | 路由 Δfilled ÷ Ivl Vol | 无行情、行情过期、无基线、无区间量 |
 | Vol Cap | 百分比 / 2 位 | 券商实时 `strategyPartRate1`，缺失回落 `strategyPartRate2`；再缺失用下单时持久化的 `strategyParams` 提取值（`persisted_part_rate1/2`），÷100 | 券商未推送且下单未提交可识别字段 |
 | Cap× | 倍 / 2 位 | Ivl Fill% ÷ Vol Cap | Ivl Fill% 或 Vol Cap 不可得 |
@@ -67,7 +67,7 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 | Flags | — | 规则码：`PARTICIPATION_OVER_CAP`、`FILL_SPEED_HIGH`、`FILL_AHEAD_OF_SCHEDULE`、`VWAP_DEVIATION`；`CAP_MISSING` 为 info（cap 不可得且参与率 ≥ 10% review 阈值，不进入告警计数） | 观测窗口未满 1 分钟时整体不评估 |
 | Data | — | 不可得原因清单：`no quote` / `stale quote` / `stale volume` / `stale vwap` / `no baseline` / `since first sample (partial window)` / `no vwap` / `no interval volume` / `no cap` / `no schedule`；全部可得显示 `ok` | — |
 
-**基线口径**：路由起始前有行情样本时按起始时刻回查（`since_route_start`）；否则从首次采样起算（`since_first_sample`），此时 `Ivl Fill%` / `Speed` 只覆盖采样后的窗口，Data 列显式标注 `since first sample (partial window)`。API 同时返回 `baseline_at`（ISO UTC）、`baseline_volume`、`baseline_vwap`、`baseline_filled`，可直接核对区间实际起点；`since_first_sample` 的 `baseline_at` 是**服务首次采样时刻，不是路由创建时刻**。
+**基线口径**：路由起始前有行情样本时按起始时刻回查（`since_route_start`）；订阅覆盖不到路由起点（例如网关中断后重启）时，先用盘中库 `bars_10s_t0` 的 final 10s bar 按路由起点回填累计量/VWAP 与 `filled=0`（`since_route_start_bar`，此时区间量/VWAP/Fill% 覆盖完整路由区间，`deviation=ok`）；bar 也不可用或覆盖不足时才从首次采样起算（`since_first_sample`），此时 `Ivl Fill%` / `Speed` 只覆盖采样后的窗口，Data 列显式标注 `since first sample (partial window)`。API 同时返回 `baseline_at`（ISO UTC）、`baseline_volume`、`baseline_vwap`、`baseline_filled`，可直接核对区间实际起点；`since_first_sample` 的 `baseline_at` 是**服务首次采样时刻，不是路由创建时刻**。
 
 基线会写入运营库 `route_speed_baselines`，后端重启后首个 route-speed 请求自动恢复；因此重启不会再把已有基线重置为新的首次采样。若运营库不可用，仍回退为进程内基线并在重启后清零。样本序列本身不持久化，恢复后只保留基线绝对快照。
 

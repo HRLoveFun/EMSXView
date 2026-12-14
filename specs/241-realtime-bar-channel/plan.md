@@ -1,6 +1,6 @@
 # 241 — 盘中实时 bar 通道（独立设计）
 
-> L3 | 父计划：无（232 后续独立项）｜状态：**设计稿，未实施**｜前置：232 的 Route Speed 面板与数据可得性实测（`docs/report-route-speed-data-availability.md`）
+> L3 | 父计划：无（232 后续独立项）｜状态：**设计稿，P2 基线回填已局部实施（2026-12-14，未加开关/compare 阶段）**｜前置：232 的 Route Speed 面板与数据可得性实测（`docs/report-route-speed-data-availability.md`）
 
 ## 1. 问题
 
