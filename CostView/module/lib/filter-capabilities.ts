@@ -11,13 +11,38 @@ export const FILTER_FIELD_META: Record<FilterFieldKey, { label: string; group: F
   traders: { label: '交易员', group: 'dimension' },
   tickers: { label: '标的', group: 'dimension' },
   sides: { label: '方向', group: 'dimension' },
-  strategyTypes: { label: '策略类型', group: 'dimension' },
   algos: { label: '算法', group: 'dimension' },
   brokers: { label: 'Broker', group: 'dimension' },
   orderIds: { label: '订单号', group: 'dimension' },
   granularity: { label: '聚合粒度', group: 'scope' },
   sort: { label: '排序', group: 'scope' },
 };
+
+/**
+ * 时间范围预设文案的**唯一来源**：共用筛选面板下拉与 Brief 的解析结果展示都读这里。
+ *
+ * 此前面板维护一份「上周/上月/上季度/去年」、Brief 维护一份「每周/每月/每季/每年」，
+ * 同一个 `preset` 在页签间出现两种叫法；现在只保留更贴近口径的 Brief 版本。
+ */
+export const PERIOD_OPTIONS: ReadonlyArray<{
+  value: FilterPeriodPreset;
+  label: string;
+  title: string;
+}> = [
+  { value: 'today', label: '当天', title: '所选市场的当天（市场本地日期；盘中为临时口径）' },
+  { value: 'prev', label: '上一交易日', title: '所选市场的上一交易日（正式优先；正式未生成时可用当日临时）' },
+  { value: 'day', label: '最近数据日', title: '正式库最近一个有数据的交易日' },
+  { value: 'week', label: '每周', title: '上周一至上周日（与 TCA 报告同一预设）' },
+  { value: 'month', label: '每月', title: '上一个自然月' },
+  { value: 'quarter', label: '每季', title: '上一个自然季度' },
+  { value: 'year', label: '每年', title: '去年全年' },
+  { value: 'custom', label: '自定义', title: '指定起始与截止日期' },
+];
+
+/** 时间范围预设显示名（下拉 displayNames / 解析结果文案共用）。 */
+export const PERIOD_LABELS: Record<string, string> = Object.fromEntries(
+  PERIOD_OPTIONS.map((option) => [option.value, option.label]),
+);
 
 export const TAB_LABELS: Record<CostViewModuleTab, string> = {
   brief: 'Brief',
@@ -35,7 +60,7 @@ const TCA_TABS: readonly CostViewModuleTab[] = ['analysis', 'scorecard', 'evalua
 
 /** 多值维度字段（其余字段为标量/单选）。 */
 const MULTI_VALUE_FIELDS: readonly FilterFieldKey[] = [
-  'exchanges', 'traders', 'tickers', 'sides', 'strategyTypes', 'algos', 'brokers',
+  'exchanges', 'traders', 'tickers', 'sides', 'algos', 'brokers',
 ];
 
 /** 走多值契约的子模块（维度整组下发）。 */
@@ -72,7 +97,6 @@ export function isFieldApplicable(
       return MULTI_DIMENSION_TABS.includes(tab);
     case 'traders':
     case 'sides':
-    case 'strategyTypes':
       return tab === 'brief' || tab === 'trader';
     case 'tickers':
     case 'algos':
@@ -100,7 +124,7 @@ export function isMultiValueField(_tab: CostViewModuleTab, key: FilterFieldKey):
   return MULTI_VALUE_FIELDS.includes(key);
 }
 
-/** 当前子模块允许的期间预设；空数组表示该子模块不消费预设（整组冻结）。 */
+/** 当前子模块允许的时间范围预设；空数组表示该子模块不消费预设（整组冻结）。 */
 export function presetOptionsFor(tab: CostViewModuleTab): FilterPeriodPreset[] {
   if (tab === 'brief') return ['today', 'prev', 'day', 'week', 'month', 'quarter', 'year', 'custom'];
   if (tab === 'report') return ['day', 'week', 'month', 'quarter', 'year', 'custom'];
@@ -113,15 +137,15 @@ export function frozenReason(tab: CostViewModuleTab, key: FilterFieldKey): strin
   const label = FILTER_FIELD_META[key].label;
   if (tab === 'configure') return 'Configure 为配置页，不使用筛选条件';
   if (key === 'startDate' || key === 'endDate') {
-    // Brief / Report 的日期由「自定义」期间接管；其余页签根本不按日期取数
-    if (tab === 'brief' || tab === 'report') return `选择「自定义」期间后才可编辑${label}`;
+    // Brief / Report 的日期由「自定义」时间范围接管；其余页签根本不按日期取数
+    if (tab === 'brief' || tab === 'report') return `选择「自定义」时间范围后才可编辑${label}`;
     return `「${TAB_LABELS[tab]}」不使用日期区间筛选`;
   }
   return `「${TAB_LABELS[tab]}」不使用${label}筛选`;
 }
 
 /**
- * 页签切换时收敛期间预设（切页签的唯一入口调用）。
+ * 页签切换时收敛时间范围预设（切页签的唯一入口调用）。
  *
  * Brief 独有的「当天 / 上一交易日」在 Report / Monitoring 无对应项：
  * 不收敛会让面板没有任何选中项，后端还会静默回落到「最近数据日」。

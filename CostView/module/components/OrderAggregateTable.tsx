@@ -1,7 +1,7 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import type { TcaOrderAggregate } from '../types';
 import type { TcaOrderReport } from '../services/api';
-import { fmtBps, fmtCurrency, fmtDurationSec } from '../lib/report-format';
+import { fmtBps, fmtCurrency, fmtDurationSec, formatTradeDate } from '../lib/report-format';
 
 interface OrderAggregateTableProps {
   report: TcaOrderReport | null;
@@ -77,7 +77,7 @@ export function OrderAggregateTable({ report, error, isLoading }: OrderAggregate
               return (
                 <tr key={`${order.order_id}/${order.order_as_of_date}`} className="border-t border-border/60 transition-colors hover:bg-muted/30">
                   <td className="sticky left-0 z-10 bg-card px-3 py-3 font-mono text-xs">{order.order_id}</td>
-                  <td className="px-3 py-3 text-xs">{order.order_as_of_date}</td>
+                  <td className="px-3 py-3 text-xs">{formatTradeDate(order.order_as_of_date)}</td>
                   <td className="max-w-[180px] px-3 py-3 truncate" title={order.equ_ticker ?? ''}>{order.equ_ticker ?? '—'}</td>
                   <td className="px-3 py-3">{order.broker ?? '—'}</td>
                   <td className="px-3 py-3">{order.algo ?? '—'}</td>

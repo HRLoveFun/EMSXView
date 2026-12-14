@@ -10,6 +10,7 @@ import {
   formatNum,
   formatPct,
   formatShares,
+  formatTradeDate,
 } from '../../lib/report-format';
 import { costToneClass, formatSignedBps } from '../../lib/cost-sign';
 import type { TraderOrderDetail, TraderPeerStats, TraderQualityEntry } from '../../types';
@@ -75,7 +76,7 @@ function CardSummary({ detail }: { detail: TraderOrderDetail }) {
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="font-mono text-sm text-foreground">{order.order_id}</span>
-        <span>{order.order_as_of_date}</span>
+        <span>{formatTradeDate(order.order_as_of_date)}</span>
         <span>{order.equ_ticker ?? '—'}</span>
         <span>{order.exchange ?? '—'}</span>
         <span>{order.side ?? '—'}</span>

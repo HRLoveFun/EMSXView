@@ -1,6 +1,6 @@
 import { Card, CardContent } from '@/components/ui/card';
 import { costToneClass, formatSignedBps } from '../../lib/cost-sign';
-import { formatInt, formatMoney, formatPct } from '../../lib/report-format';
+import { formatDualMoney, formatInt, formatMoney, formatPct } from '../../lib/report-format';
 import type { ExecutionBriefPayload } from '../../types';
 
 interface KpiCard {
@@ -13,18 +13,26 @@ interface KpiCard {
 /** 执行简报 KPI 首屏：规模 / 完成 / 成本 / 风险各一组，null 一律显示「—」。 */
 export function BriefKpiCards({ brief }: { brief: ExecutionBriefPayload }) {
   const { coverage, overview, anomaly } = brief;
+  // 多币种时本币合计为 null，不拿第一个币种冒充本币口径
+  const singleCurrency = coverage.currencies.length === 1
+    ? coverage.currencies[0]
+    : null;
   const cards: KpiCard[] = [
     { label: '订单数', value: formatInt(coverage.orders), sub: `Route ${formatInt(coverage.route_count)}` },
     { label: '标的数', value: formatInt(coverage.symbols), sub: `交易员 ${formatInt(coverage.traders)} 名` },
     {
-      label: '委托金额（USD）',
-      value: formatMoney(coverage.order_notional_usd),
-      sub: 'RouteShares × 价格回退链 × fx',
+      label: '委托金额（USD / 本币）',
+      value: formatDualMoney(
+        coverage.order_notional_usd, coverage.order_notional_local, singleCurrency,
+      ),
+      sub: 'RouteShares × 价格回退链 × fx / 本币',
     },
     {
-      label: '成交金额（USD）',
-      value: formatMoney(coverage.fill_notional_usd),
-      sub: 'fill × p_avg × fx',
+      label: '成交金额（USD / 本币）',
+      value: formatDualMoney(
+        coverage.fill_notional_usd, coverage.fill_notional_local, singleCurrency,
+      ),
+      sub: 'fill × p_avg × fx / 本币',
     },
     {
       label: '组合完成率',
@@ -44,9 +52,13 @@ export function BriefKpiCards({ brief }: { brief: ExecutionBriefPayload }) {
       tone: costToneClass(overview.wagner_is_bps),
     },
     {
-      label: '机会成本（USD）',
-      value: formatMoney(overview.opportunity_cost_usd),
-      sub: '未成交部分 · 上游有符号原值',
+      label: '机会成本（USD / 本币）',
+      value: formatDualMoney(
+        overview.opportunity_cost_usd,
+        overview.opportunity_cost_local,
+        overview.currency,
+      ),
+      sub: '未成交部分 · 上游有符号原值 · 双币',
     },
     {
       label: '零成交订单',

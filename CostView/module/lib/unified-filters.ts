@@ -28,7 +28,6 @@ export const DEFAULT_UNIFIED_FILTERS: CostViewUnifiedFilters = {
   traders: [],
   tickers: [],
   sides: [],
-  strategyTypes: [],
   algos: [],
   brokers: [],
   orderIds: '',
@@ -40,7 +39,6 @@ export const EMPTY_FILTER_OPTIONS: FilterOptionSet = {
   exchanges: [],
   traders: [],
   tickers: [],
-  strategyTypes: [],
   algos: [],
   brokers: [],
 };
@@ -103,7 +101,6 @@ export function toTraderQuery(
     ticker: nonEmpty(filters.tickers),
     exchange: nonEmpty(filters.exchanges),
     side: nonEmpty(filters.sides),
-    strategyType: nonEmpty(filters.strategyTypes),
     algo: nonEmpty(filters.algos),
     broker: nonEmpty(filters.brokers),
     sort: sort.key,
@@ -119,7 +116,7 @@ export function toBriefQuery(
 ): Pick<
   ExecutionBriefQuery,
   | 'preset' | 'startDate' | 'endDate' | 'topN'
-  | 'trader' | 'ticker' | 'exchange' | 'side' | 'strategyType' | 'algo' | 'broker'
+  | 'trader' | 'ticker' | 'exchange' | 'side' | 'algo' | 'broker'
 > {
   const isCustom = filters.preset === 'custom';
   return {
@@ -131,7 +128,6 @@ export function toBriefQuery(
     ticker: filters.tickers,
     exchange: filters.exchanges,
     side: filters.sides,
-    strategyType: filters.strategyTypes,
     algo: filters.algos,
     broker: filters.brokers,
   };

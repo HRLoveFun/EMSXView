@@ -15,7 +15,7 @@ all connections `mode=ro`), and never writes to any database.
 
 > 成熟度分级定义见主 [README.md §0](../README.md#0-模块成熟度分级契约定义)。定级 **Beta** 的证据：`python -m pytest CostView/tests/ -q` 全绿（含 CLI 入口与黄金样本回归）；已知限制清单公开发布；**22 个** API 端点全部可追溯到代码。欠缺（诚实列出）：测试覆盖率未量化（`pyproject.toml` 已配 pytest + coverage 但未设 `--cov-fail-under` 门槛）、无 CostView 专项运维手册（`docs/ops/service-management.md` 未覆盖本模块，故不进 GA）、黄金样本回归依赖冻结快照与 golden 基线（缺失时自动 skip）。
 
-> **执行简报（230）**：前端 `CostView → Brief`，端点 `GET /api/tca/brief`，期间可选当天 / 上一交易日 / 最近数据日 / 每周 / 每月 / 每季 / 每年 / 自定义区间；以订单为主粒度输出概览、买卖拆分、完成分桶、成本、重点订单、异常与数据缺口。单日期间按**所选市场的本地日期**解析（`CostView/src/brief_time.py`），`auto` 只在同一目标日内选择正式/临时来源，不改变日期或期间。口径与数据边界以 `CostView/src/execution_brief.py` 的模块文档与 `docs/report-tca-known-limitations.md` 为准。
+> **执行简报（230）**：前端 `CostView → Brief`，端点 `GET /api/tca/brief`，时间范围可选当天 / 上一交易日 / 最近数据日 / 每周 / 每月 / 每季 / 每年 / 自定义区间；以订单为主粒度输出概览、买卖拆分、完成分桶、成本、重点订单、异常与数据缺口，并在右栏按 **Route 粒度**镜像同一组面板做对照（`route_stats`；盘中临时口径无逐 route 明细，右栏显式披露不可用）。金额统一双币展示：美元金额 / 本币金额；多币种期间本币不可直接加总，后端本币合计为 `null` 并披露 `coverage.currencies`。单日按**所选市场的本地日期**解析（`CostView/src/brief_time.py`），`auto` 只在同一目标日内选择正式/临时来源，不改变日期或范围。口径与数据边界以 `CostView/src/execution_brief.py` 的模块文档与 `docs/report-tca-known-limitations.md` 为准。
 
 ## Architecture
 
@@ -110,7 +110,7 @@ python main.py
 | `GET /api/tca/trader/orders/{order_id}/peer` | 同类 peer 分位（8 维指纹 + 两级口径 + 延迟 p90；样本不足不给分位） | `api/routers/trader.py` |
 | `GET /api/tca/trader/export` | CSV 导出（订单汇总 / 成交明细；服务端流式输出，UTF-8-SIG + 3 行 `#` 注释 + 公式注入防护；orders 50k / fills 500k 上限在首块前判定 → 422） | `api/routers/trader.py` |
 | `GET /api/tca/trader/filter-options` | 交易员筛选下拉（traders/strategy_types + 维度表；含市场 `exchanges`，维度表缺失时回退 `Exchange` DISTINCT） | `api/routers/trader.py` |
-| `GET /api/tca/brief` | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 重点订单 / 异常 / 数据缺口；期间 `today/prev/day/week/month/quarter/year`、显式 `start_date/end_date` 或单日 `trade_date`（三者互斥）；`source=formal|auto|intraday`，`auto` 正式优先、缺目标日再盘中；响应含 `resolution`（请求→实际/来源/原因）与 `data_status`（ok/no_data/no_trades/not_ready） | `api/routers/brief.py` |
+| `GET /api/tca/brief` | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 重点订单 / 异常 / 数据缺口 + `route_stats` Route 级对照；时间范围 `today/prev/day/week/month/quarter/year`、显式 `start_date/end_date` 或单日 `trade_date`（三者互斥）；`source=formal|auto|intraday`，`auto` 正式优先、缺目标日再盘中；响应含 `resolution`（请求→实际范围/来源/原因）、`data_status`（ok/no_data/no_trades/not_ready）与双币字段（`*_usd` / `*_local` + `currency`/`currencies`） | `api/routers/brief.py` |
 
 > 报告口径缺陷清单见 [`docs/report-tca-known-limitations.md`](../docs/report-tca-known-limitations.md)（§一 硬缺口 / §三 口径脚注）。
 >
@@ -141,15 +141,19 @@ python main.py
 - 常用维度常驻首屏，长尾维度收进「更多筛选」并显示生效项数徽标（见 `TraderFilterBar`）。
 - 多选控件不因选择而关闭，允许连续勾选；单选控件选中即关闭。
 - 最近使用值按 scope 记录（`lib/recent-values.ts`），同一作用域最多 6 个，列表顶部置顶。
-- **时间范围（2026-12-09 起）**：界面标签为「时间范围」（域内仍称「期间」），与聚合粒度同用 `SearchableSelect` 单选下拉；时间行固定三格（时间范围 / 日期区间 / 聚合粒度），在任何子模块都占同一位置，不适用的按能力矩阵冻结（暗色置灰 + 原因提示，不加图标），不按页签增减字段。选「自定义」时日期区间可编辑，首次展开自动补齐近 7 天，日期不得晚于今天；Brief / Report 的非自定义期间、Monitoring / Configure 的日期区间均冻结。切换页签时预设按目标页白名单收敛（Brief 的「当天 / 上一交易日」落到 Report / Monitoring 时回落「最近数据日」），避免下拉无选中项而后端静默回落。
+- **时间范围（2026-12-09 起）**：界面标签为「时间范围」，解析结果区称「实际范围」（不再使用「期间」这一旧叫法），与聚合粒度同用 `SearchableSelect` 单选下拉；时间行固定三格（时间范围 / 日期区间 / 聚合粒度），在任何子模块都占同一位置，不适用的按能力矩阵冻结（暗色置灰 + 原因提示，不加图标），不按页签增减字段。选「自定义」时日期区间可编辑，首次展开自动补齐近 7 天，日期不得晚于今天；Brief / Report 的非自定义期间、Monitoring / Configure 的日期区间均冻结。切换页签时预设按目标页白名单收敛（Brief 的「当天 / 上一交易日」落到 Report / Monitoring 时回落「最近数据日」），避免下拉无选中项而后端静默回落。
 - 筛选变更立即生效；页码统一由 `lib/trader-filters.ts` 的 `traderFiltersToQuery` 换算，非翻页变更回到第 1 页。
 - **Brief 条件「变更即生效」**：时间范围（预设或自定义日期）与维度筛选直接写入模块级共用筛选态，查询键随之变化并自动重新取数；包头只保留一个「刷新」按钮，用于按当前条件手动重取（没开自动检查或想立即刷新时用）。面板不再出现第二个「生成简报」按钮——生效入口按子模块收敛：Brief / Report / Trader / Monitoring / Evaluation 改完即生效，Analysis 用面板的 Analyze，Scorecard 用页内「计算评分卡」，Configure 不使用筛选（`lib/filter-capabilities.ts::filterApplyMode` 是唯一判定）。
 - **Brief 单日按市场本地日期解析**：`today` = 所选市场本地当天，`prev` = 上一交易日（周末回退到周五，暂未接交易所节假日日历），`day` = 该市场正式库最近数据日；多市场当前不在同一交易日时单日请求返回 422，要求只选一个市场或改用正式区间。自定义区间结束日不得晚于市场今天，未来日期 422。
 - **Brief 自动刷新是「探测式」**：每 1 分钟（可切 5 分钟或关闭）调用 `/api/tca/data-freshness`；`today` / `prev` / `day` / `week` 在数据日变化时自动重取，`month` / `quarter` / `year` / 自定义区间只提示「数据已更新（大区间请手动刷新）」。展示临时口径或自动口径的「当天/上一交易日」时直接重取简报，以便收盘后及时切到当日临时。间隔存 `localStorage`（`emsx_costview_brief_refresh_v1`），页面隐藏时不探测、恢复可见时立即补一次。
-- **Brief 数据来源与期间解耦**：`auto` 只在**同一目标日**内选择来源——正式库已有该日 → 正式；否则 → 当日临时；区间期间固定正式并在 `resolution.reason` 说明。临时口径读 `intraday_order_snapshots`（运营库订单投影的只读镜像），支持同一套维度筛选（暂不支持 Algo，选中时 422），标 `provisional`；IS / 机会成本 / 延迟成本与未成交订单的委托金额不可得，均在 `data_availability` 披露。文件存在但表缺失、清单状态异常或清单交易日不一致时返回 503 `data_not_ready`，只有清单可用且确实 0 单才返回 `data_status=no_trades`。次日日更后同一订单以正式数据为准，排名与对外结论只用正式口径。
+- **Brief 数据来源与范围解耦**：`auto` 只在**同一目标日**内选择来源——正式库已有该日 → 正式；否则 → 当日临时；区间范围固定正式并在 `resolution.reason` 说明。临时口径读 `intraday_order_snapshots`（运营库订单投影的只读镜像），支持同一套维度筛选（暂不支持 Algo，选中时 422），标 `provisional`；IS / 机会成本 / 延迟成本与未成交订单的委托金额不可得，均在 `data_availability` 披露。文件存在但表缺失、清单状态异常或清单交易日不一致时返回 503 `data_not_ready`，只有清单可用且确实 0 单才返回 `data_status=no_trades`。次日日更后同一订单以正式数据为准，排名与对外结论只用正式口径。
 
 ## 指标口径（2026-11-27 起）
 
+- **金额双币（2026-12-14 起）**：Brief 的委托金额 / 成交金额 / 未成交金额 / 机会成本同时下发 USD 与**本币**两套字段（`*_usd` / `*_local`）。本币合计只在组内币种一致时计算；多币种（如同时含 USD 与 HKD）直接相加没有业务含义，此时本币字段为 `null`、前端显示「—」，并在 `coverage.currencies` 披露币种清单。
+- **Brief 左订单级 / 右 Route 级**：左栏保留订单级面板；右栏 `route_stats` 以同一筛选、同一金额口径输出 Route 级买卖拆分、完成分桶与算法 / 券商 / 交易员分布，占比按 route 数计算，用于与订单级逐块对照。盘中临时口径没有逐 route 明细，右栏显式提示不可用。
+- **完成分桶顺序（2026-12-14 起）**：超成交（数据矛盾）→ 零成交 → 部分成交 → 完全成交，数据矛盾与未执行优先暴露。
+- **时间范围文案单源**：`module/lib/filter-capabilities.ts::PERIOD_OPTIONS` 是预设标签/说明的唯一来源，共用面板下拉与 Brief「实际范围」解析展示共用；日期统一由 `report-format.ts::formatTradeDate` 渲染为 `YYYY-MM-DD`。
 - **Pnl VWAP 必须带口径展示**：Analysis 为路由未加权均值（当前页），Scorecard 为 `|pnl_vwap|` 未加权均值，Report/Brief 为成交额加权，Trader 为订单内股数加权；不得都叫 `Avg Pnl VWAP`。统一文案见 `module/lib/metric-labels.ts`。
 - **页面结构**（2026-12-09）：Overview 页退役，消除「看板继承 Analysis 隐藏筛选」的耦合。默认落地页为 Brief；数据新鲜度并入 Brief 头部（独立走 `/api/tca/data-freshness`），Regime 分布并入 Report，上次导出记录移入 ExportDialog。筛选改为**模块级共用面板**（`components/UnifiedFilterPanel.tsx`），各页消费同一份统一筛选态；生效方式按子模块收敛（见上节），Analysis 由面板 Analyze 手动触发。
 - **Scorecard**：`avg_fill_pct = Σfill / ΣRouteShares × 100`；`avg_volume_pct_adv20 = mean(fill / adv_20d × 100)`（逐路由比值再平均）；`avg_daily_volatility = mean(daily_volatility)`；真实日内波动率列不可得时 `avg_intraday_volatility = null`，代理量见 `avg_abs_pnl_vwap_continuous_bps`；`avg_price_movement_pct = mean(|p_close/p_arrival − 1| × 100)`；每个指标随 `metric_coverage` 披露 `n_used / n_total / pct`。
@@ -215,5 +219,5 @@ location /api/tca/ {
 ---
 
 *Status: Independent microservice with Redis handoff to main EMSXView service.*
-*Last updated: 2026-12-09（Brief 生成入口收敛：筛选面板不再重复提供「生成简报」，Brief 包头只保留「刷新」；筛选生效方式统一由 `filterApplyMode` 判定；Brief 头部改为「标题 + 刷新」与「新鲜度 / 口径 / 自动检查」两组工具区）。此前：2026-12-01（Brief「待处理订单」统一更名为「重点订单」，仅展示名与文档，接口与字段不变）。此前：2026-11-30（Brief 筛选修复：表单复数键 → 请求单数键映射补齐，维度筛选真正下发；已选标签改用 `FilterSummaryBar` 汇总展示，不再逐下拉堆叠 chip。同日此前：Overview 页退役：默认落地页改为 Brief，数据新鲜度并入 Brief 头部、Regime 分布并入 Report、上次导出移入 ExportDialog；Analysis 成为唯一带筛选的查询页，历史 `overview` 页签自动迁移到 Brief）。此前：2026-11-27（口径一致性：订单级新增 `fill_pct`、`par_rate` 改为组内最大参与率；Trader/Brief 异常阈值随 Configure 下发；新增 `report-filter-options` 端点避免首屏二次聚合；评估结果按筛选+DB 签名缓存；Report/Monitoring 覆盖率改用后端微平均；补齐异常清单的连续参与率/连续盈亏/RPM 判定；Scorecard 修正 fill/ADV20/daily vol/price move 公式并披露逐指标覆盖率；Pnl VWAP 按页面统一命名与 tooltip，Overview/Analysis 同时展示未加权与成交额加权值。此前：2026-11-04（210 PR-10 CSV 导出：订单汇总 / 成交明细，服务端流式输出 + UTF-8-SIG + 版本注释 + 注入防护 + 首块前判定行数上限；F1 前端补充：Analysis 订单表成交金额改 `fill×p_avg`、`Amount` 单列「委托股数」；2026-11-03：210 PR-0a/0b F1 `Amount` 语义纠正 + F2 参与率拆分；210 PR-1 订单列表 / 筛选项；210 PR-2 订单详情端点，桶和=总成交、参与率比值 0.99–1.01、残差 <0.5bps 实测达标）*
+*Last updated: 2026-12-14（Brief：金额双币（USD / 本币，多币种不可加总）、左订单级 / 右 Route 级对照、完成分桶顺序改为超成交→零成交→部分→完全、期间文案单源与日期统一 `YYYY-MM-DD`；共用筛选面板移除「策略类型」，Brief 下线「策略类型分布」）。此前：2026-12-09（Brief 生成入口收敛：筛选面板不再重复提供「生成简报」，Brief 包头只保留「刷新」；筛选生效方式统一由 `filterApplyMode` 判定；Brief 头部改为「标题 + 刷新」与「新鲜度 / 口径 / 自动检查」两组工具区）。此前：2026-12-01（Brief「待处理订单」统一更名为「重点订单」，仅展示名与文档，接口与字段不变）。此前：2026-11-30（Brief 筛选修复：表单复数键 → 请求单数键映射补齐，维度筛选真正下发；已选标签改用 `FilterSummaryBar` 汇总展示，不再逐下拉堆叠 chip。同日此前：Overview 页退役：默认落地页改为 Brief，数据新鲜度并入 Brief 头部、Regime 分布并入 Report、上次导出移入 ExportDialog；Analysis 成为唯一带筛选的查询页，历史 `overview` 页签自动迁移到 Brief）。此前：2026-11-27（口径一致性：订单级新增 `fill_pct`、`par_rate` 改为组内最大参与率；Trader/Brief 异常阈值随 Configure 下发；新增 `report-filter-options` 端点避免首屏二次聚合；评估结果按筛选+DB 签名缓存；Report/Monitoring 覆盖率改用后端微平均；补齐异常清单的连续参与率/连续盈亏/RPM 判定；Scorecard 修正 fill/ADV20/daily vol/price move 公式并披露逐指标覆盖率；Pnl VWAP 按页面统一命名与 tooltip，Overview/Analysis 同时展示未加权与成交额加权值。此前：2026-11-04（210 PR-10 CSV 导出：订单汇总 / 成交明细，服务端流式输出 + UTF-8-SIG + 版本注释 + 注入防护 + 首块前判定行数上限；F1 前端补充：Analysis 订单表成交金额改 `fill×p_avg`、`Amount` 单列「委托股数」；2026-11-03：210 PR-0a/0b F1 `Amount` 语义纠正 + F2 参与率拆分；210 PR-1 订单列表 / 筛选项；210 PR-2 订单详情端点，桶和=总成交、参与率比值 0.99–1.01、残差 <0.5bps 实测达标）*
 *Last verified: 2026-09-15（端点清单与行号提取自 `api/routers/` 源码；测试计数经 grep `def test_` 统计并与 pytest 实际收集数比对；`python -m pytest CostView/tests/` 实测 217 passed。**未做运行时验证**——服务启动响应、端口连通性与查询延迟未在本轮测量）*

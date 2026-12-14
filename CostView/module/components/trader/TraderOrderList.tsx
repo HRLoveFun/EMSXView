@@ -8,6 +8,7 @@ import {
   formatNum,
   formatPct,
   formatShares,
+  formatTradeDate,
 } from '../../lib/report-format';
 import { TRADER_PAGE_SIZE } from '../../lib/trader-filters';
 import { traderRowKey } from '../../lib/trader-rows';
@@ -144,7 +145,7 @@ function OrderRowView({
       }`}
       {...selectProps}
     >
-      <td className="py-0.5 pr-2">{row.order_as_of_date}</td>
+      <td className="py-0.5 pr-2">{formatTradeDate(row.order_as_of_date)}</td>
       <td className="py-0.5 pr-2 font-mono">{row.order_id}</td>
       <td className="py-0.5 pr-2">{row.trader_name ?? '—'}</td>
       <td className="py-0.5 pr-2">{row.equ_ticker ?? '—'}</td>

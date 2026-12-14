@@ -447,7 +447,11 @@ def _order_sql(conn, filters: tmod.TraderFilters) -> tuple[str, list[Any]]:
                      THEN r.fill * r.p_avg END) AS fill_notional_local,
             SUM(CASE WHEN r.fill IS NOT NULL AND r.p_avg IS NOT NULL
                      THEN r.fill * r.p_avg * r._fx END) AS fill_notional_usd,
+            SUM(r.RouteShares * ({price})) AS order_notional_local,
             SUM(r.RouteShares * ({price}) * r._fx) AS order_notional_usd,
+            SUM(CASE WHEN r.RouteShares > COALESCE(r.fill, 0)
+                     THEN (r.RouteShares - COALESCE(r.fill, 0))
+                          * ({price}) ELSE 0 END) AS unfilled_notional_local,
             SUM(CASE WHEN r.RouteShares > COALESCE(r.fill, 0)
                      THEN (r.RouteShares - COALESCE(r.fill, 0))
                           * ({price}) * r._fx ELSE 0 END) AS unfilled_notional_usd,
@@ -482,6 +486,102 @@ def _query_orders(conn, filters: tmod.TraderFilters) -> list[dict[str, Any]]:
     先判定并给出 ``data_source_warning``，其余异常向上抛给路由层转 500。
     """
     sql, params = _order_sql(conn, filters)
+    cursor = conn.execute(sql, params)
+    names = [d[0] for d in cursor.description]
+    rows = [dict(zip(names, row)) for row in cursor.fetchall()]
+    for row in rows:
+        _derive_row(row)
+    return rows
+
+
+def _route_sql(conn, filters: tmod.TraderFilters) -> tuple[str, list[Any]]:
+    """Route 级明细 SQL：与订单级共用筛选语义与金额口径，不折叠到订单。
+
+    订单级查询按 ``(OrderId, order_as_of_date)`` 聚合；这里保留每条 route，
+    供右栏「Route 级」面板与订单级做同屏对照。维度筛选在行级 WHERE 直接命中
+    ——订单级用 ``HAVING`` 是因为「任一路由命中即算命中」，route 级天然逐行判定。
+    """
+    columns = _common.tca_summary_columns(conn)
+    price = rm.unfilled_price_expr(columns) or "NULL"
+    cte, join, effective, _ = _fx_context(conn)
+    fx = rm.usd_fx_expr(effective, "r.Currency")
+    table = Config.TCA_ROUTE_SUMMARY_TABLE
+
+    clauses = ["r.order_as_of_date BETWEEN ? AND ?"]
+    params: list[Any] = [filters.start_date, filters.end_date]
+    for field, column in _DIMENSIONS:
+        values = getattr(filters, field)
+        if not values:
+            continue
+        if field == "side":
+            tokens: list[str] = []
+            for value in values:
+                for alias in _SIDE_ALIASES.get(str(value).strip().upper(), (str(value),)):
+                    if alias not in tokens:
+                        tokens.append(alias)
+            marks = ", ".join(["?"] * len(tokens))
+            clauses.append(f"UPPER(r.Side) IN ({marks})")
+            params.extend(tokens)
+        else:
+            marks = ", ".join(["?"] * len(values))
+            clauses.append(f"r.{column} IN ({marks})")
+            params.extend(values)
+    if cte:
+        # _fbfx（若启用）与主查询各消费一组日期参数。
+        params = [filters.start_date, filters.end_date] + params
+    sql = f"""
+        SELECT
+            r.OrderId AS OrderId,
+            r.RouteId AS RouteId,
+            r.order_as_of_date AS order_as_of_date,
+            r.equ_ticker AS equ_ticker,
+            r.Exchange AS exchange,
+            r.Side AS side,
+            r.StrategyType AS strategy_type,
+            r.algo AS algo,
+            r.Broker AS broker,
+            r.TraderName AS trader_name,
+            r.Currency AS currency,
+            1 AS route_count,
+            1 AS n_side,
+            COALESCE(r.fill_count, 0) AS fill_count,
+            COALESCE(r.RouteShares, 0) AS route_shares,
+            COALESCE(r.fill, 0) AS fill,
+            r.opportunity_cost AS opportunity_cost_local,
+            r.delay_cost AS delay_cost_local,
+            r.trading_cost AS trading_cost_local,
+            r.wagner_is AS wagner_is_local,
+            r.arrival_cost_bps AS arrival_cost_bps,
+            r.wagner_is_bps AS wagner_is_bps,
+            r.pnl_vwap AS pnl_vwap,
+            CASE WHEN r.fill IS NOT NULL AND r.p_avg IS NOT NULL
+                 THEN r.fill * r.p_avg END AS fill_notional_local,
+            CASE WHEN r.fill IS NOT NULL AND r.p_avg IS NOT NULL
+                 THEN r.fill * r.p_avg * {fx} END AS fill_notional_usd,
+            COALESCE(r.RouteShares, 0) * ({price}) AS order_notional_local,
+            COALESCE(r.RouteShares, 0) * ({price}) * {fx} AS order_notional_usd,
+            CASE WHEN COALESCE(r.RouteShares, 0) > COALESCE(r.fill, 0)
+                 THEN (r.RouteShares - COALESCE(r.fill, 0)) * ({price}) ELSE 0 END
+                AS unfilled_notional_local,
+            CASE WHEN COALESCE(r.RouteShares, 0) > COALESCE(r.fill, 0)
+                 THEN (r.RouteShares - COALESCE(r.fill, 0)) * ({price}) * {fx} ELSE 0 END
+                AS unfilled_notional_usd,
+            COALESCE(r.opportunity_cost, 0) * {fx} AS opportunity_cost_usd,
+            COALESCE(r.delay_cost, 0) * {fx} AS delay_cost_usd,
+            COALESCE(r.trading_cost, 0) * {fx} AS trading_cost_usd
+        FROM {table} r
+        {join}
+        WHERE {" AND ".join(clauses)}
+    """
+    if cte:
+        # cte 自带 ``WITH ... AS (...)``；route 查询没有第二个 CTE，直接拼接 SELECT。
+        sql = cte + sql
+    return sql, params
+
+
+def _query_routes(conn, filters: tmod.TraderFilters) -> list[dict[str, Any]]:
+    """执行 Route 级明细 SQL，并复用 ``_derive_row`` 补完成率等派生字段。"""
+    sql, params = _route_sql(conn, filters)
     cursor = conn.execute(sql, params)
     names = [d[0] for d in cursor.description]
     rows = [dict(zip(names, row)) for row in cursor.fetchall()]
@@ -539,6 +639,25 @@ def _sum(values: list[Optional[float]]) -> Optional[float]:
     return sum(present) if present else None
 
 
+def _local_sum(
+    rows: list[dict[str, Any]], field: str,
+) -> tuple[Optional[float], Optional[str]]:
+    """本币金额求和：只有全部可计价行属于同一非空币种时才返回 (金额, 币种)。
+
+    多币种直接相加没有业务含义（1 USD ≠ 1 HKD），此时返回 ``(None, None)``，
+    由前端显示「—」并在币种行披露多币种，避免把不可加总写成合计。
+    """
+    present = [
+        (_float(row.get(field)), str(row.get("currency") or "").strip().upper())
+        for row in rows
+    ]
+    present = [(value, ccy) for value, ccy in present if value is not None]
+    currencies = {ccy for _, ccy in present if ccy}
+    if not present or len(currencies) != 1 or any(not ccy for _, ccy in present):
+        return None, None
+    return sum(value for value, _ in present), next(iter(currencies))
+
+
 def _weighted(rows: list[dict[str, Any]], field: str) -> Optional[float]:
     """成交额加权均值（权重 fill_notional_local；缺权重的行不参与）。"""
     return rm.weighted_mean(
@@ -555,16 +674,24 @@ def _completion(rows: list[dict[str, Any]]) -> Optional[float]:
 
 def _block(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """一组订单的汇总块（买/卖、策略、交易员共用）。"""
+    order_local, currency = _local_sum(rows, "order_notional_local")
+    fill_local, _ = _local_sum(rows, "fill_notional_local")
+    unfilled_local, _ = _local_sum(rows, "unfilled_notional_local")
+    opportunity_local, _ = _local_sum(rows, "opportunity_cost_local")
     return {
         "orders": len(rows),
         "route_count": sum(_int(r.get("route_count")) or 0 for r in rows),
         "order_shares": _sum([_float(r.get("route_shares")) for r in rows]),
         "fill_shares": _sum([_float(r.get("fill")) for r in rows]),
+        "currency": currency,
         "order_notional_usd": _sum([_float(r.get("order_notional_usd")) for r in rows]),
         "fill_notional_usd": _sum([_float(r.get("fill_notional_usd")) for r in rows]),
         "unfilled_notional_usd": _sum(
             [_float(r.get("unfilled_notional_usd")) for r in rows]
         ),
+        "order_notional_local": order_local,
+        "fill_notional_local": fill_local,
+        "unfilled_notional_local": unfilled_local,
         "completion": _completion(rows),
         "arrival_cost_bps": _weighted(rows, "arrival_cost_bps"),
         "wagner_is_bps": _weighted(rows, "wagner_is_bps"),
@@ -572,6 +699,7 @@ def _block(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "opportunity_cost_usd": _sum(
             [_float(r.get("opportunity_cost_usd")) for r in rows]
         ),
+        "opportunity_cost_local": opportunity_local,
         "delay_cost_usd": _sum([_float(r.get("delay_cost_usd")) for r in rows]),
         "trading_cost_usd": _sum([_float(r.get("trading_cost_usd")) for r in rows]),
     }
@@ -585,14 +713,30 @@ def _group(rows: list[dict[str, Any]], field: str) -> dict[str, list[dict[str, A
     return grouped
 
 
-def _side_split(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _route_block(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Route 级汇总块：``orders`` 仍为去重订单数，``route_count`` 为 route 行数。
+
+    ``_block`` 默认把每一行当作一个「订单」；route 级明细每行是一条 route，
+    必须把订单数还原为去重计数，否则左右两栏的「订单」不可比。
+    """
+    block = _block(rows)
+    block["orders"] = len({
+        (row.get("order_id"), row.get("order_as_of_date")) for row in rows
+    })
+    block["route_count"] = len(rows)
+    return block
+
+
+def _side_split(
+    rows: list[dict[str, Any]], block_fn=_block,
+) -> dict[str, Any]:
     """买卖拆分 + 跨方向订单计数（多路由方向不一致时单列）。"""
     result: dict[str, Any] = {}
     for side in ("BUY", "SELL"):
         side_rows = [r for r in rows if str(r.get("side") or "").upper() == side]
-        result[side.lower()] = _block(side_rows)
+        result[side.lower()] = block_fn(side_rows)
     other = [r for r in rows if str(r.get("side") or "").upper() not in ("BUY", "SELL")]
-    result["other"] = _block(other)
+    result["other"] = block_fn(other)
     result["mixed_orders"] = sum(
         1 for r in rows if (_int(r.get("n_side")) or 0) > 1
     )
@@ -600,10 +744,10 @@ def _side_split(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 _COMPLETION_BUCKETS: tuple[tuple[str, str], ...] = (
-    ("complete", "完全成交"),
     ("overfill", "超成交（数据矛盾）"),
-    ("partial", "部分成交"),
     ("zero", "零成交"),
+    ("partial", "部分成交"),
+    ("complete", "完全成交"),
 )
 
 
@@ -619,23 +763,32 @@ def _bucket_key(row: dict[str, Any]) -> str:
     return "partial"
 
 
-def _completion_buckets(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    total_orders = len(rows)
+def _completion_buckets(
+    rows: list[dict[str, Any]],
+    block_fn=_block,
+    *,
+    share_key: str = "orders",
+) -> list[dict[str, Any]]:
+    """完成状态分桶；``share_key`` 决定占比按订单数还是 route 数计算。"""
+    total_units = len(rows)
     total_notional = _sum([_float(r.get("order_notional_usd")) for r in rows])
     buckets = []
     for key, label in _COMPLETION_BUCKETS:
         bucket_rows = [r for r in rows if _bucket_key(r) == key]
-        block = _block(bucket_rows)
+        block = block_fn(bucket_rows)
         buckets.append({
             "key": key,
             "label": label,
             "orders": block["orders"],
+            "route_count": block["route_count"],
             "order_shares": block["order_shares"],
             "fill_shares": block["fill_shares"],
+            "currency": block["currency"],
             "order_notional_usd": block["order_notional_usd"],
+            "order_notional_local": block["order_notional_local"],
             "completion": block["completion"],
             "share_of_orders": (
-                block["orders"] / total_orders if total_orders else None
+                block[share_key] / total_units if total_units else None
             ),
             "share_of_notional": (
                 block["order_notional_usd"] / total_notional
@@ -646,25 +799,41 @@ def _completion_buckets(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return buckets
 
 
-def _dimension_rows(rows: list[dict[str, Any]], field: str, limit: int) -> list[dict[str, Any]]:
+def _dimension_rows(
+    rows: list[dict[str, Any]],
+    field: str,
+    limit: int,
+    block_fn=_block,
+) -> list[dict[str, Any]]:
     """按维度分组并附占比；按订单数降序、金额降序取前 N。"""
-    total_orders = len(rows)
+    # 订单级每行即一单；route 级需要去重，否则「订单占比」会按 route 数计算。
+    total_orders = len({
+        (row.get("order_id"), row.get("order_as_of_date")) for row in rows
+    })
+    total_routes = sum(_int(row.get("route_count")) or 0 for row in rows)
     grouped = _group(rows, field)
     items = []
     for key, group_rows in grouped.items():
-        block = _block(group_rows)
+        block = block_fn(group_rows)
         items.append({
             "key": key,
             "label": key,
             "orders": block["orders"],
             "route_count": block["route_count"],
+            "currency": block["currency"],
             "order_notional_usd": block["order_notional_usd"],
             "fill_notional_usd": block["fill_notional_usd"],
+            "order_notional_local": block["order_notional_local"],
+            "fill_notional_local": block["fill_notional_local"],
             "completion": block["completion"],
             "arrival_cost_bps": block["arrival_cost_bps"],
             "wagner_is_bps": block["wagner_is_bps"],
             "opportunity_cost_usd": block["opportunity_cost_usd"],
+            "opportunity_cost_local": block["opportunity_cost_local"],
             "share_of_orders": block["orders"] / total_orders if total_orders else None,
+            "share_of_routes": (
+                block["route_count"] / total_routes if total_routes else None
+            ),
         })
     items.sort(
         key=lambda item: (
@@ -697,11 +866,18 @@ def _top_orders(rows: list[dict[str, Any]], top_n: int) -> dict[str, list[dict[s
             "arrival_cost_bps": _float(row.get("arrival_cost_bps")),
             "wagner_is_bps": _float(row.get("wagner_is_bps")),
             "pnl_vwap": _float(row.get("pnl_vwap")),
+            "currency": (
+                str(row.get("currency") or "").strip().upper() or None
+            ),
             "order_notional_usd": _float(row.get("order_notional_usd")),
             "fill_notional_usd": _float(row.get("fill_notional_usd")),
+            "order_notional_local": _float(row.get("order_notional_local")),
+            "fill_notional_local": _float(row.get("fill_notional_local")),
             "unfilled_shares": _float(row.get("unfilled_shares")),
             "unfilled_notional_usd": _float(row.get("unfilled_notional_usd")),
+            "unfilled_notional_local": _float(row.get("unfilled_notional_local")),
             "opportunity_cost_usd": _float(row.get("opportunity_cost_usd")),
+            "opportunity_cost_local": _float(row.get("opportunity_cost_local")),
         }
 
     arrival = sorted(
@@ -742,6 +918,8 @@ def _anomaly(
 def _coverage(rows: list[dict[str, Any]]) -> dict[str, Any]:
     fill_notional = [_float(r.get("fill_notional_usd")) for r in rows]
     order_notional = [_float(r.get("order_notional_usd")) for r in rows]
+    order_local, _ = _local_sum(rows, "order_notional_local")
+    fill_local, _ = _local_sum(rows, "fill_notional_local")
     fx_missing = sum(
         1
         for r in rows
@@ -760,12 +938,43 @@ def _coverage(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "traders": len({str(r.get("trader_name")) for r in rows if r.get("trader_name")}),
         "exchanges": sorted({str(r.get("exchange")) for r in rows if r.get("exchange")}),
         "route_count": sum(_int(r.get("route_count")) or 0 for r in rows),
+        "currencies": sorted(
+            {str(r.get("currency") or "").strip().upper() for r in rows
+             if str(r.get("currency") or "").strip()}
+        ),
         "fill_notional_usd": _sum(fill_notional),
         "order_notional_usd": _sum(order_notional),
+        "fill_notional_local": fill_local,
+        "order_notional_local": order_local,
         "fx_missing_orders": fx_missing,
         "order_notional_unpriced_orders": unpriced_orders,
         "unpriced_routes": sum(_int(r.get("unpriced_routes")) or 0 for r in rows),
     }
+
+
+def _route_stats(route_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Route 级对照统计：买卖拆分 / 完成分桶 / 维度分布与订单级逐块对应。
+
+    占比按 route 数计算（``share_of_orders`` 字段在该分组下语义为 route 占比），
+    避免右栏的「占比」仍按订单数解释而无法与左栏对照。
+    """
+    return {
+        "available": True,
+        "overview": _route_block(route_rows),
+        "sides": _side_split(route_rows, _route_block),
+        "completion_buckets": _completion_buckets(
+            route_rows, _route_block, share_key="route_count",
+        ),
+        "algo_mix": _dimension_rows(route_rows, "algo", 20, _route_block),
+        "broker_mix": _dimension_rows(route_rows, "broker", 20, _route_block),
+        "top_traders": _dimension_rows(route_rows, "trader_name", 20, _route_block),
+    }
+
+
+ROUTE_STATS_UNAVAILABLE = (
+    "盘中临时口径只有订单快照，没有逐 route 明细；"
+    "请切换到正式口径查看 Route 级对照。"
+)
 
 
 def _period_payload(
@@ -835,6 +1044,8 @@ def build_brief(
         )
         table_ready = _common.tca_summary_exists(conn)
         rows = _query_orders(conn, filters) if table_ready else []
+        # Route 级对照与订单级共用同一筛选/金额口径，保留逐 route 明细供右栏使用。
+        route_rows = _query_routes(conn, filters) if table_ready else []
         if table_ready and not rows:
             available = _available_range(conn, markets)
     finally:
@@ -864,7 +1075,12 @@ def build_brief(
         },
         "sides": sides,
         "completion_buckets": _completion_buckets(rows),
-        "strategy_mix": _dimension_rows(rows, "strategy_type", 20),
+        "route_stats": (
+            _route_stats(route_rows) if table_ready else {
+                "available": False,
+                "reason": "tca_route_summary 不可用，无法生成 Route 级对照。",
+            }
+        ),
         "algo_mix": _dimension_rows(rows, "algo", 20),
         "broker_mix": _dimension_rows(rows, "broker", 20),
         "top_traders": _dimension_rows(rows, "trader_name", 20),
@@ -1036,7 +1252,10 @@ def build_intraday_brief(
         },
         "sides": _side_split(rows),
         "completion_buckets": _completion_buckets(rows),
-        "strategy_mix": _dimension_rows(rows, "strategy_type", 20),
+        "route_stats": {
+            "available": False,
+            "reason": ROUTE_STATS_UNAVAILABLE,
+        },
         "algo_mix": _dimension_rows(rows, "algo", 20),
         "broker_mix": _dimension_rows(rows, "broker", 20),
         "top_traders": _dimension_rows(rows, "trader_name", 20),
@@ -1097,15 +1316,25 @@ def _intraday_row(
         if fill_notional_local is not None and fx is not None
         else None
     )
+    order_notional_local = (
+        quantity * ref_price
+        if ref_price is not None and quantity > 0
+        else None
+    )
     order_notional_usd = (
-        quantity * ref_price * fx
-        if ref_price is not None and fx is not None and quantity > 0
+        order_notional_local * fx
+        if order_notional_local is not None and fx is not None
         else None
     )
     unfilled = max(quantity - fill, 0.0)
+    unfilled_notional_local = (
+        unfilled * ref_price
+        if ref_price is not None and unfilled > 0
+        else None
+    )
     unfilled_notional_usd = (
-        unfilled * ref_price * fx
-        if ref_price is not None and fx is not None and unfilled > 0
+        unfilled_notional_local * fx
+        if unfilled_notional_local is not None and fx is not None
         else None
     )
 
@@ -1127,13 +1356,16 @@ def _intraday_row(
         "fill": fill,
         "fill_notional_local": fill_notional_local,
         "fill_notional_usd": fill_notional_usd,
+        "order_notional_local": order_notional_local,
         "order_notional_usd": order_notional_usd,
+        "unfilled_notional_local": unfilled_notional_local,
         "unfilled_notional_usd": unfilled_notional_usd,
         "unfilled_shares": unfilled,
         "arrival_cost_bps": _arrival_cost_bps(snapshot.get("side"), avg, arrival),
         "wagner_is_bps": None,
         "pnl_vwap": None,
         "opportunity_cost_usd": None,
+        "opportunity_cost_local": None,
         "delay_cost_usd": None,
         "trading_cost_usd": None,
         "amount_shares": None,

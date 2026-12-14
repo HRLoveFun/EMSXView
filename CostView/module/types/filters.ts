@@ -31,7 +31,6 @@ export interface CostViewUnifiedFilters {
   traders: string[];
   tickers: string[];
   sides: string[];
-  strategyTypes: string[];
   algos: string[];
   brokers: string[];
   /** 订单号（逗号/换行分隔文本） */
@@ -49,7 +48,6 @@ export interface FilterOptionSet {
   exchanges: string[];
   traders: string[];
   tickers: string[];
-  strategyTypes: string[];
   algos: string[];
   brokers: string[];
 }

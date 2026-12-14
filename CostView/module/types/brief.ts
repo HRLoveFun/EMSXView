@@ -51,14 +51,21 @@ export interface ExecutionBriefBlock {
   route_count: number;
   order_shares: number | null;
   fill_shares: number | null;
+  /** 该组唯一币种；多币种 / 未知时 null（本币金额不可直接加总） */
+  currency: string | null;
   order_notional_usd: number | null;
   fill_notional_usd: number | null;
   unfilled_notional_usd: number | null;
+  /** 本币金额：仅组内币种一致时下发，否则 null */
+  order_notional_local: number | null;
+  fill_notional_local: number | null;
+  unfilled_notional_local: number | null;
   completion: number | null;
   arrival_cost_bps: number | null;
   wagner_is_bps: number | null;
   pnl_vwap: number | null;
   opportunity_cost_usd: number | null;
+  opportunity_cost_local: number | null;
   delay_cost_usd: number | null;
   trading_cost_usd: number | null;
 }
@@ -69,8 +76,12 @@ interface ExecutionBriefCoverage {
   traders: number;
   exchanges: string[];
   route_count: number;
+  /** 本期出现的币种（去重升序）；多币种时本币合计为 null */
+  currencies: string[];
   fill_notional_usd: number | null;
   order_notional_usd: number | null;
+  fill_notional_local: number | null;
+  order_notional_local: number | null;
   fx_missing_orders: number;
   order_notional_unpriced_orders: number;
   unpriced_routes: number;
@@ -91,10 +102,14 @@ export interface ExecutionBriefCompletionBucket {
   key: 'complete' | 'overfill' | 'partial' | 'zero';
   label: string;
   orders: number;
+  route_count: number;
   order_shares: number | null;
   fill_shares: number | null;
+  currency: string | null;
   order_notional_usd: number | null;
+  order_notional_local: number | null;
   completion: number | null;
+  /** 订单级按订单数；Route 级分组下按 route 数（语义由所在 panel 决定） */
   share_of_orders: number | null;
   share_of_notional: number | null;
 }
@@ -105,13 +120,18 @@ export interface ExecutionBriefDimensionRow {
   label: string;
   orders: number;
   route_count: number;
+  currency: string | null;
   order_notional_usd: number | null;
   fill_notional_usd: number | null;
+  order_notional_local: number | null;
+  fill_notional_local: number | null;
   completion: number | null;
   arrival_cost_bps: number | null;
   wagner_is_bps: number | null;
   opportunity_cost_usd: number | null;
+  opportunity_cost_local: number | null;
   share_of_orders: number | null;
+  share_of_routes: number | null;
 }
 
 export interface ExecutionBriefOrderRow {
@@ -132,17 +152,34 @@ export interface ExecutionBriefOrderRow {
   arrival_cost_bps: number | null;
   wagner_is_bps: number | null;
   pnl_vwap: number | null;
+  currency: string | null;
   order_notional_usd: number | null;
   fill_notional_usd: number | null;
+  order_notional_local: number | null;
+  fill_notional_local: number | null;
   unfilled_shares: number | null;
   unfilled_notional_usd: number | null;
+  unfilled_notional_local: number | null;
   opportunity_cost_usd: number | null;
+  opportunity_cost_local: number | null;
 }
 
 export interface ExecutionBriefTopOrders {
   by_arrival: ExecutionBriefOrderRow[];
   by_unfilled: ExecutionBriefOrderRow[];
   by_opportunity: ExecutionBriefOrderRow[];
+}
+
+/** 右栏 Route 级对照统计（与左侧订单级面板一一对应）。 */
+export interface ExecutionBriefRouteStats {
+  available: boolean;
+  reason?: string;
+  overview?: ExecutionBriefBlock;
+  sides?: ExecutionBriefSides;
+  completion_buckets?: ExecutionBriefCompletionBucket[];
+  algo_mix?: ExecutionBriefDimensionRow[];
+  broker_mix?: ExecutionBriefDimensionRow[];
+  top_traders?: ExecutionBriefDimensionRow[];
 }
 
 export interface ExecutionBriefDataAvailability {
@@ -166,7 +203,8 @@ export interface ExecutionBriefPayload {
   overview: ExecutionBriefOverview;
   sides: ExecutionBriefSides;
   completion_buckets: ExecutionBriefCompletionBucket[];
-  strategy_mix: ExecutionBriefDimensionRow[];
+  /** 右栏 Route 级对照；盘中临时口径 unavailable */
+  route_stats?: ExecutionBriefRouteStats;
   algo_mix: ExecutionBriefDimensionRow[];
   broker_mix: ExecutionBriefDimensionRow[];
   top_traders: ExecutionBriefDimensionRow[];

@@ -13,6 +13,8 @@ import {
 } from '../../services/api';
 import { createDefaultCostViewConfig, thresholdsToPayload } from '../../lib/thresholds';
 import { loadBriefAutoRefreshMs, saveBriefAutoRefreshMs } from '../../lib/storage';
+import { PERIOD_OPTIONS } from '../../lib/filter-capabilities';
+import { formatTradeDate } from '../../lib/report-format';
 import { toBriefQuery } from '../../lib/unified-filters';
 import type {
   BriefPeriodPreset,
@@ -25,30 +27,19 @@ import { SegmentedField } from '../SegmentedField';
 import { AnomalyPanel, CompletionBucketsTable, DataAvailabilityPanel, DimensionMixTable, SideSplitTable, TopOrdersTable } from './BriefTables';
 import { BriefKpiCards } from './BriefKpiCards';
 
-const PERIOD_OPTIONS: Array<{ value: BriefPeriodPreset; label: string; title: string }> = [
-  { value: 'today', label: '当天', title: '所选市场的当天（市场本地日期；盘中为临时口径）' },
-  { value: 'prev', label: '上一交易日', title: '所选市场的上一交易日（正式优先；正式未生成时可用当日临时）' },
-  { value: 'day', label: '最近数据日', title: '正式库最近一个有数据的交易日' },
-  { value: 'week', label: '每周', title: '上周一至上周日（与 TCA 报告同一预设）' },
-  { value: 'month', label: '每月', title: '上一个自然月' },
-  { value: 'quarter', label: '每季', title: '上一个自然季度' },
-  { value: 'year', label: '每年', title: '去年全年' },
-  { value: 'custom', label: '自定义', title: '指定起始与截止日期' },
-];
-
-/** 允许盘中临时口径的期间；其余期间只走正式数据。 */
+/** 允许盘中临时口径的时间范围；其余范围只走正式数据。 */
 const SINGLE_DAY_PRESETS: readonly BriefPeriodPreset[] = ['today', 'prev', 'day', 'custom'];
 
 /** 轻区间：数据日变化时自动重查；月/季/年/自定义区间只提示。 */
 const LIGHT_PRESETS = new Set<BriefPeriodPreset>(['today', 'prev', 'day', 'week']);
 
-/** 请求期间 → 目标日期的差异原因（后端 resolution.reason）。 */
+/** 请求范围 → 实际范围的差异原因（后端 resolution.reason）。 */
 const RESOLUTION_REASONS: Record<string, string> = {
   formal_requested: '按正式口径查询',
   intraday_requested: '按当日临时口径查询',
   formal_has_target_date: '正式库已有该交易日，优先正式',
   formal_missing_intraday: '正式库尚无该交易日，使用当日临时',
-  range_requires_formal: '区间期间仅支持正式口径，已自动降级',
+  range_requires_formal: '区间范围仅支持正式口径，已自动降级',
   non_trading_day: '目标日为非交易日，改为查询正式库',
   intraday_missing_past_date: '该日无盘中库，回退正式库',
 };
@@ -87,14 +78,6 @@ const PROBE_LABELS: Record<ProbeStatus, string> = {
   updated: '检测到新数据，已重新取数',
 };
 
-/** ``YYYYMMDD`` → ``YYYY-MM-DD``；其它值原样展示。 */
-function formatFreshnessDate(value: string | null): string {
-  if (!value) return '—';
-  return /^\d{8}$/.test(value)
-    ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`
-    : value;
-}
-
 /** 时间戳或 ISO 字符串 → 本地 ``HH:mm:ss``；非法值显示占位。 */
 function formatClock(value: number | string | null): string {
   if (value === null || value === '') return '—';
@@ -102,15 +85,15 @@ function formatClock(value: number | string | null): string {
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString();
 }
 
-/** 把 resolution.requested 还原为可读的「请求期间」。 */
+/** 把 resolution.requested 还原为可读的「请求范围」。 */
 function describeRequested(resolution: BriefResolution): string {
   const { last, trade_date, start_date, end_date } = resolution.requested;
   if (last) {
     return PERIOD_OPTIONS.find((option) => option.value === last)?.label ?? last;
   }
-  if (trade_date) return `指定交易日 ${formatFreshnessDate(trade_date)}`;
+  if (trade_date) return `指定交易日 ${formatTradeDate(trade_date)}`;
   if (start_date && end_date) {
-    return `${formatFreshnessDate(start_date)} ~ ${formatFreshnessDate(end_date)}`;
+    return `${formatTradeDate(start_date)} ~ ${formatTradeDate(end_date)}`;
   }
   return '未指定';
 }
@@ -166,11 +149,11 @@ export function ExecutionBriefView({
   );
   const intradayAvailable = freshness.data?.intraday?.available === true;
   const singleDayPreset = SINGLE_DAY_PRESETS.includes(filters.preset as BriefPeriodPreset);
-  // 自定义期间只有起止相同（单日）时才支持临时口径；区间走正式。
+  // 自定义时间范围只有起止相同（单日）时才支持临时口径；区间走正式。
   const singleDayDraft = filters.preset === 'custom'
     ? Boolean(filters.startDate && filters.endDate && filters.startDate === filters.endDate)
     : singleDayPreset;
-  // 期间切到区间时临时口径不再合法：派生回退「自动」，避免请求 422
+  // 时间范围切到区间时临时口径不再合法：派生回退「自动」，避免请求 422
   // （派生而非 effect 内 setState，避免级联渲染）
   const effectiveSourceMode = sourceMode === 'intraday' && !singleDayDraft ? 'auto' : sourceMode;
   const activeQuery: ExecutionBriefQuery = {
@@ -194,7 +177,7 @@ export function ExecutionBriefView({
   });
 
   // 临时口径或「当天/上一交易日」的自动口径需要不断重取简报；
-  // 其余期间只探测正式库数据日，数据日变化时才重查（大区间只提示）。
+  // 其余范围只探测正式库数据日，数据日变化时才重查（大区间只提示）。
   const shouldReloadBrief = brief.data?.provisional
     || effectiveSourceMode === 'intraday'
     || (effectiveSourceMode === 'auto' && (filters.preset === 'today' || filters.preset === 'prev'));
@@ -229,6 +212,7 @@ export function ExecutionBriefView({
 
   const data = brief.data;
   const loading = brief.isLoading;
+  const routeStats = data?.route_stats;
 
   return (
     <div className="space-y-4">
@@ -269,7 +253,7 @@ export function ExecutionBriefView({
                     <span className={`font-medium ${FRESHNESS_TONES[freshness.data.status]}`}>
                       {FRESHNESS_LABELS[freshness.data.status]}
                     </span>
-                    <span className="text-muted-foreground">最新 {formatFreshnessDate(freshness.data.latest_date)}</span>
+                    <span className="text-muted-foreground">最新 {formatTradeDate(freshness.data.latest_date)}</span>
                     <span className="text-muted-foreground">滞后 {freshness.data.lag_business_days ?? '—'} 个交易日</span>
                   </>
                 )}
@@ -299,7 +283,7 @@ export function ExecutionBriefView({
               />
               <div className="text-[11px] text-muted-foreground">
                 {!singleDayDraft
-                  ? '区间期间仅正式口径'
+                  ? '区间范围仅正式口径'
                   : !intradayAvailable
                     ? '盘中库不可用，仅正式口径'
                     : '单日可按当日临时口径查看'}
@@ -358,7 +342,7 @@ export function ExecutionBriefView({
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
             <div className="text-sm font-medium text-foreground">
-              {data.period.label} · {formatFreshnessDate(data.period.start_date)} ~ {formatFreshnessDate(data.period.end_date)}
+              {data.period.label} · {formatTradeDate(data.period.start_date)} ~ {formatTradeDate(data.period.end_date)}
               {data.provisional && (
                 <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
                   临时
@@ -366,12 +350,16 @@ export function ExecutionBriefView({
               )}
               {data.period.data_as_of && (
                 <span className="ml-2 text-xs font-normal">
-                  期间最新成交日 {formatFreshnessDate(data.period.data_as_of)}
+                  范围内最新成交日 {formatTradeDate(data.period.data_as_of)}
                 </span>
               )}
             </div>
             <div>
               口径 v{data.spec_version} · 简报生成于 {formatClock(data.generated_at)} · 订单 {data.coverage.orders.toLocaleString()} · 标的 {data.coverage.symbols.toLocaleString()}
+              <span className="ml-2">
+                · 币种 {data.coverage.currencies.length > 0 ? data.coverage.currencies.join(' / ') : '—'}
+                {data.coverage.currencies.length > 1 && '（多币种，本币不可加总）'}
+              </span>
               {data.coverage.fx_missing_orders > 0 && (
                 <span className="ml-2 text-amber-600">
                   · USD 未换算 {data.coverage.fx_missing_orders} 单
@@ -382,13 +370,13 @@ export function ExecutionBriefView({
 
           {data.resolution && (
             <div className="rounded-lg border border-border bg-muted/20 px-4 py-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">期间解析</span>
+              <span className="font-medium text-foreground">实际范围</span>
               <span className="ml-2">请求：{describeRequested(data.resolution)}</span>
               <span className="mx-1">→</span>
               <span>
                 实际：{data.resolution.resolved.label}
                 {data.resolution.resolved.trade_date && (
-                  <> {formatFreshnessDate(data.resolution.resolved.trade_date)}</>
+                  <> {formatTradeDate(data.resolution.resolved.trade_date)}</>
                 )}
               </span>
               <span className="ml-2">
@@ -398,7 +386,7 @@ export function ExecutionBriefView({
                 · {RESOLUTION_REASONS[data.resolution.reason] ?? data.resolution.reason}
               </span>
               <span className="ml-2">
-                · 市场今天 {formatFreshnessDate(data.resolution.market_today)}
+                · 市场今天 {formatTradeDate(data.resolution.market_today)}
               </span>
             </div>
           )}
@@ -412,12 +400,12 @@ export function ExecutionBriefView({
 
           {data.data_status === 'no_data' && (
             <Alert>
-              <AlertTitle>所选期间无数据</AlertTitle>
+              <AlertTitle>所选范围无数据</AlertTitle>
               <AlertDescription>
                 {data.available_range
-                  ? `正式库可用区间 ${formatFreshnessDate(data.available_range.start)} ~ ${formatFreshnessDate(data.available_range.end)}；`
+                  ? `正式库可用区间 ${formatTradeDate(data.available_range.start)} ~ ${formatTradeDate(data.available_range.end)}；`
                   : '正式库当前没有可用交易日；'}
-                本次查询未用其它日期替代，请调整期间或等待数据生成。
+                本次查询未用其它日期替代，请调整时间范围或等待数据生成。
               </AlertDescription>
             </Alert>
           )}
@@ -446,23 +434,50 @@ export function ExecutionBriefView({
               <AlertTitle>当日无订单</AlertTitle>
               <AlertDescription>
                 当前筛选范围在该交易日没有订单或成交（临时口径），不会回退到前一交易日的正式数据。
-                如需查看上一交易日，请把期间切到「上一交易日」并把口径切到「正式」。
+                如需查看上一交易日，请把时间范围切到「上一交易日」并把口径切到「正式」。
               </AlertDescription>
             </Alert>
           )}
 
           <BriefKpiCards brief={data} />
 
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            <SideSplitTable sides={data.sides} total={data.overview} />
-            <CompletionBucketsTable buckets={data.completion_buckets} />
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            <DimensionMixTable title="策略类型分布" rows={data.strategy_mix} />
-            <DimensionMixTable title="算法分布" rows={data.algo_mix} />
-            <DimensionMixTable title="交易员分布" rows={data.top_traders} />
-            <DimensionMixTable title="券商分布" rows={data.broker_mix} />
+          {/* 左：订单级；右：Route 级。同一筛选、同一金额口径，逐块对照。 */}
+          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+            <section className="space-y-4">
+              <h3 className="text-xs font-semibold text-muted-foreground">订单级</h3>
+              <SideSplitTable sides={data.sides} total={data.overview} />
+              <CompletionBucketsTable buckets={data.completion_buckets} />
+              <DimensionMixTable title="算法分布" rows={data.algo_mix} />
+              <DimensionMixTable title="交易员分布" rows={data.top_traders} />
+              <DimensionMixTable title="券商分布" rows={data.broker_mix} />
+            </section>
+            <section className="space-y-4">
+              <h3 className="text-xs font-semibold text-muted-foreground">Route 级</h3>
+              {routeStats?.available && routeStats.sides && routeStats.overview ? (
+                <>
+                  <SideSplitTable sides={routeStats.sides} total={routeStats.overview} />
+                  <CompletionBucketsTable
+                    buckets={routeStats.completion_buckets ?? []}
+                    shareMetric="routes"
+                  />
+                  <DimensionMixTable
+                    title="算法分布" rows={routeStats.algo_mix ?? []} shareMetric="routes"
+                  />
+                  <DimensionMixTable
+                    title="交易员分布" rows={routeStats.top_traders ?? []} shareMetric="routes"
+                  />
+                  <DimensionMixTable
+                    title="券商分布" rows={routeStats.broker_mix ?? []} shareMetric="routes"
+                  />
+                </>
+              ) : (
+                <Card>
+                  <CardContent className="p-4 text-xs text-muted-foreground">
+                    {routeStats?.reason ?? '当前口径没有 Route 级明细，无法生成对照统计。'}
+                  </CardContent>
+                </Card>
+              )}
+            </section>
           </div>
 
           <TopOrdersTable
