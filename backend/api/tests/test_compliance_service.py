@@ -150,6 +150,37 @@ def test_non_usd_without_fx_rate_blocks_unknown():
     assert any(v.code == "NOTIONAL_UNKNOWN" for v in violations)
 
 
+def test_empty_currency_blocks_unknown():
+    """币种缺失时不猜 USD：直接 NOTIONAL_UNKNOWN，转人工。"""
+    order = make_order(currency="", exchange="PW", fxRate=None, lastPrice=50.0, roundLotSize=1)
+    violations = compliance_service.check_route(
+        order, route_qty=100, limit_price=None, stop_price=None, order_type="MKT",
+    )
+    unknown = [v for v in violations if v.code == "NOTIONAL_UNKNOWN"]
+    assert unknown and "currency is unavailable" in unknown[0].message
+
+
+def test_gbp_pence_applies_minor_unit_factor():
+    """LN 以便士报价：250 GBp × 1000 × 1.30 × 0.01 = 3,250 USD（WARN 小额）。"""
+    order = make_order(currency="GBp", exchange="LN", fxRate=1.30, lastPrice=250.0, roundLotSize=1)
+    violations = compliance_service.check_route(
+        order, route_qty=1000, limit_price=None, stop_price=None, order_type="MKT",
+    )
+    small = next(v for v in violations if v.code == "NOTIONAL_TOO_SMALL")
+    assert small.details["notionalUsd"] == 3250.0
+    assert all(v.code != "NOTIONAL_TOO_LARGE" for v in violations)
+
+
+def test_gbp_pence_large_notional_does_not_false_block():
+    """真实约 100 万美元的伦敦单不应因 100x 放大被误判超限。"""
+    order = make_order(currency="GBp", exchange="LN", fxRate=1.30, lastPrice=250.0, roundLotSize=1)
+    violations = compliance_service.check_route(
+        order, route_qty=307_692, limit_price=None, stop_price=None, order_type="MKT",
+    )
+    assert all(v.code != "NOTIONAL_TOO_LARGE" for v in violations)
+    assert all(v.code != "NOTIONAL_TOO_SMALL" for v in violations)
+
+
 # ---------------------------------------------------------------------------
 # JP odd-lot rule
 # ---------------------------------------------------------------------------

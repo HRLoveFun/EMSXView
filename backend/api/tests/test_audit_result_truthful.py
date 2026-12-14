@@ -101,7 +101,7 @@ async def test_confirm_proposal_records_pending_then_ok(provider):
         "updated_at": "2026-10-07T09:30:00+00:00",
     }
     bloomberg = MagicMock()
-    bloomberg._orders = {"1001": SimpleNamespace(symbol="TEST SZ Equity", side="BUY", portfolio=None)}
+    bloomberg._orders = {"1001": SimpleNamespace(symbol="TEST SZ Equity", side="BUY", portfolio=None, currency="USD", fxRate=1.0)}
     bloomberg._data_lock = threading.Lock()
     bloomberg.route_order = AsyncMock(return_value={"success": True, "routeId": 9001})
 
@@ -122,7 +122,7 @@ async def test_route_order_timeout_records_unknown(provider):
     orders_crud = _reload("routers.orders_crud")
 
     bloomberg = MagicMock()
-    bloomberg._orders = {"1001": SimpleNamespace(symbol="TEST SZ Equity", side="BUY", portfolio=None)}
+    bloomberg._orders = {"1001": SimpleNamespace(symbol="TEST SZ Equity", side="BUY", portfolio=None, currency="USD", fxRate=1.0)}
     import threading as _threading
     bloomberg._data_lock = _threading.Lock()
     bloomberg.route_order = AsyncMock(side_effect=HTTPException(504, "Bloomberg request timed out"))

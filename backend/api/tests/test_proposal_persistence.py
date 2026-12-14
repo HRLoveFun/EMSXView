@@ -93,7 +93,9 @@ def _bloomberg() -> MagicMock:
     bloomberg = MagicMock()
     # A07：父单必须在缓存中，否则确认会 409
     bloomberg._orders = {
-        "1001": SimpleNamespace(symbol="TEST SZ Equity", side="BUY", portfolio=None),
+        "1001": SimpleNamespace(
+            symbol="TEST SZ Equity", side="BUY", portfolio=None, currency="USD", fxRate=1.0,
+        ),
     }
     bloomberg._data_lock = threading.Lock()
     bloomberg.route_order = AsyncMock(return_value={"success": True, "routeId": 9001})

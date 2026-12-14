@@ -7,8 +7,9 @@ Three rules are evaluated in USD-equivalent notional terms:
   3. JP_ODD_LOT       — JP-listed instrument and qty not multiple of round-lot — **hard block**
 
 A fourth conservative rule is applied when the notional cannot be estimated
-(MARKET order with no last price): NOTIONAL_UNKNOWN — also a hard block, in
-keeping with the user-aligned "USD hard-block" stance.
+(no limit/fallback price, unknown currency, or missing FX): NOTIONAL_UNKNOWN —
+also a hard block, in keeping with the user-aligned "USD hard-block" stance.
+Unknown currency is never guessed as USD.
 
 All thresholds come from ``config.settings``.
 """
@@ -20,6 +21,7 @@ from typing import Any, List, Optional
 
 from config import settings
 from schemas import Violation
+from services._bloomberg_parsing import MINOR_UNIT_FACTORS
 
 logger = logging.getLogger(__name__)
 
@@ -67,14 +69,24 @@ def _to_usd(price: float, qty: int, fx_rate: Optional[float], currency: Optional
 
     Convention used by upstream Bloomberg refdata in this codebase: ``fxRate``
     is the multiplier that converts a local-currency notional to USD. When
-    currency is already USD or no fx is supplied, the multiplier is 1.0.
+    currency is already USD the multiplier is 1.0.
+
+    Minor-unit markets (LN/IT/SJ) quote prices in 1/100 of the major currency
+    (GBp/ILs/ZAr), so the same ``MINOR_UNIT_FACTORS`` used by
+    ``order_projections`` must be applied here too — otherwise those notionals
+    are overstated by 100x.
+
+    Unknown currency (empty) returns the NaN sentinel: do **not** guess USD.
     """
     notional_local = float(price) * int(qty)
-    ccy = (currency or "").strip().upper()
-    if ccy in ("", "USD"):
+    ccy = (currency or "").strip()
+    if not ccy:
+        return float("nan")
+    if ccy.upper() == "USD":
         return notional_local
     if fx_rate is not None and fx_rate > 0:
-        return notional_local * float(fx_rate)
+        factor = MINOR_UNIT_FACTORS.get(ccy, 1.0)
+        return notional_local * float(fx_rate) * factor
     # Currency is non-USD but fx unknown — treat as unknown by returning a
     # sentinel; callers handle this via the NOTIONAL_UNKNOWN rule.
     return float("nan")
@@ -112,14 +124,35 @@ def _check_notional(
                 },
             )
         ]
-    notional_usd = _to_usd(eff_price, qty, fx_rate, currency)
+    ccy = (currency or "").strip()
+    if not ccy:
+        # 币种未知（CRNCY/ticker/pair 都没给出）——不猜成 USD，转人工。
+        return [
+            Violation(
+                code="NOTIONAL_UNKNOWN",
+                message=(
+                    "Cannot estimate USD notional: order currency is unavailable "
+                    "(no CRNCY or ticker currency). Restore CRNCY refdata, then "
+                    "validate again."
+                ),
+                details={
+                    "orderType": order_type,
+                    "qty": qty,
+                    "price": eff_price,
+                    "priceSource": eff_source,
+                    "currency": currency,
+                },
+            )
+        ]
+
+    notional_usd = _to_usd(eff_price, qty, fx_rate, ccy)
     if notional_usd != notional_usd:  # NaN sentinel from missing fx
         return [
             Violation(
                 code="NOTIONAL_UNKNOWN",
                 message=(
                     f"Cannot estimate USD notional: currency '{currency}' "
-                    "has no FX rate available."
+                    "has no FX rate available. Restore FX refdata, then validate again."
                 ),
                 details={
                     "orderType": order_type,

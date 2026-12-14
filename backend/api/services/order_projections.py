@@ -105,7 +105,10 @@ def _apply_dollar_value(
     """USD 金额 = 价格 × 数量 × FX × 小计价单位系数（GBp/ILs/ZAr 为 0.01）。"""
     if not (best_price and o.quantity > 0):
         return
-    if auth_ccy.upper() in ("", "USD"):
+    if not auth_ccy:
+        # 币种未知：$Value 不可信，显式置空（UI 显示 "—"），不猜 USD。
+        updates["dollarValueUsd"] = None
+    elif auth_ccy.upper() == "USD":
         updates["dollarValueUsd"] = round(best_price * o.quantity, 0)
     elif fx_rate is not None and fx_rate > 0:
         factor = MINOR_UNIT_FACTORS.get(auth_ccy, 1.0)

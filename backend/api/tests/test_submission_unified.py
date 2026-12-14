@@ -221,6 +221,9 @@ class SimpleNamespaceParent:
         self.side = "BUY"
         self.portfolio = None
         self.remainingQuantity = 100
+        # A02 合规检查需要可估算的 USD 名义金额
+        self.currency = "USD"
+        self.fxRate = 1.0
 
 
 @pytest.mark.asyncio

@@ -110,6 +110,10 @@ _EXCHANGE_CURRENCY_MAP = {
     "FP": "EUR", "PA": "EUR",
     "IM": "EUR", "NA": "EUR", "SM": "EUR", "BB": "EUR",
     "SQ": "EUR", "PL": "EUR", "ID": "EUR", "GA": "EUR",
+    # Wiener Börse
+    "AV": "EUR",
+    # Warsaw Stock Exchange（PL 是 Euronext Lisbon，勿混用）
+    "PW": "PLN",
     "AU": "AUD", "AT": "AUD",
     "SP": "SGD", "SI": "SGD",
     "KS": "KRW", "KQ": "KRW",

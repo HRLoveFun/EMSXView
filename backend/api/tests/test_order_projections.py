@@ -105,6 +105,20 @@ def test_johannesburg_cents_minor_unit_value():
     assert enriched.dollarValueUsd == 825
 
 
+def test_empty_currency_leaves_dollar_value_unknown():
+    """币种未知时不猜 USD：$Value 置空，UI 显示 '—'。"""
+    order = make_order(
+        symbol="ZAB PW Equity",
+        exchange="PW",
+        currency="",
+        price=50.0,
+        quantity=100,
+    )
+    enriched = enrich_one(order)
+    assert enriched.currency == ""
+    assert enriched.dollarValueUsd is None
+
+
 def test_usd_value_unchanged():
     """USD 订单不做小计价单位修正。"""
     order = make_order(
