@@ -83,7 +83,7 @@ class Baseline:
     cum_volume: Optional[float]
     cum_vwap: Optional[float]
     filled: float
-    basis: str  # since_route_start | since_first_sample
+    basis: str  # since_route_start | since_route_start_bar | since_first_sample
 
 
 @dataclass(frozen=True)

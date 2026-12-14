@@ -14,8 +14,11 @@ export interface RouteSpeedFlag {
 }
 
 export interface RouteSpeedDataStatus {
-  /** since_route_start = 起始前已有行情样本；since_first_sample = 首次观测起算；none = 无基线 */
-  baseline: 'since_route_start' | 'since_first_sample' | 'none';
+  /**
+   * since_route_start = 起始前已有行情样本；since_route_start_bar = 订阅无起点前样本，
+   * 由 10s bar 回填到路由起点；since_first_sample = 首次观测起算；none = 无基线
+   */
+  baseline: 'since_route_start' | 'since_route_start_bar' | 'since_first_sample' | 'none';
   quote: 'ok' | 'no_quote' | 'stale';
   vwap: 'ok' | 'missing' | 'stale';
   volume: 'ok' | 'missing' | 'stale';
@@ -27,7 +30,7 @@ export interface RouteSpeedDataStatus {
     | 'missing';
   schedule: 'ok' | 'missing';
   window: 'ok' | 'warming_up' | 'no_baseline';
-  /** ok = Avg Px 与 Ivl VWAP 同窗口；partial = since_first_sample，仅展示不告警 */
+  /** ok = Avg Px 与 Ivl VWAP 同窗口（含 since_route_start_bar）；partial = since_first_sample，仅展示不告警 */
   deviation: 'ok' | 'partial' | 'missing';
 }
 

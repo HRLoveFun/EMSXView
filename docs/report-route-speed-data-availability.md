@@ -306,3 +306,33 @@ PY
 4. **J3 bar 量对账工具**：新增 `scripts/diagnose/reconcile_j3_bar_volume.py`，在同一短窗口内取网关 `VOLUME` 增量与 J3 final bar 量，输出 `ok / ok_no_trades / gateway_stale / bar_gt_gateway / bar_lt_gateway`；退出码 1 表示疑似字段停滞。ZAB 的 2026-12-11 案例（网关 `VOLUME` 停滞、J3 仍有成交）即由该口径发现。
 5. **ZAB baseline 回填**：用 Bloomberg 历史 TRADE tick 取到 route 起点（16:50:17 HKT）前累计量 **83,560**、route 区间量 **347,149**，回填 `route_speed_baselines` 后 `Ivl Fill%` = 68,037 ÷ 343,824 ≈ **19.79%**（与用户核对值 19%+ 一致），`Ivl VWAP` 约 31.6748、`Dev bps` 约 **-5.6（有利）**，不再是之前的 44% / +13.8。
 4. **历史 route 的 Vol Cap 回填**：仍不在本次范围；当前只覆盖实施后的新单/改单。
+
+## 14. 2026-12-14 网关恢复后的 PW `Ivl Vol` 偏差与 J3 bar 基线回填（已实施）
+
+### 14.1 现象与根因
+
+- 2026-12-14 23:17 HKT 重启 `emsx-gateway` 后，PW 15 条活跃路由行情恢复，但 `Ivl Vol` 只有重启后 20 分钟的增量（PGE 约 29 万、ALE 约 34 万），而路由起点在华沙时间 12:16–13:09（HKT 19:16–20:09）。
+- 根因：网关当日中断，进程无路由起点前样本，`baseline` 退化为 `since_first_sample`（23:20 HKT），所以 `Ivl Vol` / `Ivl Fill%` / `Ivl VWAP` 只覆盖局部窗口，不是完整路由区间；公式本身无错。
+- 盘中库 `bars_10s_t0` 的 J3 final 10s bar 已覆盖 PW（最早 11:05 华沙时间，早于所有 PW 路由起点），可还原路由起点累计量/VWAP。
+
+### 14.2 实现
+
+- 新增 `backend/api/services/route_speed_bars.py`：只读 `IntradayStoreReader.read_bars_window` 取 `[route_start, now]` 的 final bar，要求 manifest `bars_10s_t0` 状态 `ok` 且 `as_of` 未过期（`ROUTE_SPEED_BAR_MAX_AGE_SECONDS`，默认 300s）、起点前已有本交易日 final bar（或起点即当日首根 bar）、单一 J3 source、`current.cum_volume ≥ Σbar.volume`；按 `Σvolume` 与 `Σvalue/Σvolume`（缺 value 用 close×volume；个别 bar 无 value 且无 close 时保留 volume、VWAP 留空）反推路由起点基线（`baseline_filled=0`），返回 `basis=since_route_start_bar`。
+- `route_speed_service._interval_for` 仅在现有基线为 `since_first_sample`（或订阅覆盖不到起点）且行情非 `stale_volume` / `stale_vwap` 时尝试回填；订阅能正常建立 `since_route_start` 时路径不变。回填成功后基线进入既有持久化 `route_speed_baselines`，重启后可恢复。
+- 配置/回滚：`ROUTE_SPEED_BAR_SOURCE`（`fallback` 默认 / `off` 关闭）与 `ROUTE_SPEED_BAR_MAX_AGE_SECONDS`；默认启用基线回填是相对 241 计划默认 `off` 的例外（2026-12-14 用户要求修正 PW `Ivl Vol`），仅做基线回填、不做全量 bar 源/compare；线上异常可设 `ROUTE_SPEED_BAR_SOURCE=off` 重启后端回滚。
+- `data_status.baseline` 新增 `since_route_start_bar`；`deviation` 因此可取 `ok`（区间起点=路由起点），`VWAP_DEVIATION` 恢复按完整区间评估。回填失败仍保留 `since_first_sample` 的 partial 披露。
+- 局限：跨交易所交易日、多 source、bar 覆盖不足、manifest 过期或累计量不自洽时不回填；只影响基线为 `since_first_sample` 的路由，不改变正常订阅路径与盘后口径；bar 数据源全量切换（241 P1–P3 compare/fallback）仍未实施。
+
+### 14.3 实测（2026-12-14 23:50 HKT，PW 15 条）
+
+| ticker | 旧 Ivl Vol（23:20 起） | 回填后 Ivl Vol（路由起点起） | 回填 Ivl VWAP | 回填 Ivl Fill% |
+| --- | ---: | ---: | ---: | ---: |
+| ZAB PW | 85,629 | 670,484 | 31.6290 | 12.64% |
+| PGE PW | 434,105 | 1,802,037 | 15.9969 | 0.00% |
+| KGH PW | 49,819 | 283,607 | 229.2919 | 0.00% |
+| ALE PW | 509,293 | 2,331,916 | 70.1852 | 0.00% |
+| DNP PW | 214,314 | 1,503,281 | 37.1028 | 2.35% |
+| PKO PW | 338,409 | 1,143,837 | 107.3630 | 0.00% |
+
+- 同一窗口内 `Σ J3 final bar.volume` 与订阅累计 `VOLUME` 差分逐票对账一致（差异仅来自采样/落盘时点与最后 10s bar）。
+- 测试：`pytest tests/test_route_speed_bar_baseline.py`（回填、覆盖不足、多 source、累计量不自洽、跨日、manifest 过期、开盘首根 bar、缺 value 混合口径、服务升级基线、stale_vwap 跳过、不覆盖既有 `since_route_start`）与既有 `test_route_speed.py` 全部通过（91 passed）。

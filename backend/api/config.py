@@ -34,6 +34,14 @@ class Settings:
         "EMSXVIEW_GATEWAY_SHADOW_EXTRA_TICKERS", ""
     )
 
+    # Route Speed J3 bar 基线回填（232/241）：off 关闭；fallback 仅在订阅基线
+    # 为 since_first_sample 时用盘中 bars_10s_t0 回填到路由起点（仅基线回填，
+    # 不做全量 bar 源/compare）。默认 fallback，可设 off 回滚。
+    ROUTE_SPEED_BAR_SOURCE: str = os.getenv("ROUTE_SPEED_BAR_SOURCE", "fallback")
+    ROUTE_SPEED_BAR_MAX_AGE_SECONDS: float = float(
+        os.getenv("ROUTE_SPEED_BAR_MAX_AGE_SECONDS", "300")
+    )
+
     # API Configuration
     API_HOST: str = os.getenv("API_HOST", "0.0.0.0")
     API_PORT: int = int(os.getenv("API_PORT", "3000"))

@@ -18,6 +18,8 @@ from collections import deque
 from datetime import datetime, timezone, tzinfo
 from typing import Any, Mapping, Optional
 
+from config import settings
+from services import route_speed_bars
 from services import route_speed_calc as calc
 
 logger = logging.getLogger(__name__)
@@ -29,10 +31,13 @@ SAMPLE_MIN_GAP_SECONDS = 4.5
 QUOTE_STALE_SECONDS = 120.0
 #: 路由不再活跃超过该秒数即清理基线
 BASELINE_IDLE_SECONDS = 30 * 60
+#: bar 回填失败后的重试间隔（避免对无 bar 路由每 5s 重复读盘）
+BAR_BACKFILL_RETRY_SECONDS = 60.0
 
 _LOCK = threading.Lock()
 _SAMPLES: dict[str, deque[calc.QuoteSample]] = {}
 _BASELINES: dict[str, dict] = {}
+_BAR_BACKFILL_ATTEMPTS: dict[str, float] = {}
 _STATE_LOADED = False
 _LAST_PERSIST_EPOCH = 0.0
 
@@ -43,6 +48,7 @@ def reset_state() -> None:
     with _LOCK:
         _SAMPLES.clear()
         _BASELINES.clear()
+        _BAR_BACKFILL_ATTEMPTS.clear()
         _STATE_LOADED = False
         _LAST_PERSIST_EPOCH = 0.0
 
@@ -239,6 +245,44 @@ def _baseline_for(key: str, samples: list[calc.QuoteSample], start_epoch: Option
         return baseline
 
 
+def _maybe_backfill_baseline(
+    route: Mapping[str, Any], current: calc.QuoteSample,
+    start_epoch: Optional[float], now_epoch: float, now_utc: datetime,
+) -> None:
+    """订阅基线为 since_first_sample 时，尝试用 J3 bar 回填到路由起点。
+
+    只读盘中库且在回填成功后替换进程内基线（随后由既有持久化流程落库）；
+    回填不可得时保持原基线，不改变面板的 partial window 披露。
+    """
+    key = _route_key(route)
+    with _LOCK:
+        existing = _BASELINES.get(key)
+        if existing is not None and existing["baseline"].basis != "since_first_sample":
+            return
+        last_attempt = _BAR_BACKFILL_ATTEMPTS.get(key)
+    if last_attempt is not None and now_epoch - last_attempt < BAR_BACKFILL_RETRY_SECONDS:
+        return
+    with _LOCK:
+        _BAR_BACKFILL_ATTEMPTS[key] = now_epoch
+    bar = route_speed_bars.build_bar_baseline(
+        ticker=str(route.get("ticker") or ""),
+        exchange=str(route.get("exchange") or ""),
+        route_start_epoch=start_epoch,
+        now_utc=now_utc,
+        current=current,
+    )
+    if bar is None:
+        return
+    baseline = route_speed_bars.baseline_from_bar(bar)
+    with _LOCK:
+        _BASELINES[key] = {"baseline": baseline, "last_seen": now_epoch}
+    logger.debug(
+        "route_speed baseline backfilled from bars: key=%s ticker=%s window=%s-%s "
+        "bars=%d bar_volume=%.0f",
+        key, route.get("ticker"), bar.start_hms, bar.end_hms, bar.bar_count, bar.bar_volume,
+    )
+
+
 def _prune_state(now_epoch: float) -> None:
     """清理过期基线与非活跃 ticker 样本，避免长跑进程内存无界增长。"""
     with _LOCK:
@@ -254,6 +298,12 @@ def _prune_state(now_epoch: float) -> None:
         ]
         for ticker in expired:
             _SAMPLES.pop(ticker, None)
+        expired_attempts = [
+            key for key, epoch in _BAR_BACKFILL_ATTEMPTS.items()
+            if now_epoch - epoch > BASELINE_IDLE_SECONDS
+        ]
+        for key in expired_attempts:
+            _BAR_BACKFILL_ATTEMPTS.pop(key, None)
 
 
 # ---------------------------------------------------------------------------
@@ -316,6 +366,26 @@ def _interval_for(route: Mapping[str, Any], statuses: dict[str, str],
 
     current = samples[-1]
     start_epoch = calc.parse_route_start_epoch(route, now_utc, server_tz=server_tz)
+    # 仅当订阅基线缺失且覆盖不到路由起点、或现有基线已是 since_first_sample 时，
+    # 才尝试用 bar 回填；订阅能正常建立 since_route_start 时保持原路径不变。
+    # stale_volume / stale_vwap 时 current 含过期字段，回填后会被持久化固化，跳过。
+    with _LOCK:
+        existing_baseline = (_BASELINES.get(_route_key(route)) or {}).get("baseline")
+    bar_source = str(getattr(settings, "ROUTE_SPEED_BAR_SOURCE", "fallback") or "").strip().lower()
+    need_backfill = (
+        bar_source != "off"
+        and status not in ("stale_volume", "stale_vwap")
+        and start_epoch is not None
+        and (
+            (existing_baseline is not None and existing_baseline.basis == "since_first_sample")
+            or (
+                existing_baseline is None
+                and _sample_at_or_before(samples, start_epoch) is None
+            )
+        )
+    )
+    if need_backfill:
+        _maybe_backfill_baseline(route, current, start_epoch, now_epoch, now_utc)
     filled = calc.to_number(route.get("filled")) or 0.0
     baseline = _baseline_for(_route_key(route), samples, start_epoch, current, filled, now_epoch)
     base_sample = calc.QuoteSample(baseline.epoch, baseline.cum_volume, baseline.cum_vwap)
