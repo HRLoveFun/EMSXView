@@ -452,7 +452,12 @@ export function ExecutionBriefView({
               <DimensionMixTable title="券商分布" rows={data.broker_mix} />
             </section>
             <section className="space-y-4">
-              <h3 className="text-xs font-semibold text-muted-foreground">Route 级</h3>
+              <h3 className="text-xs font-semibold text-muted-foreground">
+                Route 级
+                <span className="ml-2 font-normal">
+                  按 route 逐行统计；订单级为任一路由命中即保留整单
+                </span>
+              </h3>
               {routeStats?.available && routeStats.sides && routeStats.overview ? (
                 <>
                   <SideSplitTable sides={routeStats.sides} total={routeStats.overview} />
