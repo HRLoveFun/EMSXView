@@ -258,7 +258,7 @@ export function useBatchRouteWorkflow({
     setSummary(res.data);
     setPhase('review');
     if (res.data.blocked > 0) {
-      setError('Some destinations failed pre-trade checks. See the banner for which broker on which order; edit qty and Validate again, or proceed to Submit (blocked items will be skipped).');
+      setError('Some destinations failed pre-trade checks. See the banner for which broker on which order; fix the flagged item (qty, price or strategy) and Validate again, or proceed to Submit (blocked items will be skipped).');
     } else if (!paramFields) {
       setError(
         (paramFieldsError || 'Broker parameter registry unavailable.')

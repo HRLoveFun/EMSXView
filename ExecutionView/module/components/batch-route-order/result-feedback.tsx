@@ -55,7 +55,10 @@ export function ResultFeedback({
                         <ul className="ml-2">
                           {d.violations.map((v, i) => (
                             <li key={`${v.code}-${i}`}>
-                              <span className="font-semibold">{violationLabel(v.code)}</span>
+                              {/* \u540c\u4e00\u963b\u65ad\u9879\u91cc\u53ef\u80fd\u540c\u65f6\u6302\u7740 WARN\uff1b\u663e\u5f0f\u6807\u6ce8\uff0c\u907f\u514d\u4ea4\u6613\u5458\u8bef\u4ee5\u4e3a\u5b83\u4e5f\u963b\u65ad */}
+                              <span className={v.severity === 'WARN' ? 'text-amber-600' : 'font-semibold'}>
+                                {v.severity === 'WARN' ? `WARN \u00b7 ${violationLabel(v.code)}` : violationLabel(v.code)}
+                              </span>
                               <span className="text-muted-foreground"> {'\u2014'} {typeof v.message === 'string' ? v.message : JSON.stringify(v.message)}</span>
                             </li>
                           ))}

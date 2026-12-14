@@ -114,7 +114,8 @@ def _check_notional(
                 code="NOTIONAL_UNKNOWN",
                 message=(
                     "Cannot estimate USD notional: order has no limit price and "
-                    f"no fallback price available (tried: {', '.join(tried) or 'none'})."
+                    f"no fallback price available (tried: {', '.join(tried) or 'none'}). "
+                    "Add a limit price or restore market data, then validate again."
                 ),
                 details={
                     "orderType": order_type,
