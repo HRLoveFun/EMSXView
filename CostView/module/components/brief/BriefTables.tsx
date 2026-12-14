@@ -101,14 +101,9 @@ export function SideSplitTable({
 /** 完成状态分桶：超成交（数据矛盾）/ 零成交 / 部分成交 / 完全成交。 */
 export function CompletionBucketsTable({
   buckets,
-  shareMetric = 'orders',
 }: {
   buckets: ExecutionBriefCompletionBucket[];
-  /** 占比口径：订单级按订单数，Route 级按 route 数 */
-  shareMetric?: 'orders' | 'routes';
 }) {
-  // 后端已按 share_key 计算：Route 级分组下 share_of_orders 即 route 占比。
-  const shareOf = (bucket: ExecutionBriefCompletionBucket) => bucket.share_of_orders;
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -121,9 +116,8 @@ export function CompletionBucketsTable({
               <th className="py-1 pr-2 text-left">状态</th>
               <th className="py-1 pr-2 text-right">订单</th>
               <th className="py-1 pr-2 text-right">Route</th>
-              <th className="py-1 pr-2 text-right">
-                {shareMetric === 'routes' ? 'Route 占比' : '订单占比'}
-              </th>
+              <th className="py-1 pr-2 text-right">订单占比</th>
+              <th className="py-1 pr-2 text-right">Route 占比</th>
               <th className="py-1 pr-2 text-right">委托股数</th>
               <th className="py-1 pr-2 text-right">委托金额（USD / 本币）</th>
               <th className="py-1 pr-2 text-right">金额占比</th>
@@ -148,7 +142,8 @@ export function CompletionBucketsTable({
                 </td>
                 <td className="py-1 pr-2 text-right">{formatInt(bucket.orders)}</td>
                 <td className="py-1 pr-2 text-right">{formatInt(bucket.route_count)}</td>
-                <td className="py-1 pr-2 text-right">{formatPct(shareOf(bucket))}</td>
+                <td className="py-1 pr-2 text-right">{formatPct(bucket.share_of_orders)}</td>
+                <td className="py-1 pr-2 text-right">{formatPct(bucket.share_of_routes)}</td>
                 <td className="py-1 pr-2 text-right">{formatShares(bucket.order_shares)}</td>
                 <td className="py-1 pr-2 text-right">
                   {formatDualMoney(
@@ -174,15 +169,11 @@ export function DimensionMixTable({
   title,
   rows,
   emptyText = '本期无数据',
-  shareMetric = 'orders',
 }: {
   title: string;
   rows: ExecutionBriefDimensionRow[];
   emptyText?: string;
-  /** 占比口径：订单级按订单数，Route 级按 route 数 */
-  shareMetric?: 'orders' | 'routes';
 }) {
-  const shareHeader = shareMetric === 'routes' ? 'Route 占比' : '订单占比';
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -198,7 +189,8 @@ export function DimensionMixTable({
                 <th className="py-1 pr-2 text-left">名称</th>
                 <th className="py-1 pr-2 text-right">订单</th>
                 <th className="py-1 pr-2 text-right">Route</th>
-                <th className="py-1 pr-2 text-right">{shareHeader}</th>
+                <th className="py-1 pr-2 text-right">订单占比</th>
+                <th className="py-1 pr-2 text-right">Route 占比</th>
                 <th className="py-1 pr-2 text-right">委托金额（USD / 本币）</th>
                 <th className="py-1 pr-2 text-right">完成率</th>
                 <th className="py-1 text-right">加权 arrival</th>
@@ -212,11 +204,8 @@ export function DimensionMixTable({
                   </td>
                   <td className="py-1 pr-2 text-right">{formatInt(row.orders)}</td>
                   <td className="py-1 pr-2 text-right">{formatInt(row.route_count)}</td>
-                  <td className="py-1 pr-2 text-right">
-                    {formatPct(
-                      shareMetric === 'routes' ? row.share_of_routes : row.share_of_orders,
-                    )}
-                  </td>
+                  <td className="py-1 pr-2 text-right">{formatPct(row.share_of_orders)}</td>
+                  <td className="py-1 pr-2 text-right">{formatPct(row.share_of_routes)}</td>
                   <td className="py-1 pr-2 text-right">
                     {formatDualMoney(
                       row.order_notional_usd, row.order_notional_local, row.currency,

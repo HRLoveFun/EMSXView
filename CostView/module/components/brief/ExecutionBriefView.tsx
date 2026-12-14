@@ -241,7 +241,6 @@ export function ExecutionBriefView({
         brokers: routeStats.broker_mix ?? [],
       }
     : orderStats;
-  const shareMetric = activeLevel === 'route' ? 'routes' as const : 'orders' as const;
 
   return (
     <div className="space-y-4">
@@ -504,19 +503,10 @@ export function ExecutionBriefView({
 
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <SideSplitTable sides={activeStats.sides} total={activeStats.total} />
-                <CompletionBucketsTable
-                  buckets={activeStats.buckets}
-                  shareMetric={shareMetric}
-                />
-                <DimensionMixTable
-                  title="算法分布" rows={activeStats.algo} shareMetric={shareMetric}
-                />
-                <DimensionMixTable
-                  title="交易员分布" rows={activeStats.traders} shareMetric={shareMetric}
-                />
-                <DimensionMixTable
-                  title="券商分布" rows={activeStats.brokers} shareMetric={shareMetric}
-                />
+                <CompletionBucketsTable buckets={activeStats.buckets} />
+                <DimensionMixTable title="算法分布" rows={activeStats.algo} />
+                <DimensionMixTable title="交易员分布" rows={activeStats.traders} />
+                <DimensionMixTable title="券商分布" rows={activeStats.brokers} />
               </div>
             </>
           )}
