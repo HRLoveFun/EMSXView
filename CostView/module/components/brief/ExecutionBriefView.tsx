@@ -111,6 +111,8 @@ export function ExecutionBriefView({
     [config?.rules],
   );
   const [metric, setMetric] = useState<OrderMetric>('by_arrival');
+  // 统计面板粒度：订单级 / Route 级共用同一组面板（避免左右两栏重复字段）
+  const [statsLevel, setStatsLevel] = useState<'order' | 'route'>('order');
 
   const [sourceMode, setSourceMode] = useState<'auto' | 'formal' | 'intraday'>('auto');
   const [refreshMs, setRefreshMs] = useState(() => loadBriefAutoRefreshMs());
@@ -213,6 +215,33 @@ export function ExecutionBriefView({
   const data = brief.data;
   const loading = brief.isLoading;
   const routeStats = data?.route_stats;
+  const routeStatsAvailable = Boolean(
+    routeStats?.available && routeStats.sides && routeStats.overview,
+  );
+  // 选中 Route 但当前口径没有逐 route 明细（如盘中临时）时派生回落订单级，避免空面板。
+  const activeLevel: 'order' | 'route' = statsLevel === 'route' && routeStatsAvailable
+    ? 'route'
+    : 'order';
+  const orderStats = data ? {
+    sides: data.sides,
+    total: data.overview,
+    buckets: data.completion_buckets,
+    algo: data.algo_mix,
+    traders: data.top_traders,
+    brokers: data.broker_mix,
+  } : null;
+  const activeStats = activeLevel === 'route'
+    && routeStats?.sides && routeStats.overview
+    ? {
+        sides: routeStats.sides,
+        total: routeStats.overview,
+        buckets: routeStats.completion_buckets ?? [],
+        algo: routeStats.algo_mix ?? [],
+        traders: routeStats.top_traders ?? [],
+        brokers: routeStats.broker_mix ?? [],
+      }
+    : orderStats;
+  const shareMetric = activeLevel === 'route' ? 'routes' as const : 'orders' as const;
 
   return (
     <div className="space-y-4">
@@ -441,49 +470,56 @@ export function ExecutionBriefView({
 
           <BriefKpiCards brief={data} />
 
-          {/* 左：订单级；右：Route 级。同一筛选、同一金额口径，逐块对照。 */}
-          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
-            <section className="space-y-4">
-              <h3 className="text-xs font-semibold text-muted-foreground">订单级</h3>
-              <SideSplitTable sides={data.sides} total={data.overview} />
-              <CompletionBucketsTable buckets={data.completion_buckets} />
-              <DimensionMixTable title="算法分布" rows={data.algo_mix} />
-              <DimensionMixTable title="交易员分布" rows={data.top_traders} />
-              <DimensionMixTable title="券商分布" rows={data.broker_mix} />
-            </section>
-            <section className="space-y-4">
-              <h3 className="text-xs font-semibold text-muted-foreground">
-                Route 级
-                <span className="ml-2 font-normal">
-                  按 route 逐行统计；订单级为任一路由命中即保留整单
-                </span>
-              </h3>
-              {routeStats?.available && routeStats.sides && routeStats.overview ? (
-                <>
-                  <SideSplitTable sides={routeStats.sides} total={routeStats.overview} />
-                  <CompletionBucketsTable
-                    buckets={routeStats.completion_buckets ?? []}
-                    shareMetric="routes"
-                  />
-                  <DimensionMixTable
-                    title="算法分布" rows={routeStats.algo_mix ?? []} shareMetric="routes"
-                  />
-                  <DimensionMixTable
-                    title="交易员分布" rows={routeStats.top_traders ?? []} shareMetric="routes"
-                  />
-                  <DimensionMixTable
-                    title="券商分布" rows={routeStats.broker_mix ?? []} shareMetric="routes"
-                  />
-                </>
-              ) : (
-                <Card>
-                  <CardContent className="p-4 text-xs text-muted-foreground">
-                    {routeStats?.reason ?? '当前口径没有 Route 级明细，无法生成对照统计。'}
-                  </CardContent>
-                </Card>
-              )}
-            </section>
-          </div>
+          {activeStats && (
+            <>
+              <Card>
+                <CardContent className="flex flex-wrap items-center justify-between gap-2 p-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-muted-foreground">统计粒度</span>
+                    <SegmentedField
+                      ariaLabel="统计粒度"
+                      options={[
+                        { value: 'order', label: '订单级' },
+                        {
+                          value: 'route',
+                          label: 'Route 级',
+                          disabled: !routeStatsAvailable,
+                        },
+                      ]}
+                      value={activeLevel}
+                      onChange={(value) => setStatsLevel(
+                        (Array.isArray(value) ? value[0] : value) === 'route' ? 'route' : 'order',
+                      )}
+                    />
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {activeLevel === 'route'
+                      ? '按 route 逐行统计；订单级为任一路由命中即保留整单'
+                      : routeStatsAvailable
+                        ? '按订单汇总；金额与完成率合计与 Route 级一致，差异在完成分桶与维度归属'
+                        : (routeStats?.reason ?? '当前口径没有 Route 级明细')}
+                  </div>
+                </CardContent>
+              </Card>
+
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <SideSplitTable sides={activeStats.sides} total={activeStats.total} />
+                <CompletionBucketsTable
+                  buckets={activeStats.buckets}
+                  shareMetric={shareMetric}
+                />
+                <DimensionMixTable
+                  title="算法分布" rows={activeStats.algo} shareMetric={shareMetric}
+                />
+                <DimensionMixTable
+                  title="交易员分布" rows={activeStats.traders} shareMetric={shareMetric}
+                />
+                <DimensionMixTable
+                  title="券商分布" rows={activeStats.brokers} shareMetric={shareMetric}
+                />
+              </div>
+            </>
+          )}
 
           <TopOrdersTable
             topOrders={data.top_orders}
