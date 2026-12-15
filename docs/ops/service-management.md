@@ -174,7 +174,7 @@ powershell -ExecutionPolicy Bypass -File "service-manager.ps1" start -Environmen
 | `JWT_SECRET` | JWT 签名密钥（core 与 MarketView 共用，建议放仓库根 `.env`） | 空（未设且未开 `BYPASS_AUTH` 时启动即报错） |
 | `BYPASS_AUTH` | 本地开发跳过 Bearer 鉴权（core 与 MarketView 同语义；生产必须保持 `false`） | `false` |
 | `EMSXVIEW_OPTIONAL_MODULES` | 可选路由桥接清单（`*`/`all` 加载全部，置空禁用） | `costview:CostView` |
-| `EMSXVIEW_HANDOFF_BACKEND` | handoff 后端（`memory` / `redis`） | `memory` |
+| `EMSXVIEW_HANDOFF_BACKEND` | handoff 后端（`memory` / `redis`）；core 与 MarketView/CostView standalone 跨进程部署必须统一为 `redis`（standalone 默认 redis，core 默认 memory） | `memory` |
 | `EMSXVIEW_REDIS_URL` | Redis 连接串（handoff / 缓存） | `redis://localhost:6379/0` |
 | `ENABLE_DB_PERSISTENCE` | 运营库订单/路由持久化开关（关闭时内存 fallback；默认 SQLite，路径见 `EMSXVIEW_OPS_DB_DIR`，显式设 `DATABASE_URL` 可走 PostgreSQL，见 [ADR-0022](../spec/adr/0022-operational-db-sqlite.md)） | `false` |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | SQLAlchemy 连接池常驻 / 溢出台数；写突发（EMSX 批量订单/路由）与重查询并发时防池饥饿（2026-11-27 事故） | `10` / `20` |

@@ -9,8 +9,10 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+from auth import require_token
 
 import config
 from export_parser import ExportParseError, load_pre_trade_board
@@ -143,7 +145,7 @@ def _serialize_board(board: PreTradeOrderBoard) -> PreTradeOrdersPayload:
 
 
 @router.get("/api/marketview/pre-trade-orders", response_model=PreTradeOrdersEnvelope)
-async def get_pre_trade_orders():
+async def get_pre_trade_orders(user: dict = Depends(require_token)):
     """返回最新一份 EMSX 导出的盘前单 v0。
 
     未配置收件箱或无导出文件时返回空盘前单（success=true + message 说明），

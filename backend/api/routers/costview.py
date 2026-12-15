@@ -48,9 +48,22 @@ from CostView.api.routers.monitoring import router as _monitoring_router  # noqa
 from CostView.api.routers.trader import router as _trader_router  # noqa: E402
 
 
+#: 只读但以 POST 传筛选条件的 CostView 查询端点（不得要求 trade 写权限）
+_READ_ONLY_POST_PATHS = frozenset({
+    "/api/tca/analyze",
+    "/api/tca/analyze-orders",
+    "/api/tca/scorecard",
+    "/api/tca/evaluation/report",
+})
+
+
 async def _bridge_guard(request: Request, user: dict = Depends(verify_token)) -> dict:
     """桥接守卫（A04/M2）：全部端点要求有效 token；写方法额外要求 trade 权限。"""
-    if request.method not in {"GET", "HEAD", "OPTIONS"} and not user_has_permission(user, "trade"):
+    readonly_method = request.method in {"GET", "HEAD", "OPTIONS"}
+    readonly_post = (
+        request.method == "POST" and request.url.path in _READ_ONLY_POST_PATHS
+    )
+    if not (readonly_method or readonly_post) and not user_has_permission(user, "trade"):
         raise HTTPException(
             status_code=403,
             detail=f"Action 'trade' not permitted for role '{user.get('role', '')}'",

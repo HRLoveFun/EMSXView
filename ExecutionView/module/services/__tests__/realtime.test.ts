@@ -22,7 +22,7 @@ class MockWebSocket {
 
   readyState = MockWebSocket.OPEN;
   onopen: (() => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
   onmessage: WSHandler = null;
   onerror: (() => void) | null = null;
 
@@ -47,8 +47,9 @@ class MockWebSocket {
     this.onmessage?.({ data: JSON.stringify(payload) });
   }
 
-  simulateClose() {
-    this.onclose?.();
+  simulateClose(code = 1006) {
+    this.readyState = MockWebSocket.CLOSED;
+    this.onclose?.({ code } as CloseEvent);
   }
 }
 
@@ -217,6 +218,18 @@ describe('createRealtimeClient', () => {
     client.disconnect();
   });
 
+  it('resets auth-failed state on connect()', async () => {
+    const client = createRealtimeClient({ url: 'ws://test/ws', reconnectBaseMs: 50 });
+    client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    lastWs().simulateClose(4401);
+    vi.advanceTimersByTime(500);
+    expect(instances).toHaveLength(1);
+    client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(instances).toHaveLength(2);
+  });
+
   it('keeps cursor monotonic on stale replay_done and delta frames', async () => {
     const client = createRealtimeClient({ url: 'ws://test/ws' });
     client.connect();
@@ -262,6 +275,21 @@ describe('createRealtimeClient', () => {
 
     expect(instances.length).toBe(initialCount); // no new connections
     expect(client.connected).toBe(false);
+  });
+
+  it('stops reconnecting after auth close code 4401', async () => {
+    const client = createRealtimeClient({ url: 'ws://test/ws', reconnectBaseMs: 50 });
+    client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+
+    lastWs().simulateClose(4401);
+    vi.advanceTimersByTime(5000);
+    expect(instances).toHaveLength(1);
+
+    // 显式 connect/forceReconnect 仍可重新尝试
+    client.forceReconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(instances).toHaveLength(2);
   });
 });
 

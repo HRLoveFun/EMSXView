@@ -80,6 +80,19 @@ def test_read_endpoint_allowed_for_viewer():
     assert response.status_code not in (401, 403)
 
 
+def test_readonly_post_queries_allowed_for_viewer():
+    """只读 POST 查询端点（传筛选条件）不得按写方法要求 trade 权限。"""
+    client = _client(identity={"sub": "v1", "role": "viewer"})
+    for path in (
+        "/api/tca/analyze",
+        "/api/tca/analyze-orders",
+        "/api/tca/scorecard",
+        "/api/tca/evaluation/report",
+    ):
+        response = client.post(path, json={})
+        assert response.status_code not in (401, 403), (path, response.status_code)
+
+
 def test_runner_run_requires_admin(monkeypatch):
     """触发 ETL 要求 admin；trader/viewer 403。"""
     async def _fake_runner(method: str, path: str):

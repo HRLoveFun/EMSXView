@@ -21,11 +21,12 @@ async def websocket_endpoint(websocket: WebSocket, token: str | None = None):
     """WebSocket endpoint for real-time order/route updates.
 
     防护 (H3): 浏览器 WebSocket API 无法携带自定义 header,
-    认证 token 通过 query 参数传入, 无效时拒绝握手 (code 4401)。
-    开发模式 BYPASS_AUTH=true 时行为不变。
+    认证 token 通过 query 参数传入；先 accept 再校验，失败以 4401 关闭，
+    浏览器端可观测到明确关闭码。开发模式 BYPASS_AUTH=true 时行为不变。
 
     Supports: ping/pong, cursor-based backfill, stats.
     """
+    await websocket.accept()
     try:
         _authenticate(token)
     except HTTPException:
@@ -33,7 +34,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str | None = None):
         await websocket.close(code=4401, reason="Unauthorized")
         return
 
-    await realtime_gw.connect(websocket)
+    await realtime_gw.register_accepted(websocket)
     try:
         await websocket.send_json({
             "type": "connected",

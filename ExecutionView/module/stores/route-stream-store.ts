@@ -15,6 +15,8 @@ interface RouteStreamStore {
   reset(routes: Route[]): void;
   /** Clear per-entity cursor dedupe state (e.g. after backend cursor epoch reset). */
   resetCursors(): void;
+  /** Seed only entities not already present (keeps streaming state). */
+  seed(routes: Route[]): void;
   /** Number of tracked routes. */
   readonly size: number;
 }
@@ -60,6 +62,12 @@ export function createRouteStreamStore(): RouteStreamStore {
 
     resetCursors(): void {
       lastCursor.clear();
+    },
+
+    seed(routes: Route[]): void {
+      for (const r of routes) {
+        if (!map.has(r.id)) map.set(r.id, r);
+      }
     },
 
     get size() {

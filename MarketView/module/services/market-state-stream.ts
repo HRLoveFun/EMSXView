@@ -99,8 +99,11 @@ export function createMarketStateStream(opts: MarketStateStreamOptions): MarketS
     next.onerror = () => {
       // onclose 随后触发，重连逻辑统一在那里处理
     };
-    next.onclose = () => {
+    next.onclose = (event?: CloseEvent) => {
       socket = null;
+      if (event?.code === 4401) {
+        closed = true;
+      }
       if (closed) return;
       notify('closed');
       scheduleReconnect();

@@ -13,6 +13,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from mv_test_client import make_test_client
+
 import config  # noqa: F401
 from routers import pretrade
 from platform_data.contracts import (
@@ -146,7 +148,7 @@ def _install(monkeypatch, board, *, intents=(), freshness=(), snapshot=(), snaps
 def _client():
     app = FastAPI()
     app.include_router(pretrade.router)
-    return TestClient(app)
+    return make_test_client(app)
 
 
 class TestIntentSourceSwitch:

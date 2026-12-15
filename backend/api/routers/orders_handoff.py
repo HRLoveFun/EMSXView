@@ -37,6 +37,7 @@ def _serialize_metadata(metadata) -> HandoffMetadataResponse:
         generated_at=metadata.generated_at,
         trace_id=metadata.trace_id,
         origin_trace_id=metadata.origin_trace_id,
+        source_maturity=metadata.source_maturity,
     )
 
 
@@ -82,6 +83,11 @@ async def get_active_candidate_handoff(user: dict = Depends(verify_token)) -> Ap
             ],
         ),
         execution_hint=dict(handoff.execution_hint),
+        schema_version=str(getattr(handoff, "schema_version", "") or ""),
+        pretrade_items=(
+            [dict(item) for item in handoff.pretrade_items]
+            if getattr(handoff, "pretrade_items", None) is not None else None
+        ),
     )
     return ApiResponse(
         success=True,

@@ -588,6 +588,103 @@ def test_redis_handoff_list_scans_all_bounded_items() -> None:
     assert adapter._redis.lrange_args == [(adapter._KEY_CV_TO_EV, 0, -1)]
 
 
+def test_redis_handoff_rebuild_preserves_v2_fields() -> None:
+    adapter = object.__new__(RedisHandoffExchangeAdapter)
+    import platform_data.contracts.handoff_contracts as hc
+    from platform_data.contracts.market_contracts import MarketCandidatePayload
+
+    metadata = HandoffMetadata(
+        contract_version="v1", source="MarketView", handoff_target="ExecutionView",
+        generated_at="2026-12-15T00:00:00+00:00", trace_id="t",
+        origin_trace_id=None, source_maturity="Scaffold",
+    )
+    payload = MarketCandidatePayload(
+        source="test", handoff_target="ExecutionView", trade_date=None,
+        pool_id="p1", pool_label=None, filters=None, sort=None,
+        row_count=0, candidates=[],
+    )
+    handoff = hc.ExecutionCandidateHandoff(
+        metadata=metadata, trade_date=None, pool_id="p1", pool_label=None,
+        candidate_payload=payload,
+        schema_version=hc.HANDOFF_SCHEMA_VERSION,
+        pretrade_items=({"equ_ticker": "A", "qty": 1},),
+    )
+    restored = adapter._deserialize_handoff(adapter._serialize(handoff))
+    assert restored is not None
+    assert restored.schema_version == hc.HANDOFF_SCHEMA_VERSION
+    assert restored.pretrade_items == ({"equ_ticker": "A", "qty": 1},)
+    assert restored.metadata.source_maturity == "Scaffold"
+
+
+def test_redis_handoff_ev_to_cv_capacity_eviction() -> None:
+    import platform_data.contracts.handoff_contracts as hc
+
+    adapter = object.__new__(RedisHandoffExchangeAdapter)
+    adapter._redis = _FakeHashRedis()
+    for i in range(hc.HANDOFF_MAX_EXECUTION_TO_COST + 2):
+        adapter._redis.hset(
+            adapter._KEY_EV_TO_CV, f"order-{i}",
+            adapter._serialize(ExecutionPostTradeHandoff(
+                metadata=HandoffMetadata(
+                    contract_version="v1", source="ExecutionView",
+                    handoff_target="CostView",
+                    generated_at=f"2026-12-15T00:{i // 60:02d}:{i % 60:02d}+00:00",
+                    trace_id=f"t-{i}", origin_trace_id=None,
+                    source_maturity="GA",
+                ),
+                order_id=f"order-{i}", parent_execution_id=None,
+                broker=None, strategy=None, asset_class=None, urgency=None,
+                route_ids=[], strategy_params={},
+            ))
+        )
+
+    adapter._trim_execution_to_cost()
+    remaining = adapter._redis.hash
+    assert len(remaining) == hc.HANDOFF_MAX_EXECUTION_TO_COST
+    assert b"order-0" not in remaining and b"order-1" not in remaining
+    assert f"order-{hc.HANDOFF_MAX_EXECUTION_TO_COST + 1}".encode() in remaining
+
+
+class _FakeHashRedis:
+    def __init__(self) -> None:
+        self.hash: dict[bytes, bytes] = {}
+
+    def hset(self, key, field, value):
+        f = field.encode() if isinstance(field, str) else field
+        v = value if isinstance(value, bytes) else str(value).encode()
+        self.hash[f] = v
+
+    def hlen(self, key):
+        return len(self.hash)
+
+    def hgetall(self, key):
+        return dict(self.hash)
+
+    def hdel(self, key, field):
+        f = field.encode() if isinstance(field, str) else field
+        return 1 if self.hash.pop(f, None) is not None else 0
+
+
+def test_ws_orders_rejects_invalid_token_with_4401(monkeypatch) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+    from config import settings
+    from routers import realtime
+    from services.realtime_gateway import realtime_gw
+
+    monkeypatch.setattr(settings, "BYPASS_AUTH", False)
+    app = FastAPI()
+    app.include_router(realtime.router)
+    before = realtime_gw.client_count
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/orders?token=bad") as ws:
+            with pytest.raises(WebSocketDisconnect) as exc_info:
+                ws.receive_json()
+            assert exc_info.value.code == 4401
+    assert realtime_gw.client_count == before
+
+
 def test_intraday_reader_uri_escapes_special_directory(tmp_path) -> None:
     root = tmp_path / "data #dir"
     db_dir = root / "intraday"

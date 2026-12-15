@@ -99,6 +99,35 @@ class TestMissingDb:
         assert reader.freshness() == []
 
 
+class TestManifestSidecar:
+    def test_prefers_daily_sidecar_and_rejects_mismatched_latest(self, tmp_path):
+        _make_db(tmp_path)
+        db_dir = tmp_path / "intraday"
+        payload = {
+            "manifest_version": "intraday-manifest-v1",
+            "generated_at": "2026-10-27T02:00:00+00:00",
+            "trade_date": TRADE_DATE,
+            "datasets": [{"dataset": "order_intent", "as_of": "2026-10-27T01:00:00+00:00",
+                          "watermark": "", "row_count": 2, "status": "ok", "last_error": None}],
+        }
+        (db_dir / f"intraday_manifest_{TRADE_DATE}.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+        latest = {**payload, "trade_date": "20261028"}
+        (db_dir / "intraday_manifest.json").write_text(
+            json.dumps(latest), encoding="utf-8"
+        )
+        reader = IntradayStoreReader(TRADE_DATE, data_dir=tmp_path)
+        manifest = reader.load_manifest()
+        assert manifest is not None and manifest.trade_date == TRADE_DATE
+        assert reader.load_latest_manifest().trade_date == "20261028"
+
+        # 无 sidecar 的查询日不得误用 latest
+        other = IntradayStoreReader("20261029", data_dir=tmp_path)
+        assert other.load_manifest() is None
+        assert other.load_latest_manifest().trade_date == "20261028"
+
+
 class TestReadDatasets:
     def test_order_intent_columns_match_contract(self, tmp_path):
         _make_db(tmp_path)

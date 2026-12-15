@@ -53,6 +53,11 @@ class RealtimeGateway:
         self._connections.append(ws)
         logger.info("Realtime client connected (%d total)", len(self._connections))
 
+    async def register_accepted(self, ws: WebSocket) -> None:
+        """注册已完成 accept 的连接（调用方已自行 accept 并完成鉴权）。"""
+        self._connections.append(ws)
+        logger.info("Realtime client connected (%d total)", len(self._connections))
+
     def disconnect(self, ws: WebSocket) -> None:
         if ws in self._connections:
             self._connections.remove(ws)

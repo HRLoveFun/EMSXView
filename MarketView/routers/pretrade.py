@@ -11,8 +11,10 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+
+from auth import require_token
 
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -411,7 +413,10 @@ def _exchange_of(equ_ticker: str) -> str:
 
 
 @router.get("/api/marketview/pretrade-board", response_model=PreTradeBoardEnvelope)
-async def get_pretrade_board(trade_date: Optional[str] = Query(default=None, pattern=r"^\d{8}$")):
+async def get_pretrade_board(
+    trade_date: Optional[str] = Query(default=None, pattern=r"^\d{8}$"),
+    user: dict = Depends(require_token),
+):
     try:
         items, meta = assemble_board(trade_date=trade_date)
     except Exception as exc:

@@ -28,6 +28,8 @@ import type { MarketStateStream } from '../services/market-state-stream';
 const STREAM_DEBOUNCE_MS = 400;
 /** WS 不可用时的 REST 轮询间隔（与服务端推送节奏一致）。 */
 const POLL_INTERVAL_MS = 5_000;
+/** WS 握手超时：超过仍未 open 则回落 REST 轮询，后续 open 仍可切回 live。 */
+const WS_CONNECT_TIMEOUT_MS = 8_000;
 
 interface LiveMarketState {
   /** 最近一帧实时快照（WS 或 REST，字段形状相同）。 */
@@ -55,7 +57,14 @@ export function useMarketStateStream(
     let cancelled = false;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let connectTimer: ReturnType<typeof setTimeout> | null = null;
+    let connectTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
     let stream: MarketStateStream | null = null;
+    const abortController = new AbortController();
+
+    const isAbortError = (err: unknown): boolean =>
+      err instanceof DOMException && err.name === 'AbortError'
+      || (typeof err === 'object' && err !== null && 'name' in err
+        && (err as { name?: string }).name === 'AbortError');
 
     const stopPolling = (): void => {
       if (pollTimer) {
@@ -64,15 +73,22 @@ export function useMarketStateStream(
       }
     };
 
+    const clearConnectTimeout = (): void => {
+      if (connectTimeoutTimer) {
+        clearTimeout(connectTimeoutTimer);
+        connectTimeoutTimer = null;
+      }
+    };
+
     const loadOnce = async (): Promise<void> => {
       try {
-        const data = await fetchMarketStateSnapshot(list, poolId);
+        const data = await fetchMarketStateSnapshot(list, poolId, abortController.signal);
         if (!cancelled) {
           setSnapshot(data);
           setError(null);
         }
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && !isAbortError(err)) {
           setError(err instanceof Error ? err.message : 'Failed to load market state');
         }
       }
@@ -87,7 +103,12 @@ export function useMarketStateStream(
 
     // 首帧 + mktdata 订阅注册（后端按白名单订阅，MarketView 不直连 Bloomberg）
     void loadOnce();
-    void subscribeMarketState(list, poolId ?? undefined).catch(() => undefined);
+    void subscribeMarketState(list, poolId ?? undefined, abortController.signal).catch(
+      (err: unknown) => {
+        if (cancelled || isAbortError(err)) return;
+        setError(err instanceof Error ? err.message : 'Failed to subscribe market state');
+      },
+    );
 
     connectTimer = setTimeout(() => {
       connectTimer = null;
@@ -101,11 +122,13 @@ export function useMarketStateStream(
         onStatus: (next) => {
           if (cancelled) return;
           if (next === 'open') {
+            clearConnectTimeout();
             setStatus('live');
             stopPolling();
             return;
           }
           if (next === 'closed') {
+            clearConnectTimeout();
             setStatus('polling');
             startPolling();
             return;
@@ -116,11 +139,25 @@ export function useMarketStateStream(
           );
         },
       });
+      clearConnectTimeout();
+      if (stream.status !== 'closed') {
+        connectTimeoutTimer = setTimeout(() => {
+          if (cancelled) return;
+          connectTimeoutTimer = null;
+          setStatus((current) => {
+            if (current === 'live') return current;
+            startPolling();
+            return 'polling';
+          });
+        }, WS_CONNECT_TIMEOUT_MS);
+      }
     }, STREAM_DEBOUNCE_MS);
 
     return () => {
       cancelled = true;
+      abortController.abort();
       if (connectTimer) clearTimeout(connectTimer);
+      clearConnectTimeout();
       stopPolling();
       stream?.close();
     };

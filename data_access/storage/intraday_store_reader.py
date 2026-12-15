@@ -26,6 +26,7 @@ from urllib.request import pathname2url
 from data_access.config import Config, intraday_db_path
 from platform_data.contracts import (
     BAR_STATE_FINAL,
+    INTRADAY_MANIFEST_DAILY_FILE_TEMPLATE,
     INTRADAY_MANIFEST_FILE_NAME,
     TABLE_COLUMNS,
     DataFreshness,
@@ -114,6 +115,9 @@ class IntradayStoreReader:
             self.db_path = root / f"intraday_{trade_date}.db"
             self.manifest_path = root / INTRADAY_MANIFEST_FILE_NAME
             self._db_dir = root
+        self.daily_manifest_path = self.manifest_path.with_name(
+            INTRADAY_MANIFEST_DAILY_FILE_TEMPLATE.format(trade_date=trade_date)
+        )
 
     # ── 文件集合 ───────────────────────────────────────────────────────
     def db_paths(self) -> list[Path]:
@@ -358,11 +362,14 @@ class IntradayStoreReader:
         return sorted(rows, key=lambda row: _text(row.get("mkt_timestamp")))
 
     # ── 新鲜度 ─────────────────────────────────────────────────────────
-    def load_manifest(self) -> IntradayManifest | None:
+    def _read_manifest_payload(self, path: Path) -> dict | None:
         try:
-            payload = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+            payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return None
+        return payload if isinstance(payload, dict) else None
+
+    def _build_manifest(self, payload: dict) -> IntradayManifest:
         datasets = [_dataset_status(entry) for entry in payload.get("datasets") or []]
         return IntradayManifest(
             manifest_version=str(payload.get("manifest_version", "")),
@@ -370,6 +377,25 @@ class IntradayStoreReader:
             trade_date=str(payload.get("trade_date", self.trade_date)),
             datasets=datasets,
         )
+
+    def load_manifest(self) -> IntradayManifest | None:
+        """按查询交易日加载：优先当日 sidecar；fallback latest 仅当 trade_date 匹配。"""
+        sidecar = self._read_manifest_payload(self.daily_manifest_path)
+        if sidecar is not None:
+            payload_date = str(sidecar.get("trade_date") or self.trade_date)
+            if payload_date == self.trade_date:
+                return self._build_manifest(sidecar)
+        latest = self._read_manifest_payload(self.manifest_path)
+        if latest is None:
+            return None
+        if str(latest.get("trade_date") or "") != self.trade_date:
+            return None
+        return self._build_manifest(latest)
+
+    def load_latest_manifest(self) -> IntradayManifest | None:
+        """读取固定 latest manifest（不按查询日过滤；供全局新鲜度探测）。"""
+        payload = self._read_manifest_payload(self.manifest_path)
+        return self._build_manifest(payload) if payload is not None else None
 
     def freshness(self, now: datetime | None = None) -> list[DataFreshness]:
         """各数据集滞后分钟数；as_of 无法解析记 -1.0（显式未知，不填 0）。"""

@@ -48,6 +48,7 @@ export default function ExecutionModule({ onContribute }: ExecutionModuleProps) 
     currentTrader,
     selectedOrders,
     isLoading,
+    snapshotEpoch,
     fetchOrders,
     handleRefresh,
     handleBatchUpdate,
@@ -71,11 +72,13 @@ export default function ExecutionModule({ onContribute }: ExecutionModuleProps) 
     client: shell.realtimeClient as RealtimeClient | null,
     initialOrders: allOrders,
     enabled: shell.streamConnected,
+    resetToken: snapshotEpoch,
   });
   const { routes: streamRoutes } = useRoutesStream({
     client: shell.realtimeClient as RealtimeClient | null,
     initialRoutes: allRoutes,
     enabled: shell.streamConnected,
+    resetToken: snapshotEpoch,
   });
 
   const effectiveOrders = useMemo(() => {

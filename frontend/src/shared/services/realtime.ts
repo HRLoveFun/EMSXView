@@ -85,6 +85,7 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
   let _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let _heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let _intentionalClose = false;
+  let _authFailed = false;
   let _lastMessageAt = Date.now();
 
   const orderHandlers = new Set<DeltaHandler>();
@@ -158,7 +159,7 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
   }
 
   function scheduleReconnect() {
-    if (_intentionalClose) return;
+    if (_intentionalClose || _authFailed) return;
     if (maxReconnects > 0 && _reconnectAttempt >= maxReconnects) return;
 
     const delay = Math.min(reconnectBaseMs * 2 ** _reconnectAttempt, 30_000);
@@ -198,10 +199,14 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
       if (typeof ev.data === 'string') handleMessage(ev.data);
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       _connected = false;
       stopHeartbeat();
       notifyStatus('disconnected');
+      if (event?.code === 4401) {
+        _authFailed = true;
+        return;
+      }
       scheduleReconnect();
     };
 
@@ -212,6 +217,7 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
 
   function forceReconnectNow() {
     _intentionalClose = false;
+    _authFailed = false;
     _reconnectAttempt = 0;
     stopHeartbeat();
     if (_reconnectTimer) {
@@ -234,6 +240,7 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
   return {
     connect() {
       _intentionalClose = false;
+      _authFailed = false;
       _reconnectAttempt = 0;
       doConnect();
     },

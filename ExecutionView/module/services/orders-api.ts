@@ -30,7 +30,7 @@ export const ordersApi = {
   },
 
   async refreshOrders(): Promise<ApiResponse<Order[]>> {
-    return apiFetch<Order[]>('/api/orders/refresh');
+    return apiFetch<Order[]>('/api/orders/refresh', { timeoutMs: 600_000 });
   },
 
   async getOrdersStatus(): Promise<ApiResponse<{

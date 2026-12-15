@@ -12,10 +12,13 @@ Keys:
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
+from platform_data.adapters.handoff import _bounded_strategy_params
 from platform_data.contracts.handoff_contracts import (
+    HANDOFF_MAX_EXECUTION_TO_COST,
     SOURCE_MODULE_MATURITY,
     BrokerStrategyRecommendation,
     CostToExecutionHandoffRequest,
@@ -58,6 +61,7 @@ class RedisHandoffExchangeAdapter:
     _KEY_CV_TO_EV = "emsxview:handoff:cv-to-ev"
 
     _MAX_CV_TO_EV = 200
+    _MAX_EV_TO_CV = HANDOFF_MAX_EXECUTION_TO_COST
 
     # 条目过期时间（秒）— 与内存后端 _HANDOFF_TTL (7 天) 对齐。
     # 此前 Redis 后端三条通道均无 TTL，条目永久存活，消费方可能读到
@@ -107,7 +111,7 @@ class RedisHandoffExchangeAdapter:
         """
         meta = HandoffMetadata(**data["metadata"])
         cp_data = data["candidate_payload"]
-        filters_data = cp_data.get("filters", {})
+        filters_data = cp_data.get("filters") or {}
         filters = MarketSnapshotFilters(
             min_adv_20d=filters_data.get("min_adv_20d"),
             min_total_volume=filters_data.get("min_total_volume"),
@@ -116,7 +120,7 @@ class RedisHandoffExchangeAdapter:
             liquidity_alert=filters_data.get("liquidity_alert", "all"),
             volatility_alert=filters_data.get("volatility_alert", "all"),
         )
-        sort_data = cp_data.get("sort", {})
+        sort_data = cp_data.get("sort") or {}
         sort_spec = MarketSnapshotSort(
             field=sort_data.get("field", "total_volume"),
             direction=sort_data.get("direction", "desc"),
@@ -132,6 +136,7 @@ class RedisHandoffExchangeAdapter:
             row_count=cp_data.get("row_count", 0),
             candidates=[MarketCandidateRow(**r) for r in cp_data.get("candidates", [])],
         )
+        pretrade_items = data.get("pretrade_items")
         return ExecutionCandidateHandoff(
             metadata=meta,
             trade_date=data.get("trade_date"),
@@ -139,6 +144,10 @@ class RedisHandoffExchangeAdapter:
             pool_label=data.get("pool_label"),
             candidate_payload=cp,
             execution_hint=data.get("execution_hint", {}),
+            schema_version=str(data.get("schema_version") or ""),
+            pretrade_items=(
+                tuple(pretrade_items) if pretrade_items is not None else None
+            ),
         )
 
     def _deserialize_post_trade(self, raw: bytes | None) -> ExecutionPostTradeHandoff | None:
@@ -200,6 +209,8 @@ class RedisHandoffExchangeAdapter:
         *,
         execution_hint: dict[str, Any] | None = None,
         origin_trace_id: str | None = None,
+        schema_version: str = "",
+        pretrade_items: tuple[dict[str, Any], ...] | None = None,
     ) -> ExecutionCandidateHandoff:
         metadata = HandoffMetadata(
             contract_version=self._MARKET_CONTRACT_VERSION,
@@ -217,6 +228,8 @@ class RedisHandoffExchangeAdapter:
             pool_label=candidate_payload.pool_label,
             candidate_payload=candidate_payload,
             execution_hint=dict(execution_hint or {}),
+            schema_version=str(schema_version or ""),
+            pretrade_items=tuple(pretrade_items) if pretrade_items is not None else None,
         )
         # newest-wins 守卫（与内存后端对齐）：乱序发布保留较新条目。
         # get+set 非原子（无 WATCH/Lua），极端并发下守卫可被穿透，
@@ -270,7 +283,7 @@ class RedisHandoffExchangeAdapter:
             asset_class=request.asset_class,
             urgency=request.urgency,
             route_ids=list(request.route_ids),
-            strategy_params=request.strategy_params,
+            strategy_params=_bounded_strategy_params(request.strategy_params),
             candidate_trace_id=request.candidate_trace_id,
         )
         # newest-wins 守卫：同一订单的乱序发布保留较新条目（尽力防护，非原子）
@@ -292,7 +305,50 @@ class RedisHandoffExchangeAdapter:
         pipe.hset(self._KEY_EV_TO_CV, order_id, self._serialize(handoff))
         pipe.expire(self._KEY_EV_TO_CV, self._TTL_SECONDS)
         pipe.execute()
+        try:
+            self._trim_execution_to_cost()
+        except Exception as exc:  # noqa: BLE001 - 裁剪失败只告警，不撤销已写入条目
+            _log.warning("handoff: Redis ev→cv 容量裁剪失败: %s", exc)
         return handoff
+
+    def _trim_execution_to_cost(self) -> None:
+        """hash 超过 HANDOFF_MAX_EXECUTION_TO_COST 时按 generated_at 淘汰最旧条目。"""
+        key = self._KEY_EV_TO_CV
+        size = int(self._redis.hlen(key) or 0)
+        if size <= self._MAX_EV_TO_CV:
+            return
+        raw = self._redis.hgetall(key) or {}
+        entries: list[tuple[str, str]] = []
+        for field, value in raw.items():
+            order_key = field.decode("utf-8") if isinstance(field, bytes) else str(field)
+            generated = ""
+            try:
+                text = value.decode("utf-8") if isinstance(value, bytes) else str(value)
+                data = json.loads(text)
+                generated = str((data.get("metadata") or {}).get("generated_at") or "")
+            except Exception:  # noqa: BLE001 - 坏条目按最旧优先清理
+                generated = ""
+            entries.append((generated, order_key))
+        entries.sort(key=lambda item: (item[0], item[1]))
+        excess = size - self._MAX_EV_TO_CV
+        for _, order_key in entries[:excess]:
+            self._redis.hdel(key, order_key)
+            _log.warning(
+                "handoff: Redis Execution→Cost 映射达上限 %d, 淘汰最旧条目 %s",
+                self._MAX_EV_TO_CV, order_key,
+            )
+
+    def list_execution_to_cost(self, limit: int = 50) -> list[ExecutionPostTradeHandoff]:
+        raw = self._redis.hgetall(self._KEY_EV_TO_CV) or {}
+        items: list[ExecutionPostTradeHandoff] = []
+        for value in raw.values():
+            restored = self._deserialize_post_trade(
+                value if isinstance(value, bytes) else str(value).encode("utf-8")
+            )
+            if restored is not None:
+                items.append(restored)
+        items.sort(key=lambda h: h.metadata.generated_at, reverse=True)
+        return items[:limit]
 
     def get_execution_to_cost(self, order_id: str) -> ExecutionPostTradeHandoff | None:
         raw = self._redis.hget(self._KEY_EV_TO_CV, order_id)

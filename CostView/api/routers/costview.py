@@ -712,7 +712,7 @@ def _intraday_freshness() -> dict:
     server_today = date.today().strftime("%Y%m%d")
     trade_date = server_today
     try:
-        manifest = IntradayStoreReader(server_today).load_manifest()
+        manifest = IntradayStoreReader(server_today).load_latest_manifest()
         if manifest is not None and manifest.trade_date:
             trade_date = manifest.trade_date
         reader = IntradayStoreReader(trade_date)

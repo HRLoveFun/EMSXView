@@ -13,6 +13,7 @@ import type {
 } from '../../types';
 import {
   API_BASE_URL,
+  fetchWithTimeout,
   buildMonitoringUrl,
   downloadResponse,
   fetchMonitoringJson,
@@ -23,7 +24,7 @@ import {
 import type { ExportHtmlThresholdPayload, MonitoringQuery } from './client';
 
 export async function analyzeTca(request: TcaAnalyzeRequest): Promise<TcaReport> {
-  const response = await fetch(`${API_BASE_URL}/api/tca/analyze`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/tca/analyze`, { timeoutMs: 600_000,
     method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify(request),
@@ -51,7 +52,7 @@ export interface TcaOrderReport {
 }
 
 export async function analyzeTcaOrders(request: TcaAnalyzeRequest): Promise<TcaOrderReport> {
-  const response = await fetch(`${API_BASE_URL}/api/tca/analyze-orders`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/tca/analyze-orders`, { timeoutMs: 600_000,
     method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify(request),
@@ -109,7 +110,7 @@ export async function fetchAllFilteredOrders(
 }
 
 export async function fetchScorecard(payload: ScorecardRequestPayload): Promise<ScorecardReport> {
-  const response = await fetch(`${API_BASE_URL}/api/tca/scorecard`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/tca/scorecard`, { timeoutMs: 600_000,
     method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
@@ -132,7 +133,7 @@ export async function fetchScorecard(payload: ScorecardRequestPayload): Promise<
 export async function fetchEvaluationReport(
   payload: EvaluationReportRequest,
 ): Promise<EvaluationReport> {
-  const response = await fetch(`${API_BASE_URL}/api/tca/evaluation/report`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/tca/evaluation/report`, { timeoutMs: 600_000,
     method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
@@ -299,9 +300,9 @@ export async function fetchExportHtml(query: ExportHtmlQuery): Promise<string> {
     params.set('granularity', query.granularity);
   }
 
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_BASE_URL}/api/tca/monitoring/export-html?${params.toString()}`,
-    { headers: getAuthHeaders() },
+    { timeoutMs: 600_000, headers: getAuthHeaders() },
   );
   return downloadResponse(
     response,

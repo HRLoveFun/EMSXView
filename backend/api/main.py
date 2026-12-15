@@ -251,6 +251,16 @@ async def lifespan(app: FastAPI):
     logger.info("EMSXView Trading API Starting...")
     logger.info(f"Version: 1.0.0")
     logger.info(f"Bloomberg: {settings.BLOOMBERG_HOST}:{settings.BLOOMBERG_PORT}")
+    try:
+        from platform_data.config import HANDOFF_BACKEND
+        logger.info(f"Handoff backend: {HANDOFF_BACKEND}")
+        if HANDOFF_BACKEND == "memory":
+            logger.warning(
+                "EMSXVIEW_HANDOFF_BACKEND=memory：handoff 仅本进程可见；"
+                "MarketView/CostView standalone 默认写 Redis，跨进程交接请统一设置 redis"
+            )
+    except Exception:  # noqa: BLE001 - 诊断日志失败不影响启动
+        pass
     logger.info(f"Database: {settings.DATABASE_URL}")
     logger.info("=" * 60)
 

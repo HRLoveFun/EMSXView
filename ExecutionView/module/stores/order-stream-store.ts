@@ -15,6 +15,8 @@ interface OrderStreamStore {
   reset(orders: Order[]): void;
   /** Clear per-entity cursor dedupe state (e.g. after backend cursor epoch reset). */
   resetCursors(): void;
+  /** Seed only entities not already present (keeps streaming state). */
+  seed(orders: Order[]): void;
   /** Number of tracked orders. */
   readonly size: number;
 }
@@ -62,6 +64,12 @@ export function createOrderStreamStore(): OrderStreamStore {
 
     resetCursors(): void {
       lastCursor.clear();
+    },
+
+    seed(orders: Order[]): void {
+      for (const o of orders) {
+        if (!map.has(o.id)) map.set(o.id, o);
+      }
     },
 
     get size() {

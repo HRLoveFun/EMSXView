@@ -9,8 +9,10 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+
+from auth import require_token
 
 from platform_data.adapters import EventRegimeAdapter
 from platform_data.contracts import REGIME_SCHEMA_VERSION, MarketRegimeState
@@ -89,6 +91,7 @@ def _serialize(state: MarketRegimeState) -> MarketRegimeStateResponse:
 async def get_market_regime(
     markets: str = Query(..., description="逗号分隔的市场码（如 US,JP,EU；regime 库 23 市场）"),
     as_of: Optional[str] = Query(default=None, pattern=r"^\d{8}$"),
+    user: dict = Depends(require_token),
 ):
     try:
         market_list = [part.strip().upper() for part in markets.split(",") if part.strip()]

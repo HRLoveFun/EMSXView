@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiService } from '@execution/services/execution-api';
 import { CACHE_CONFIGS, createCache, getOrFetch } from '@execution/lib';
+import { isAuthErrorMessage } from '@shared/services/http-client';
 import type {
   Order,
   Route,
@@ -47,6 +48,10 @@ export function useExecutionViewData({
 
   // ── Shared refs ────────────────────────────────────────────────────────
   const initialDataLoadedRef = useRef(false);
+  const [snapshotEpoch, setSnapshotEpoch] = useState(0);
+  const bumpSnapshotEpoch = useCallback(() => {
+    setSnapshotEpoch((value) => value + 1);
+  }, []);
   // Mutual exclusion: counts of in-flight user mutations.
   const inflightMutationsRef = useRef(0);
   // Dedup guard for manual refresh.
@@ -77,18 +82,25 @@ export function useExecutionViewData({
         apiService.getRoutes(),
       ]);
 
-      if (ordersRes.success && ordersRes.data) {
-        setAllOrders(ordersRes.data);
-      } else if (ordersRes.error?.toLowerCase().includes('authentication') || ordersRes.error?.toLowerCase().includes('401')) {
+      if (isAuthErrorMessage(ordersRes.error) || isAuthErrorMessage(routesRes.error)) {
         onAuthenticationFailure();
         return;
       }
 
+      if (ordersRes.success && ordersRes.data) {
+        setAllOrders(ordersRes.data);
+      }
       if (routesRes.success && routesRes.data) {
         setAllRoutes(routesRes.data);
       }
+      if (!ordersRes.success || !routesRes.success) {
+        throw new Error(
+          ordersRes.error || routesRes.error || 'Failed to fetch orders/routes',
+        );
+      }
     } catch (error) {
       console.error('Fetch orders/routes error:', error);
+      throw error;
     }
   }, [onAuthenticationFailure]);
 
@@ -102,7 +114,8 @@ export function useExecutionViewData({
       if (response.success && response.data) {
         setAllOrders(response.data);
         setSelectedOrders(new Set());
-      } else if (response.error?.toLowerCase().includes('authentication') || response.error?.toLowerCase().includes('401')) {
+        bumpSnapshotEpoch();
+      } else if (isAuthErrorMessage(response.error)) {
         onAuthenticationFailure();
       } else {
         const msg = response.error || 'Failed to fetch orders';
@@ -122,7 +135,7 @@ export function useExecutionViewData({
     } finally {
       setIsLoading(false);
     }
-  }, [fetchTraderInfo, onAuthenticationFailure, onToast]);
+  }, [bumpSnapshotEpoch, fetchTraderInfo, onAuthenticationFailure, onToast]);
 
   // ── Initial data load ──────────────────────────────────────────────────
   useEffect(() => {
@@ -165,6 +178,7 @@ export function useExecutionViewData({
     inflightMutationsRef,
     refreshInflightRef,
     onToast,
+    bumpSnapshotEpoch,
   });
 
   // 未登录时对外表现为「无数据」：在返回值处派生，取代原先在 effect 内同步清空 4 处 state
@@ -175,6 +189,7 @@ export function useExecutionViewData({
     currentTrader: isAuthenticated ? currentTrader : '',
     selectedOrders: isAuthenticated ? selectedOrders : new Set<string>(),
     isLoading: isAuthenticated ? isLoading : false,
+    snapshotEpoch,
     fetchOrders,
     ...mutations,
   };

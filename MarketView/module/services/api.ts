@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from '@shared/services/http-client';
 import type { MarketStateSnapshot } from '../types';
 import type { PoolBoardPayload } from '../types';
 import type { MonitorBoardPayload, MonitorPoolSummary, TickerDetailPayload } from '../types';
@@ -68,11 +69,12 @@ function marketStateWhitelistParams(
 export async function fetchMarketStateSnapshot(
   tickers?: string[],
   poolId?: string | null,
+  signal?: AbortSignal,
 ): Promise<MarketStateSnapshot> {
   const query = marketStateWhitelistParams(tickers, poolId).toString();
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_BASE_URL}/api/market-state/snapshot${query ? `?${query}` : ''}`,
-    { headers: getAuthHeaders() },
+    { headers: getAuthHeaders(), signal },
   );
 
   if (!response.ok) {
@@ -115,7 +117,7 @@ export async function fetchPoolBoard(
   if (tradeDate) {
     params.set('trade_date', tradeDate);
   }
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_BASE_URL}/api/marketview/pool-board?${params.toString()}`,
     { headers: getAuthHeaders() },
   );
@@ -132,7 +134,7 @@ export async function fetchPoolBoard(
 
 /** 可用指数池（表源优先；缺表时后端回落 config 验证池）。 */
 export async function fetchMonitorPools(): Promise<MonitorPoolSummary[]> {
-  const response = await fetch(`${API_BASE_URL}/api/marketview/pools`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/marketview/pools`, {
     headers: getAuthHeaders(),
   });
   if (!response.ok) {
@@ -149,7 +151,7 @@ export async function fetchMonitorBoard(
   if (poolId) params.set('pool_id', poolId);
   if (tradeDate) params.set('trade_date', tradeDate);
   const query = params.toString();
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_BASE_URL}/api/marketview/monitor-board${query ? `?${query}` : ''}`,
     { headers: getAuthHeaders() },
   );
@@ -168,7 +170,7 @@ export async function fetchTickerDetail(
 ): Promise<TickerDetailPayload> {
   const params = new URLSearchParams({ ticker });
   if (tradeDate) params.set('trade_date', tradeDate);
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_BASE_URL}/api/marketview/ticker-detail?${params.toString()}`,
     { headers: getAuthHeaders() },
   );
@@ -197,7 +199,7 @@ interface SecurityNamesPayload {
 /** 名称口径固定为英文短名（SHORT_NAME） */
 export async function fetchSecurityNames(tickers: string[]): Promise<SecurityNamesPayload> {
   const params = new URLSearchParams({ tickers: tickers.join(',') });
-  const response = await fetch(`${API_BASE_URL}/api/securities/names?${params.toString()}`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/securities/names?${params.toString()}`, {
     headers: getAuthHeaders(),
   });
   if (!response.ok) {
@@ -211,11 +213,13 @@ export async function fetchSecurityNames(tickers: string[]): Promise<SecurityNam
 export async function subscribeMarketState(
   tickers: string[],
   poolId?: string,
+  signal?: AbortSignal,
 ): Promise<SubscribeResult> {
-  const response = await fetch(`${API_BASE_URL}/api/market-state/subscribe`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/market-state/subscribe`, {
     method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify({ tickers, pool_id: poolId }),
+    signal,
   });
 
   if (!response.ok) {

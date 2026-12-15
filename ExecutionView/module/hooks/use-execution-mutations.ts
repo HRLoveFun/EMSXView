@@ -28,6 +28,7 @@ interface UseExecutionMutationsOptions {
   inflightMutationsRef: React.MutableRefObject<number>;
   refreshInflightRef: React.MutableRefObject<boolean>;
   onToast: (type: Toast['type'], message: string) => void;
+  bumpSnapshotEpoch?: () => void;
 }
 
 export function useExecutionMutations({
@@ -40,6 +41,7 @@ export function useExecutionMutations({
   inflightMutationsRef,
   refreshInflightRef,
   onToast,
+  bumpSnapshotEpoch,
 }: UseExecutionMutationsOptions) {
   // ── Refresh ────────────────────────────────────────────────────────────
   const handleRefresh = useCallback(async () => {
@@ -51,6 +53,7 @@ export function useExecutionMutations({
       if (response.success && response.data) {
         setAllOrders(response.data);
         setSelectedOrders(new Set());
+        bumpSnapshotEpoch?.();
         onToast('success', 'Orders refreshed successfully');
       } else {
         onToast('error', response.error || 'Failed to refresh orders');
@@ -65,7 +68,7 @@ export function useExecutionMutations({
       setIsLoading(false);
       refreshInflightRef.current = false;
     }
-  }, [fetchOrdersAndRoutes, fetchTraderInfo, onToast, setAllOrders, setSelectedOrders, setIsLoading, refreshInflightRef]);
+  }, [bumpSnapshotEpoch, fetchOrdersAndRoutes, fetchTraderInfo, onToast, setAllOrders, setSelectedOrders, setIsLoading, refreshInflightRef]);
 
   // ── Batch Update ───────────────────────────────────────────────────────
   const handleBatchUpdate = useCallback(async (request: BatchUpdateRequest) => {

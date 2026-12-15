@@ -10,5 +10,5 @@ import { apiFetch } from './http-client';
 
 /** Fetch the backend startup/health status. */
 export async function getStartupStatus(): Promise<ApiResponse<StartupStatusSnapshot>> {
-  return apiFetch<StartupStatusSnapshot>('/api/startup-status');
+  return apiFetch<StartupStatusSnapshot>('/api/startup-status', { timeoutMs: 10_000 });
 }

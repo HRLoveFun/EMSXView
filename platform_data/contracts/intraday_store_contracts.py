@@ -22,7 +22,9 @@ INTRADAY_STORE_VERSION = "intraday-store-v3"
 # ── 库文件与清单（父计划 §4.0 冻结条款） ──────────────────────────────────────
 INTRADAY_DIR_NAME = "intraday"
 INTRADAY_DB_FILE_TEMPLATE = "intraday_YYYYMMDD.db"  # 按交易日分文件
-INTRADAY_MANIFEST_FILE_NAME = "intraday_manifest.json"  # 原子写
+INTRADAY_MANIFEST_FILE_NAME = "intraday_manifest.json"  # 原子写（最新）
+# 按交易日 sidecar（优先读取；跨日不串 manifest；随保留期清理）
+INTRADAY_MANIFEST_DAILY_FILE_TEMPLATE = "intraday_manifest_{trade_date}.json"
 
 # 保留期：期满整文件清理（WRITE 层禁止 DELETE，不在库内删行；ADR-0023 记录调整条件）
 INTRADAY_RETENTION_DAYS = 30

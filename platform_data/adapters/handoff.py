@@ -14,6 +14,7 @@ from typing import Any
 
 from platform_data.config import HANDOFF_BACKEND, REDIS_URL
 from platform_data.contracts.handoff_contracts import (
+    HANDOFF_MAX_EXECUTION_TO_COST,
     HANDOFF_MAX_STRATEGY_PARAMS_BYTES,
     SOURCE_MODULE_MATURITY,
     BrokerStrategyRecommendation,
@@ -30,7 +31,7 @@ from platform_data.contracts.market_contracts import MarketCandidatePayload
 _log = logging.getLogger(__name__)
 
 # 防护 (H4): 内存后端的容量边界 — 防止无界写入撑爆进程内存
-_MAX_EXECUTION_TO_COST = 500        # Execution→Cost 映射条目上限
+_MAX_EXECUTION_TO_COST = HANDOFF_MAX_EXECUTION_TO_COST  # Execution→Cost 映射条目上限
 _MAX_COST_TO_EXECUTION = 200        # Cost→Execution 列表上限 (与既有实现对齐)
 _HANDOFF_TTL = timedelta(days=7)    # 条目过期时间, 读取/写入时惰性清理
 
@@ -120,6 +121,8 @@ class HandoffExchangeAdapter:
         *,
         execution_hint: dict[str, Any] | None = None,
         origin_trace_id: str | None = None,
+        schema_version: str = "",
+        pretrade_items: tuple[dict[str, Any], ...] | None = None,
     ) -> ExecutionCandidateHandoff:
         metadata = HandoffMetadata(
             contract_version=self._MARKET_CONTRACT_VERSION,
@@ -137,6 +140,8 @@ class HandoffExchangeAdapter:
             pool_label=candidate_payload.pool_label,
             candidate_payload=candidate_payload,
             execution_hint=dict(execution_hint or {}),
+            schema_version=str(schema_version or ""),
+            pretrade_items=tuple(pretrade_items) if pretrade_items is not None else None,
         )
         with self._lock:
             # newest-wins 守卫（P3 整改）：blind last-write-wins 会因乱序发布

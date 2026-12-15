@@ -31,6 +31,7 @@ class HandoffMetadataResponse(BaseModel):
     generated_at: str
     trace_id: str
     origin_trace_id: Optional[str] = None
+    source_maturity: Optional[str] = None
 
 
 # ── Market → Execution handoff (contract 1) ─────────────────────────────────
@@ -67,6 +68,8 @@ class MarketToExecutionHandoffPayload(BaseModel):
     pool_label: Optional[str] = None
     candidate_payload: MarketCandidatePayloadResponse
     execution_hint: dict = Field(default_factory=dict)
+    schema_version: str = ""
+    pretrade_items: Optional[list[dict]] = None
 
 
 # 010-AP-05 整改：原 MarketToExecutionHandoffEnvelope 已删除，
