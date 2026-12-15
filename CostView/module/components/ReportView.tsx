@@ -12,6 +12,7 @@ import {
   formatScopeWarning,
 } from '../lib/report-format';
 import { KpiCards } from './report-view/kpi-cards';
+import { SideSplitSummary } from './report-view/side-summary';
 import {
   DailyTrendChart,
   MarketNotionalRankingChart,
@@ -167,13 +168,16 @@ export function ReportView({ config, filters }: ReportViewProps) {
           )}
           <KpiCards
             kpi={report.kpi}
+            sideSummary={report.side_summary}
             extra={report.extra_kpis}
             anomaly={report.anomaly}
             weightCoverage={report.weight_coverage}
           />
+          {/* 买卖方向拆分：与 KPI 同口径，逐方向对照规模 / 成本 / 异常 */}
+          <SideSplitSummary summary={report.side_summary} />
           {/* 市场概览表（与 HTML 报告「市场概览」对齐） */}
           <MarketOverviewTable rows={report.market_notional_ranking} />
-          {/* 008: 市场成交金额（美元）排名 + 每日趋势（单栏纵向排列） */}
+          {/* 008: 成交金额排名 + 每日趋势（单栏纵向排列） */}
           <div className="grid grid-cols-1 gap-4">
             <MarketNotionalRankingChart rows={report.market_notional_ranking} />
             <MarketNotionalTrendChart rows={report.market_notional_trend} />

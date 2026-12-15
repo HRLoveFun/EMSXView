@@ -154,4 +154,57 @@ describe('AnomalyTable 筛选标签', () => {
     expect(screen.getByText('US1')).toBeInTheDocument();
     expect(screen.getByText('HK1')).toBeInTheDocument();
   });
+
+  it('按方向筛选（买 / 卖）只保留对应方向明细', async () => {
+    const user = userEvent.setup();
+    render(
+      <AnomalyTable
+        anomaly={{
+          ...mixedAnomaly,
+          rows: [
+            { ...mixedAnomaly.rows[0], order_id: 'B1', side: 'B' },
+            { ...mixedAnomaly.rows[1], order_id: 'S1', side: 'SELL' },
+          ],
+        }}
+      />,
+    );
+
+    // B 与 BUY 归入同一方向桶
+    expect(screen.getByText('买入')).toBeInTheDocument();
+    expect(screen.getByText('卖出')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '卖' }));
+    expect(screen.getByText('S1')).toBeInTheDocument();
+    expect(screen.queryByText('B1')).not.toBeInTheDocument();
+    expect(screen.getByText(/显示 1 \/ 2 条/)).toBeInTheDocument();
+  });
+
+  it('新报告无原方向明细时自动回落到全部，不把新明细隐藏成空表', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <AnomalyTable
+        anomaly={{
+          ...mixedAnomaly,
+          rows: [
+            { ...mixedAnomaly.rows[0], order_id: 'B1', side: 'B' },
+            { ...mixedAnomaly.rows[1], order_id: 'S1', side: 'SELL' },
+          ],
+        }}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '买' }));
+    expect(screen.getByText('B1')).toBeInTheDocument();
+
+    rerender(
+      <AnomalyTable
+        anomaly={{
+          ...mixedAnomaly,
+          count: 1,
+          rows: [{ ...mixedAnomaly.rows[1], order_id: 'S2', side: 'SELL' }],
+        }}
+      />,
+    );
+    expect(screen.getByText('S2')).toBeInTheDocument();
+    expect(screen.queryByText('当前筛选无匹配明细')).not.toBeInTheDocument();
+  });
 });

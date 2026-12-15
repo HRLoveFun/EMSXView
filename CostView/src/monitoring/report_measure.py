@@ -139,6 +139,45 @@ def dimension_condition(
     return f"{column} IN ({placeholders})", list(values)
 
 
+# ── 1.5 买卖方向归一（B/S 与 BUY/SELL 等价）──────────────────────────────
+
+#: 方向桶（报告层统一口径）：买 / 卖 / 其他（含 NULL 与未知值）
+SIDE_BUY = "BUY"
+SIDE_SELL = "SELL"
+SIDE_OTHER = "OTHER"
+SIDE_BUCKETS: tuple[str, ...] = (SIDE_BUY, SIDE_SELL, SIDE_OTHER)
+
+_SIDE_BUY_TOKENS: tuple[str, ...] = ("B", "BUY")
+_SIDE_SELL_TOKENS: tuple[str, ...] = ("S", "SELL")
+
+
+def normalize_side(value: Any) -> str:
+    """``B`` / ``S`` / ``BUY`` / ``SELL`` → ``BUY`` / ``SELL``；其余（含 NULL）→ ``OTHER``。
+
+    上游 EMSX 实测 Side 为 ``B`` / ``S``，旧数据/接口可能为 ``BUY`` / ``SELL``；
+    报告层与 Brief 保持同一归一，避免把同方向拆成两条互不可见的桶。
+    """
+    text = str(value or "").strip().upper()
+    if text in _SIDE_BUY_TOKENS:
+        return SIDE_BUY
+    if text in _SIDE_SELL_TOKENS:
+        return SIDE_SELL
+    return SIDE_OTHER
+
+
+def side_case_sql(column: str = "Side") -> str:
+    """方向归一 SQL 表达式（唯一实现，与 ``normalize_side`` 同语义）。
+
+    ``column`` 仅接受内部列名常量，调用方不得拼接用户输入。
+    """
+    normalized = f"UPPER(TRIM(COALESCE({column}, '')))"
+    return (
+        f"CASE WHEN {normalized} IN ('B', 'BUY') THEN '{SIDE_BUY}' "
+        f"WHEN {normalized} IN ('S', 'SELL') THEN '{SIDE_SELL}' "
+        f"ELSE '{SIDE_OTHER}' END"
+    )
+
+
 # ── 2. 成交额加权与样本（权重）覆盖 ────────────────────────────────────────
 
 #: 需披露「样本 / 权重覆盖」的加权指标（KPI 卡 + 附加 KPI + 冲击分解表 + PWP 曲线）
@@ -219,9 +258,15 @@ def weight_cond(metric: str) -> str:
     return f"{metric} IS NOT NULL AND fill IS NOT NULL AND p_avg IS NOT NULL"
 
 
-def weighted_avg_sql(metric: str) -> str:
-    """成交额加权均值 SQL 片段（唯一实现；metric 为内部白名单值，无注入风险）。"""
+def weighted_avg_sql(metric: str, condition: Optional[str] = None) -> str:
+    """成交额加权均值 SQL 片段（唯一实现；metric 为内部白名单值，无注入风险）。
+
+    ``condition`` 为可选的附加行条件（如 ``Side`` 方向桶），与指标/权重条件取交集；
+    SUM 在无命中行时返回 NULL，与「不可得」语义一致。
+    """
     cond = weight_cond(metric)
+    if condition:
+        cond = f"({cond}) AND ({condition})"
     return (
         f"SUM(CASE WHEN {cond} THEN {metric} * {WEIGHT_EXPRESSION} END) / "
         f"NULLIF(SUM(CASE WHEN {cond} THEN {WEIGHT_EXPRESSION} END), 0)"

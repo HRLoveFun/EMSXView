@@ -365,10 +365,60 @@ describe('ReportView', () => {
     expect(screen.getByText('105.00%')).toBeInTheDocument();
   });
 
-  it('渲染按市场成交金额（美元）排名与每日趋势图', async () => {
+  it('渲染成交金额排名与每日趋势图', async () => {
     renderReport();
-    await waitFor(() => expect(screen.getByText('按市场的成交金额（美元）排名')).toBeInTheDocument());
-    expect(screen.getByText('按市场的成交金额（美元）每日趋势（Top 10）')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('成交金额')).toBeInTheDocument());
+    expect(screen.getByText('成交金额每日趋势（Top 10）')).toBeInTheDocument();
+  });
+
+  it('买卖方向拆分进入 KPI、汇总面板与市场概览表', async () => {
+    mockFetchReportSummary.mockResolvedValue({
+      ...reportSummary,
+      side_summary: {
+        buy: {
+          route_count: 7, order_count: 5, notional: 1000000, notional_usd: 1000000,
+          weighted_pnl_vwap: -1.1, avg_par_rate: 0.12, avg_rpm: 0.2,
+          arrival_cost_bps: -2.0, wagner_is_bps: -3.0, avg_fill: 0.9, anomaly_count: 1,
+        },
+        sell: {
+          route_count: 5, order_count: 4, notional: 602000, notional_usd: 602000,
+          weighted_pnl_vwap: 2.2, avg_par_rate: 0.2, avg_rpm: 0.3,
+          arrival_cost_bps: 1.5, wagner_is_bps: 2.5, avg_fill: 0.95, anomaly_count: 0,
+        },
+        other: {
+          route_count: 0, order_count: 0, notional: 0, notional_usd: 0,
+          weighted_pnl_vwap: null, avg_par_rate: null, avg_rpm: null,
+          arrival_cost_bps: null, wagner_is_bps: null, avg_fill: null, anomaly_count: 0,
+        },
+        total: {
+          route_count: 12, order_count: 9, notional: 1602000, notional_usd: 1602000,
+          weighted_pnl_vwap: 1.86, avg_par_rate: 0.17, avg_rpm: 0.28,
+          arrival_cost_bps: -0.3, wagner_is_bps: 0.1, avg_fill: 0.92, anomaly_count: 1,
+        },
+      },
+      market_notional_ranking: [
+        {
+          exchange: 'US', name: '美国', route_count: 10, order_count: 7,
+          notional: 1500000, notional_usd: 1500000,
+          buy_notional: 900000, sell_notional: 600000,
+          buy_notional_usd: 900000, sell_notional_usd: 600000, other_notional_usd: 0,
+        },
+        {
+          exchange: 'HK', name: '香港', route_count: 5, order_count: 4,
+          notional: 800000, notional_usd: 102000,
+          buy_notional: 50000, sell_notional: 52000,
+          buy_notional_usd: 50000, sell_notional_usd: 52000, other_notional_usd: 0,
+        },
+      ],
+    });
+    renderReport();
+    await waitFor(() => expect(screen.getByText('买卖拆分')).toBeInTheDocument());
+    // KPI 总成交金额卡与买卖拆分面板都呈现方向对照
+    expect(screen.getAllByText('买 $1.00M').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('卖 $602.0K').length).toBeGreaterThan(0);
+    expect(screen.getByText('买入（美元）')).toBeInTheDocument();
+    expect(screen.getByText('卖出（美元）')).toBeInTheDocument();
+    expect(screen.getAllByText('$900.0K').length).toBeGreaterThan(0);
   });
 
   it('API 失败显示错误提示', async () => {

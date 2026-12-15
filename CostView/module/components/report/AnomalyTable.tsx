@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SearchableSelect } from '../SearchableSelect';
+import { SegmentedField } from '../SegmentedField';
+import { SIDE_SHORT_LABELS, SideBadge, sideKeyFromValue } from '../report-view/side';
 import {
   formatBps,
   formatDuration,
@@ -48,7 +50,7 @@ function AnomalyRowView({ r }: { r: TcaAnomalyRow }) {
       <td className="py-0.5 pr-2 text-left">{r.route_id}</td>
       <td className="py-0.5 pr-2 text-left">{r.ticker}</td>
       <td className="py-0.5 pr-2 text-left text-muted-foreground">{r.exchange ?? ''}</td>
-      <td className="py-0.5 pr-2 text-left">{r.side ?? ''}</td>
+      <td className="py-0.5 pr-2 text-left"><SideBadge side={r.side} /></td>
       <td className="py-0.5 pr-2 text-left">{formatMoneyWithCcy(r.notional_local, r.currency)}</td>
       <td className="py-0.5 pr-2 text-left">{formatMoney(r.notional_usd)}</td>
       <td className="py-0.5 pr-2 text-left">{r.broker ?? ''}</td>
@@ -100,6 +102,7 @@ export function AnomalyTable({ anomaly }: { anomaly?: TcaAnomaly | null }) {
   const rows = useMemo(() => anomaly?.rows ?? [], [anomaly]);
   const [marketFilter, setMarketFilter] = useState<string[]>([]);
   const [ruleFilter, setRuleFilter] = useState<string[]>([]);
+  const [sideFilter, setSideFilter] = useState<'all' | 'buy' | 'sell'>('all');
 
   const marketMeta = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -136,20 +139,37 @@ export function AnomalyTable({ anomaly }: { anomaly?: TcaAnomaly | null }) {
     [ruleFilter, ruleMeta],
   );
 
+  // 方向筛选与 market/rule 同语义：新报告无该方向行时按「全部」处理，
+  // 避免残留筛选把新范围的全部明细隐藏成空表
+  const sideCounts = useMemo(() => {
+    const counts: Record<'buy' | 'sell', number> = { buy: 0, sell: 0 };
+    for (const row of rows) {
+      const key = sideKeyFromValue(row.side);
+      if (key === 'buy' || key === 'sell') counts[key] += 1;
+    }
+    return counts;
+  }, [rows]);
+  const activeSideFilter: 'all' | 'buy' | 'sell' = sideFilter !== 'all' && sideCounts[sideFilter] > 0
+    ? sideFilter
+    : 'all';
+
   const filteredRows = useMemo(() => {
     const markets = new Set(activeMarketFilter);
     const rules = new Set(activeRuleFilter);
-    if (!markets.size && !rules.size) return rows;
+    if (!markets.size && !rules.size && activeSideFilter === 'all') return rows;
     return rows.filter(
       (row) =>
         (!markets.size || (row.exchange != null && markets.has(row.exchange)))
-        && (!rules.size || row.hits.some((hit) => rules.has(hit.key))),
+        && (!rules.size || row.hits.some((hit) => rules.has(hit.key)))
+        && (activeSideFilter === 'all' || sideKeyFromValue(row.side) === activeSideFilter),
     );
-  }, [rows, activeMarketFilter, activeRuleFilter]);
+  }, [rows, activeMarketFilter, activeRuleFilter, activeSideFilter]);
 
   if (!anomaly) return null;
   const { count } = anomaly;
-  const hasFilter = activeMarketFilter.length > 0 || activeRuleFilter.length > 0;
+  const hasFilter = activeMarketFilter.length > 0
+    || activeRuleFilter.length > 0
+    || activeSideFilter !== 'all';
   if (rows.length === 0) {
     return (
       <Card>
@@ -209,6 +229,18 @@ export function AnomalyTable({ anomaly }: { anomaly?: TcaAnomaly | null }) {
             columns={2}
             triggerClassName="w-44"
           />
+          <div className="pb-0.5">
+            <SegmentedField
+              ariaLabel="筛选异常方向"
+              options={[
+                { value: 'all', label: '全部' },
+                { value: 'buy', label: SIDE_SHORT_LABELS.buy },
+                { value: 'sell', label: SIDE_SHORT_LABELS.sell },
+              ]}
+              value={activeSideFilter}
+              onChange={(value) => setSideFilter(value as 'all' | 'buy' | 'sell')}
+            />
+          </div>
           <span className="pb-2 text-xs text-muted-foreground">
             显示 {filteredRows.length} / {rows.length} 条
           </span>
@@ -220,6 +252,7 @@ export function AnomalyTable({ anomaly }: { anomaly?: TcaAnomaly | null }) {
               onClick={() => {
                 setMarketFilter([]);
                 setRuleFilter([]);
+                setSideFilter('all');
               }}
             >
               清除筛选

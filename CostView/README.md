@@ -101,7 +101,7 @@ python main.py
 | `GET /api/costview/regime-distribution` | Per-day regime label counts（响应含 `latest_date`，区间无数据时披露标签最新交易日） | `api/routers/costview.py` |
 | `GET /api/tca/monitoring/bdib-health` | BDIB data health scan | `api/routers/monitoring.py` |
 | `GET /api/tca/monitoring/metric-coverage` | Computed-metric non-NULL coverage | `api/routers/monitoring.py` |
-| `GET /api/tca/monitoring/report-summary` | TCA report aggregation (KPI/charts/rankings) | `api/routers/monitoring.py` |
+| `GET /api/tca/monitoring/report-summary` | TCA report aggregation (KPI/charts/rankings；含 `side_summary` 与各小节按买卖方向拆分字段) | `api/routers/monitoring.py` |
 | `GET /api/tca/monitoring/report-filter-options` | Report filter dropdowns (time-independent; avoids a second full aggregation) | `api/routers/monitoring.py` |
 | `GET /api/tca/monitoring/anomaly-thresholds` | Anomaly route-filter thresholds | `api/routers/monitoring.py` |
 | `GET /api/tca/monitoring/export-html` | One-click self-contained HTML report download | `api/routers/monitoring.py` |
@@ -150,6 +150,7 @@ python main.py
 
 ## 指标口径（2026-11-27 起）
 
+- **Report 买卖方向（2026-12-15 起）**：方向统一由 `report_measure.side_case_sql` / `normalize_side` 归并（`B`/`BUY` = 买入，`S`/`SELL` = 卖出，其余与缺失 = 其他）；`report-summary` 的 `side_summary`（买/卖/其他/合计）与各小节方向拆分字段（市场概览、成交金额排名与趋势、pnl 分布、按日走势、Broker/Algo 排行、PWP 曲线、冲击分解）共用同一加权口径。前端 `components/report-view/side.tsx` 是方向徽标/配色的唯一来源（买红、卖绿、其他灰）；异常明细支持按方向筛选。覆盖率、BDIB 健康度、市场环境（Regime）与综合评估属方向无关小节，不做方向拆分。
 - **金额双币（2026-12-14 起）**：Brief 的委托金额 / 成交金额 / 未成交金额 / 机会成本同时下发 USD 与**本币**两套字段（`*_usd` / `*_local`）。本币合计只在组内币种一致时计算；多币种（如同时含 USD 与 HKD）直接相加没有业务含义，此时本币字段为 `null`、前端显示「—」，并在 `coverage.currencies` 披露币种清单。
 - **Brief 统计粒度切换（2026-12-14 起）**：统计面板不再左右并排两套，而是同一组面板用「订单级 / Route 级」切换，默认订单级。两侧的委托 / 成交金额、股数与完成率合计按定义一致，真正差异只在：①完成分桶（订单级按整单状态分桶，Route 级按逐 route 状态分桶）；②多路由订单的维度归属（订单级按成交股数最大路由归属，Route 级逐行归属）；③筛选语义（订单级「任一路由命中即保留整单」，Route 级逐 route 行级命中）。盘中临时口径没有逐 route 明细，Route 级选项禁用并提示。完成状态分桶与算法 / 交易员 / 券商分布同时展示「订单占比」与「Route 占比」两列（分别按去重订单数与 route 数计算，后端 `share_of_orders` / `share_of_routes`）。
 - **完成分桶顺序（2026-12-14 起）**：超成交（数据矛盾）→ 零成交 → 部分成交 → 完全成交，数据矛盾与未执行优先暴露。

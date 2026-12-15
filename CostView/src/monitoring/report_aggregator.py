@@ -187,6 +187,7 @@ class TcaReportAggregator:
         if anomaly_limit is not None:
             shown = anomalies[: max(0, anomaly_limit)]
         report["anomaly"] = self._anomaly_payload(shown, anomaly_total, throttle)
+        self._attach_side_anomaly_counts(report, anomalies)
         report["trader_summary"] = self._trader_summary_payload(trader_rows, anomalies)
         return report
 
@@ -219,6 +220,8 @@ class TcaReportAggregator:
                 conn, where, params, granularity,
             ),
             "kpi": self._query_kpi(conn, where, params),
+            # 买卖方向拆分：各面板共用同一方向桶与成交额加权口径
+            "side_summary": self._query_side_summary(conn, where, params),
             "daily_series": daily_series,
             # 014: 走势覆盖度披露。不补零 —— 0 表示「成本为零」，把「无数据」
             # 补成 0 属数据失真；缺失定位交由覆盖率表与 BDIB 缺口附录。
@@ -510,6 +513,7 @@ class TcaReportAggregator:
         has_fx = self._has_column(conn, "fx_rate")
         fx_sum = self._fx_usd_expr() if has_fx else "NULL"
         join = self._fx_join() if has_fx else ""
+        side_sql = rm.side_case_sql()
         # 排序用有效成交额：有 fx_rate 列用 USD，否则回退本币（无 fx 时 USD 为 NULL）
         order_expr = f"COALESCE(SUM(fill * p_avg * ({fx_sum})), SUM(fill * p_avg))" if has_fx else "SUM(fill * p_avg)"
         sql = f"""
@@ -517,7 +521,12 @@ class TcaReportAggregator:
                     COUNT(*) AS route_count,
                     COUNT(DISTINCT COALESCE(tca_route_summary.OrderId, '') || '|' || order_as_of_date) AS order_count,
                     COALESCE(SUM(fill * p_avg), 0) AS notional,
-                    SUM(fill * p_avg * ({fx_sum})) AS notional_usd
+                    SUM(fill * p_avg * ({fx_sum})) AS notional_usd,
+                    COALESCE(SUM(CASE WHEN {side_sql} = 'BUY' THEN fill * p_avg ELSE 0 END), 0) AS buy_notional,
+                    COALESCE(SUM(CASE WHEN {side_sql} = 'SELL' THEN fill * p_avg ELSE 0 END), 0) AS sell_notional,
+                    SUM(CASE WHEN {side_sql} = 'BUY' THEN fill * p_avg * ({fx_sum}) END) AS buy_notional_usd,
+                    SUM(CASE WHEN {side_sql} = 'SELL' THEN fill * p_avg * ({fx_sum}) END) AS sell_notional_usd,
+                    SUM(CASE WHEN {side_sql} = 'OTHER' THEN fill * p_avg * ({fx_sum}) END) AS other_notional_usd
             FROM {Config.TCA_ROUTE_SUMMARY_TABLE}{join}
             {where}
             GROUP BY Exchange
@@ -532,6 +541,11 @@ class TcaReportAggregator:
                 "order_count": int(r[2]),
                 "notional": float(r[3]),
                 "notional_usd": self._to_float(r[4]),
+                "buy_notional": float(r[5]),
+                "sell_notional": float(r[6]),
+                "buy_notional_usd": self._to_float(r[7]),
+                "sell_notional_usd": self._to_float(r[8]),
+                "other_notional_usd": self._to_float(r[9]),
             }
             for r in conn.execute(sql, params).fetchall()
         ]
@@ -549,11 +563,15 @@ class TcaReportAggregator:
         has_fx = self._has_column(conn, "fx_rate")
         fx_sum = self._fx_usd_expr() if has_fx else "NULL"
         join = self._fx_join() if has_fx else ""
+        side_sql = rm.side_case_sql()
         period_expr = rm.period_key_expr(granularity)
         sql = f"""
             SELECT {period_expr} AS date,
                    COALESCE(Exchange, '(unknown)') AS exchange,
-                   SUM(fill * p_avg * ({fx_sum})) AS notional_usd
+                   SUM(fill * p_avg * ({fx_sum})) AS notional_usd,
+                   SUM(CASE WHEN {side_sql} = 'BUY' THEN fill * p_avg * ({fx_sum}) END) AS buy_notional_usd,
+                   SUM(CASE WHEN {side_sql} = 'SELL' THEN fill * p_avg * ({fx_sum}) END) AS sell_notional_usd,
+                   SUM(CASE WHEN {side_sql} = 'OTHER' THEN fill * p_avg * ({fx_sum}) END) AS other_notional_usd
             FROM {Config.TCA_ROUTE_SUMMARY_TABLE}{join}
             {where}
             GROUP BY {period_expr}, Exchange
@@ -566,6 +584,9 @@ class TcaReportAggregator:
                 "exchange": str(r[1]),
                 "name": Config.MARKET_ORDER.get(str(r[1]), str(r[1])),
                 "notional_usd": self._to_float(r[2]),
+                "buy_notional_usd": self._to_float(r[3]),
+                "sell_notional_usd": self._to_float(r[4]),
+                "other_notional_usd": self._to_float(r[5]),
             }
             for r in conn.execute(sql, params).fetchall()
         ]
@@ -675,6 +696,114 @@ class TcaReportAggregator:
             "notional_usd_excluded": self._to_float(row[8]),
         }
 
+    @staticmethod
+    def _empty_side_block() -> dict[str, Any]:
+        """空方向桶（无路由时）：计数 0、均值 None（不把「无样本」写成 0）。"""
+        return {
+            "route_count": 0,
+            "order_count": 0,
+            "notional": 0.0,
+            "notional_usd": None,
+            "weighted_pnl_vwap": None,
+            "avg_par_rate": None,
+            "avg_rpm": None,
+            "arrival_cost_bps": None,
+            "wagner_is_bps": None,
+            "avg_fill": None,
+            "anomaly_count": 0,
+        }
+
+    def _side_block_from_row(
+        self, row: Any, offset: int = 1,
+    ) -> dict[str, Any]:
+        """方向桶聚合行 → 展示块（offset=1 跳过 SELECT 首列 side）。"""
+        return {
+            "route_count": int(row[offset] or 0),
+            "order_count": int(row[offset + 1] or 0),
+            "notional": float(row[offset + 2] or 0.0),
+            "notional_usd": self._to_float(row[offset + 3]),
+            "weighted_pnl_vwap": self._to_float(row[offset + 4]),
+            "avg_par_rate": self._to_float(row[offset + 5]),
+            "avg_rpm": self._to_float(row[offset + 6]),
+            "arrival_cost_bps": self._to_float(row[offset + 7]),
+            "wagner_is_bps": self._to_float(row[offset + 8]),
+            "avg_fill": self._to_float(row[offset + 9]),
+            "anomaly_count": 0,
+        }
+
+    def _query_side_summary(
+        self, conn, where: str, params: list[Any],
+    ) -> dict[str, Any]:
+        """买卖方向拆分：为 KPI 卡片与「买卖拆分」面板提供买/卖/其他/合计四个对照块。
+
+        方向按 ``report_measure.side_case_sql`` 归一（B/BUY 同桶、S/SELL 同桶、
+        其余与 NULL 入 OTHER）；指标口径与 KPI / 附加 KPI 完全同源（成交额加权 +
+        组合级完成率），合计块直接走无 GROUP BY 的同构查询，不对分方向均值做二次
+        平均（避免权重失真）。
+        """
+        has_fx = self._has_column(conn, "fx_rate")
+        fx_sum = self._fx_usd_expr() if has_fx else "NULL"
+        join = self._fx_join() if has_fx else ""
+        side_sql = rm.side_case_sql()
+        weighted = lambda m: self._weighted_avg_sql(m)  # noqa: E731
+        metrics_sql = f"""
+            COUNT(*) AS route_count,
+            COUNT(DISTINCT COALESCE(tca_route_summary.OrderId, '') || '|' || order_as_of_date) AS order_count,
+            COALESCE(SUM(fill * p_avg), 0) AS notional,
+            SUM(fill * p_avg * ({fx_sum})) AS notional_usd,
+            {weighted("pnl_vwap")} AS weighted_pnl_vwap,
+            {weighted("par_rate")} AS avg_par_rate,
+            {weighted("RPM")} AS avg_rpm,
+            {weighted("arrival_cost_bps")} AS arrival_cost_bps,
+            {weighted("wagner_is_bps")} AS wagner_is_bps,
+            SUM(fill) * 1.0 / NULLIF(SUM(RouteShares), 0) AS avg_fill
+        """
+        grouped_sql = (
+            f"SELECT {side_sql} AS side, {metrics_sql} "
+            f"FROM {Config.TCA_ROUTE_SUMMARY_TABLE}{join} {where} "
+            f"GROUP BY {side_sql}"
+        )
+        grouped_sql, grouped_params = self._apply_fx(grouped_sql, params)
+        buckets: dict[str, dict[str, Any]] = {
+            side.lower(): self._empty_side_block() for side in rm.SIDE_BUCKETS
+        }
+        for row in conn.execute(grouped_sql, grouped_params).fetchall():
+            key = str(row[0] or rm.SIDE_OTHER).lower()
+            if key not in buckets:
+                key = rm.SIDE_OTHER.lower()
+            buckets[key] = self._side_block_from_row(row, offset=1)
+
+        total_sql = (
+            f"SELECT {metrics_sql} "
+            f"FROM {Config.TCA_ROUTE_SUMMARY_TABLE}{join} {where}"
+        )
+        total_sql, total_params = self._apply_fx(total_sql, params)
+        total_row = conn.execute(total_sql, total_params).fetchone()
+        total = self._side_block_from_row(total_row, offset=0) if total_row else self._empty_side_block()
+        return {
+            **buckets,
+            "total": total,
+        }
+
+    def _attach_side_anomaly_counts(self, report: dict[str, Any], anomalies: list[Any]) -> None:
+        """把全量异常路由数按方向归桶，挂到 ``side_summary`` 各块（含合计）。"""
+        side_summary = report.get("side_summary")
+        if not isinstance(side_summary, dict):
+            return
+        counts = {side: 0 for side in rm.SIDE_BUCKETS}
+        for item in anomalies:
+            raw = item.get("side") if isinstance(item, dict) else getattr(item, "side", None)
+            counts[rm.normalize_side(raw)] += 1
+        for key, side in (
+            ("buy", rm.SIDE_BUY), ("sell", rm.SIDE_SELL), ("other", rm.SIDE_OTHER),
+        ):
+            block = side_summary.get(key)
+            if isinstance(block, dict):
+                block["anomaly_count"] = counts[side]
+        total = side_summary.get("total")
+        if isinstance(total, dict):
+            total["anomaly_count"] = len(anomalies)
+
     def _fx_quality_exprs(self, has_fx: bool) -> tuple[str, str]:
         """fx 数据质量表达式：(可换算路由数, 无法换算的成交金额)。
 
@@ -705,10 +834,15 @@ class TcaReportAggregator:
         week / month 为 ``YYYY-Www`` / ``YYYY-MM`` 期间键（report_measure 单点）。
         """
         period_expr = rm.period_key_expr(granularity)
+        side_sql = rm.side_case_sql()
         sql = f"""
             SELECT {period_expr} AS order_as_of_date, COUNT(*) AS route_count,
                    {self._weighted_avg_sql("pnl_vwap")} AS weighted_pnl_vwap,
-                   {self._weighted_avg_sql("par_rate")} AS avg_par_rate
+                   {self._weighted_avg_sql("par_rate")} AS avg_par_rate,
+                   {self._weighted_avg_sql("pnl_vwap", f"{side_sql} = 'BUY'")} AS weighted_pnl_vwap_buy,
+                   {self._weighted_avg_sql("pnl_vwap", f"{side_sql} = 'SELL'")} AS weighted_pnl_vwap_sell,
+                   {self._weighted_avg_sql("par_rate", f"{side_sql} = 'BUY'")} AS avg_par_rate_buy,
+                   {self._weighted_avg_sql("par_rate", f"{side_sql} = 'SELL'")} AS avg_par_rate_sell
             FROM {Config.TCA_ROUTE_SUMMARY_TABLE}
             {where}
             GROUP BY {period_expr} ORDER BY {period_expr}
@@ -719,6 +853,10 @@ class TcaReportAggregator:
                 "route_count": int(r[1]),
                 "weighted_pnl_vwap": self._to_float(r[2]),
                 "avg_par_rate": self._to_float(r[3]),
+                "weighted_pnl_vwap_buy": self._to_float(r[4]),
+                "weighted_pnl_vwap_sell": self._to_float(r[5]),
+                "avg_par_rate_buy": self._to_float(r[6]),
+                "avg_par_rate_sell": self._to_float(r[7]),
             }
             for r in conn.execute(sql, params).fetchall()
         ]
@@ -744,6 +882,7 @@ class TcaReportAggregator:
         0.1% 门槛下实际不可达）。
         """
         used_cond = "pnl_vwap IS NOT NULL AND fill IS NOT NULL AND p_avg IS NOT NULL"
+        side_sql = rm.side_case_sql()
         sql = f"""
             SELECT COALESCE({dimension}, '(unknown)') AS name,
                    COUNT(*) AS route_count,
@@ -751,7 +890,9 @@ class TcaReportAggregator:
                    SUM(CASE WHEN {used_cond}
                             THEN {rm.WEIGHT_EXPRESSION} ELSE 0 END) AS group_weight,
                    {self._weighted_avg_sql("pnl_vwap")} AS weighted_pnl_vwap,
-                   {self._weighted_avg_sql("par_rate")} AS avg_par_rate
+                   {self._weighted_avg_sql("par_rate")} AS avg_par_rate,
+                   {self._weighted_avg_sql("pnl_vwap", f"{side_sql} = 'BUY'")} AS weighted_pnl_vwap_buy,
+                   {self._weighted_avg_sql("pnl_vwap", f"{side_sql} = 'SELL'")} AS weighted_pnl_vwap_sell
             FROM {Config.TCA_ROUTE_SUMMARY_TABLE}
             {where}
             GROUP BY {dimension}
@@ -766,6 +907,8 @@ class TcaReportAggregator:
                 "group_weight": float(r[3] or 0.0),
                 "weighted_pnl_vwap": self._to_float(r[4]),
                 "avg_par_rate": self._to_float(r[5]),
+                "weighted_pnl_vwap_buy": self._to_float(r[6]),
+                "weighted_pnl_vwap_sell": self._to_float(r[7]),
             }
             for r in conn.execute(sql, params).fetchall()
         ]
@@ -802,6 +945,12 @@ class TcaReportAggregator:
             f"FROM {Config.TCA_ROUTE_SUMMARY_TABLE} {where} "
             "AND pnl_vwap IS NOT NULL"
         )
+        side_sql = rm.side_case_sql()
+        side_counts_sql = (
+            f"SUM(CASE WHEN {side_sql} = 'BUY' THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN {side_sql} = 'SELL' THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN {side_sql} = 'OTHER' THEN 1 ELSE 0 END)"
+        )
         n_used = int(conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0])
         n_total = int(conn.execute(
             f"SELECT COUNT(*) FROM {Config.TCA_ROUTE_SUMMARY_TABLE} {where}", params,
@@ -813,8 +962,16 @@ class TcaReportAggregator:
         ).fetchone()
         lo, hi = float(row[0]), float(row[1])
         if lo == hi:
+            side_row = conn.execute(
+                f"SELECT {side_counts_sql} {base}", params,
+            ).fetchone()
             return {
-                "buckets": [{"lower": round(lo, 4), "upper": round(hi, 4), "count": n_used}],
+                "buckets": [{
+                    "lower": round(lo, 4), "upper": round(hi, 4), "count": n_used,
+                    "buy_count": int(side_row[0] or 0),
+                    "sell_count": int(side_row[1] or 0),
+                    "other_count": int(side_row[2] or 0),
+                }],
                 "n_used": n_used, "n_total": n_total,
             }
 
@@ -822,7 +979,8 @@ class TcaReportAggregator:
         # (v - lo) >= 0 恒成立；v == hi 时 bucket == bins，用 MIN(x, bins-1) 收拢末桶
         sql = f"""
             SELECT MIN(CAST((pnl_vwap - ?) / ? AS INTEGER), {_HISTOGRAM_BINS - 1}) AS bucket,
-                   COUNT(*) AS n
+                   COUNT(*) AS n,
+                   {side_counts_sql}
             {base}
             GROUP BY bucket ORDER BY bucket
         """
@@ -833,8 +991,11 @@ class TcaReportAggregator:
                     "lower": round(lo + b * width, 4),
                     "upper": round(lo + (b + 1) * width, 4),
                     "count": int(n),
+                    "buy_count": int(buy_n or 0),
+                    "sell_count": int(sell_n or 0),
+                    "other_count": int(other_n or 0),
                 }
-                for b, n in buckets
+                for b, n, buy_n, sell_n, other_n in buckets
             ],
             "n_used": n_used,
             "n_total": n_total,
@@ -849,11 +1010,29 @@ class TcaReportAggregator:
         体系内（weight_coverage 不披露其样本量）。加权后与 KPI 加权口径同源，
         跨期对比与 broker 归因才成立。
         """
-        avgs = ", ".join(self._weighted_avg_sql(col) for col, _ in _PWP_RATE_LABELS)
-        sql = f"SELECT {avgs} FROM {Config.TCA_ROUTE_SUMMARY_TABLE} {where}"
+        side_sql = rm.side_case_sql()
+        total_avgs = [self._weighted_avg_sql(col) for col, _ in _PWP_RATE_LABELS]
+        buy_avgs = [
+            self._weighted_avg_sql(col, f"{side_sql} = 'BUY'")
+            for col, _ in _PWP_RATE_LABELS
+        ]
+        sell_avgs = [
+            self._weighted_avg_sql(col, f"{side_sql} = 'SELL'")
+            for col, _ in _PWP_RATE_LABELS
+        ]
+        sql = (
+            f"SELECT {', '.join(total_avgs + buy_avgs + sell_avgs)} "
+            f"FROM {Config.TCA_ROUTE_SUMMARY_TABLE} {where}"
+        )
         row = conn.execute(sql, params).fetchone()
+        n = len(_PWP_RATE_LABELS)
         return [
-            {"rate": rate, "avg_pwp": self._to_float(row[i])}
+            {
+                "rate": rate,
+                "avg_pwp": self._to_float(row[i]),
+                "avg_pwp_buy": self._to_float(row[n + i]),
+                "avg_pwp_sell": self._to_float(row[2 * n + i]),
+            }
             for i, (_, rate) in enumerate(_PWP_RATE_LABELS)
         ]
 
@@ -1008,21 +1187,46 @@ class TcaReportAggregator:
             "OR temp_impact_5min_bps IS NOT NULL OR temp_impact_10min_bps IS NOT NULL "
             "OR temp_impact_30min_bps IS NOT NULL THEN 1 ELSE 0 END)"
         )
+        metric_specs = [
+            ("temp_impact_5min_bps", "t5"),
+            ("temp_impact_10min_bps", "t10"),
+            ("temp_impact_30min_bps", "t30"),
+            ("perm_impact_bps", "perm"),
+            ("close_cost_bps", "close_cost"),
+        ]
+        side_sql = rm.side_case_sql()
+        select_parts = [
+            f'{weighted(col)} AS total_{alias}' for col, alias in metric_specs
+        ]
+        side_list = (rm.SIDE_BUY, rm.SIDE_SELL)
+        for side in side_list:
+            side_cond = f"{side_sql} = '{side}'"
+            for col, alias in metric_specs:
+                select_parts.append(
+                    f'{self._weighted_avg_sql(col, side_cond)} '
+                    f"AS {side.lower()}_{alias}"
+                )
+        select_parts.extend([
+            f"{truncated_expr} AS truncated_count",
+            f"{impact_sample_expr} AS impact_sample",
+        ])
         sql = f"""
-            SELECT
-                {weighted("temp_impact_5min_bps")} AS t5,
-                {weighted("temp_impact_10min_bps")} AS t10,
-                {weighted("temp_impact_30min_bps")} AS t30,
-                {weighted("perm_impact_bps")} AS perm,
-                {weighted("close_cost_bps")} AS close_cost,
-                {truncated_expr} AS truncated_count,
-                {impact_sample_expr} AS impact_sample
+            SELECT {', '.join(select_parts)}
             FROM {Config.TCA_ROUTE_SUMMARY_TABLE}
             {where}
         """
         row = conn.execute(sql, params).fetchone()
-        truncated = self._to_float(row[5])
-        impact_sample = int(row[6] or 0)
+        n_metrics = len(metric_specs)
+        sides: dict[str, dict[str, Any]] = {}
+        for side_index, side in enumerate(side_list):
+            base = n_metrics * (1 + side_index)
+            sides[side.lower()] = {
+                col: self._to_float(row[base + i])
+                for i, (col, _) in enumerate(metric_specs)
+            }
+        offset = n_metrics * (1 + len(side_list))
+        truncated = self._to_float(row[offset])
+        impact_sample = int(row[offset + 1] or 0)
         truncated_int = int(truncated) if truncated is not None else 0
         # 防御（P1-a 复核 F-f）：分母自洽依赖写入方不变量「truncated 路由的冲击值
         # 非 NULL」；不变量被上游破坏时取两者较大值，share 不超 1 —— 不静默钳制
@@ -1034,6 +1238,7 @@ class TcaReportAggregator:
             "temp_impact_30min_bps": self._to_float(row[2]),
             "perm_impact_bps": self._to_float(row[3]),
             "close_cost_bps": self._to_float(row[4]),
+            "sides": sides,
             "recovery_truncated_count": int(truncated) if truncated is not None else None,
             "impact_sample_count": impact_sample,
             "recovery_truncated_share": (
@@ -1045,14 +1250,15 @@ class TcaReportAggregator:
     # ── 工具函数 ─────────────────────────────────────────────────────────
 
     @staticmethod
-    def _weighted_avg_sql(metric: str) -> str:
+    def _weighted_avg_sql(metric: str, condition: Optional[str] = None) -> str:
         """成交额加权均值 SQL 片段（口径实现的唯一来源为 report_measure）。
 
         权重为实际成交额 fill × p_avg（traded 口径），与 KPI notional 同源；
         该函数被 KPI / daily_series / rankings / extra_kpis / impact_breakdown
-        五处复用，改动即全局一致，避免各小节口径分叉。
+        五处复用，改动即全局一致，避免各小节口径分叉。``condition`` 为可选行条件
+        （按买卖方向拆分时传入方向桶判断）。
         """
-        return rm.weighted_avg_sql(metric)
+        return rm.weighted_avg_sql(metric, condition)
 
     @staticmethod
     def _table_exists(conn) -> bool:
@@ -1115,6 +1321,7 @@ class TcaReportAggregator:
             "market_notional_ranking": [],
             "market_notional_trend": [],
             "kpi": None,
+            "side_summary": None,
             "daily_series": [],
             "daily_series_meta": {"covered_days": 0, "granularity": granularity},
             "rankings": {
