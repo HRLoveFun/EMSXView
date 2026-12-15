@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { RouteSpeedBoard } from './RouteSpeedBoard';
 import type { RouteSpeedRow, RouteSpeedSnapshot } from '@execution/types';
@@ -37,6 +37,7 @@ function row(overrides: Partial<RouteSpeedRow> = {}): RouteSpeedRow {
     baseline_filled: 0,
     interval_volume: 979_638,
     interval_vwap: 77.544493,
+    vwap_dev: 0.078007,
     vwap_dev_bps: 10.059644080721435,
     vol_cap: 0.05,
     cap_ratio: 0.016332563661270796,
@@ -102,8 +103,20 @@ function renderBoard(snap: RouteSpeedSnapshot) {
 }
 
 describe('RouteSpeedBoard rendering', () => {
+  it('collapses exchange groups by default and expands on click', () => {
+    renderBoard(snapshot([row()]));
+    const groupRow = screen.getByText('US').closest('tr');
+    expect(groupRow).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('XEL US Equity')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('US'));
+    expect(groupRow).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('XEL US Equity')).toBeInTheDocument();
+  });
+
   it('renders live numeric cells and the new column order', () => {
     renderBoard(snapshot([row()]));
+    fireEvent.click(screen.getByText('US'));
 
     const headers = screen.getAllByRole('columnheader').map(h => h.textContent ?? '');
     expect(headers[headers.indexOf('Elapsed') + 1]).toBe('Remaining');
@@ -113,6 +126,8 @@ describe('RouteSpeedBoard rendering', () => {
     expect(headers).not.toContain('Ahead pp');
     expect(headers[headers.indexOf('Elapsed') + 2]).toBe('Speed (%/min)');
     expect(headers[headers.indexOf('Speed (%/min)') + 1]).toBe('Ivl Vol');
+    expect(headers[headers.indexOf('Avg Px') + 1]).toBe('Dev');
+    expect(headers[headers.indexOf('Dev') + 1]).toBe('Dev bps');
 
     expect(screen.getByText('66.9')).toBeInTheDocument(); // Elapsed
     expect(screen.getByText('1.20%')).toBeInTheDocument(); // Speed %/min = 120 / 10,000 × 100
@@ -122,6 +137,7 @@ describe('RouteSpeedBoard rendering', () => {
     expect(screen.getByText('0.02×')).toBeInTheDocument(); // Cap×
     expect(screen.getByText('77.5445')).toBeInTheDocument(); // Ivl VWAP
     expect(screen.getByText('77.6225')).toBeInTheDocument(); // Avg Px
+    expect(screen.getByText('+0.0780')).toBeInTheDocument(); // Dev (price units)
     expect(screen.getByText('+10.1')).toBeInTheDocument(); // Dev bps
     expect(screen.getByText('VWAP_DEVIATION')).toBeInTheDocument();
     expect(screen.getByText('no schedule')).toBeInTheDocument();
@@ -133,6 +149,7 @@ describe('RouteSpeedBoard rendering', () => {
     renderBoard(snapshot([
       row({ market_close_at: closeAt }),
     ], asOf));
+    fireEvent.click(screen.getByText('US'));
 
     expect(screen.getByText('90.0')).toBeInTheDocument();
   });

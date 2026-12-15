@@ -59,6 +59,7 @@ function row(overrides: Partial<RouteSpeedRow> = {}): RouteSpeedRow {
     baseline_filled: 0,
     interval_volume: 50_000,
     interval_vwap: 100.05,
+    vwap_dev: 5,
     vwap_dev_bps: 5,
     vol_cap: 0.05,
     cap_ratio: 0.8,
@@ -102,7 +103,7 @@ describe('route-speed helpers', () => {
     expect(formatSigned(null)).toBe('—');
   });
 
-  it('groups by exchange with worst group first', () => {
+  it('groups by exchange alphabetically with worst group stats', () => {
     const rows = [
       row({ route_key: 'us-1', exchange: 'US' }),
       row({ route_key: 'jp-1', exchange: 'JP', severity: 'critical' }),
@@ -111,12 +112,12 @@ describe('route-speed helpers', () => {
       row({ route_key: 'jp-2', exchange: 'JP' }),
     ];
     const groups = groupByExchange(rows);
-    expect(groups.map(g => g.exchange)).toEqual(['JP', 'US', '(no exchange)']);
-    expect(groups[0].flagged).toBe(1);
-    expect(groups[0].severity).toBe('critical');
-    expect(groups[1].rows.map(r => r.route_key)).toEqual(['us-2', 'us-1']);
+    expect(groups.map(g => g.exchange)).toEqual(['(no exchange)', 'JP', 'US']);
     expect(groups[1].flagged).toBe(1);
-    expect(groups[2].rows.map(r => r.route_key)).toEqual(['none']);
+    expect(groups[1].severity).toBe('critical');
+    expect(groups[2].rows.map(r => r.route_key)).toEqual(['us-2', 'us-1']);
+    expect(groups[2].flagged).toBe(1);
+    expect(groups[0].rows.map(r => r.route_key)).toEqual(['none']);
   });
 
   it('formats fractions, ratios and signed numbers', () => {
