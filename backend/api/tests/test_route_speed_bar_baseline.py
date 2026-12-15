@@ -351,13 +351,15 @@ def test_compute_snapshot_upgrades_partial_baseline_from_bars(monkeypatch):
     assert exported[0]["filled"] == 0.0
 
 
-def test_existing_route_start_baseline_is_not_overridden(monkeypatch):
+def test_route_start_baseline_prefers_bar_route_start(monkeypatch):
+    """Ivl Vol 起点对齐路由起点：已有 since_route_start 也升级为 bar 路由起点基线。"""
     svc.reset_state()
     start_epoch = datetime(2026, 12, 14, 12, 0, tzinfo=_UTC).timestamp()
+    # 订阅锚点样本比路由起点早 30s（旧 since_route_start 口径）。
     svc.restore_baselines([{
         "route_key": "500.1",
-        "epoch": start_epoch,
-        "cum_volume": 5_000.0,
+        "epoch": start_epoch - 30.0,
+        "cum_volume": 4_000.0,
         "cum_vwap": 99.0,
         "filled": 0.0,
         "basis": "since_route_start",
@@ -370,15 +372,61 @@ def test_existing_route_start_baseline_is_not_overridden(monkeypatch):
         {"AAPL US Equity": 100.0},
     )
 
-    def fail_builder(**_kwargs):
-        raise AssertionError("bar backfill should not run for since_route_start")
+    calls = []
 
-    monkeypatch.setattr(svc.route_speed_bars, "build_bar_baseline", fail_builder)
+    def fake_builder(**kwargs):
+        calls.append(kwargs)
+        return bars.BarBaseline(
+            epoch=kwargs["route_start_epoch"],
+            cum_volume=6_000.0,
+            cum_vwap=100.0,
+            bar_volume=4_000.0,
+            bar_vwap=102.5,
+            bar_count=120,
+            trade_date="20261214",
+            start_hms="07:00:00",
+            end_hms="10:20:00",
+        )
+
+    monkeypatch.setattr(svc.route_speed_bars, "build_bar_baseline", fake_builder)
+    snapshot = svc.compute_snapshot(
+        fake, now=now_utc, now_epoch=now_utc.timestamp(), server_tz=_UTC,
+    )
+    row = snapshot["routes"][0]
+    assert len(calls) == 1
+    assert row["data_status"]["baseline"] == "since_route_start_bar"
+    assert row["baseline_at"] == datetime(2026, 12, 14, 12, 0, tzinfo=_UTC).isoformat()
+    assert row["observed_min"] == pytest.approx(200.0)
+    assert row["interval_volume"] == pytest.approx(4_000.0)
+    assert row["baseline_volume"] == pytest.approx(6_000.0)
+
+
+def test_route_start_baseline_kept_when_bar_unavailable(monkeypatch):
+    """bar 不可回填时保留既有 since_route_start 基线，不破坏已有数值。"""
+    svc.reset_state()
+    start_epoch = datetime(2026, 12, 14, 12, 0, tzinfo=_UTC).timestamp()
+    svc.restore_baselines([{
+        "route_key": "500.1",
+        "epoch": start_epoch - 30.0,
+        "cum_volume": 5_000.0,
+        "cum_vwap": 99.0,
+        "filled": 0.0,
+        "basis": "since_route_start",
+    }], now_epoch=1.0)
+    now_utc = _now_utc(15, 20)
+    updated = now_utc.astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+    fake = _FakeBloomberg(
+        [_route()],
+        {"AAPL US Equity": {"VOLUME": 10_000.0, "updated_at": updated}},
+        {"AAPL US Equity": 100.0},
+    )
+    monkeypatch.setattr(svc.route_speed_bars, "build_bar_baseline", lambda **_k: None)
     snapshot = svc.compute_snapshot(
         fake, now=now_utc, now_epoch=now_utc.timestamp(), server_tz=_UTC,
     )
     row = snapshot["routes"][0]
     assert row["data_status"]["baseline"] == "since_route_start"
+    assert row["baseline_at"] == datetime(2026, 12, 14, 11, 59, 30, tzinfo=_UTC).isoformat()
     assert row["interval_volume"] == pytest.approx(5_000.0)
 
 

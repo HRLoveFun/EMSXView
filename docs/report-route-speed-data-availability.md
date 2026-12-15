@@ -336,3 +336,24 @@ PY
 
 - 同一窗口内 `Σ J3 final bar.volume` 与订阅累计 `VOLUME` 差分逐票对账一致（差异仅来自采样/落盘时点与最后 10s bar）。
 - 测试：`pytest tests/test_route_speed_bar_baseline.py`（回填、覆盖不足、多 source、累计量不自洽、跨日、manifest 过期、开盘首根 bar、缺 value 混合口径、服务升级基线、stale_vwap 跳过、不覆盖既有 `since_route_start`）与既有 `test_route_speed.py` 全部通过（91 passed）。
+
+## 15. 2026-12-15 路由起点基线优先 / Speed 相对化 / Remaining 收市时间 / 全路由口径（已实施）
+
+### 15.1 现场数据与 Plan 缺失调查（2026-12-15 19:42 HKT）
+
+- 默认 `/api/execution/route-speed`（旧口径 VWAP）：82 条活跃路由，`planned_minutes` 非空 **0**，`speed` 有值 71；`include_all=true`：480 条活跃路由（其中 `filled > 0` 81 条），`schedule=missing` 480。
+- `/api/routes`：733 条路由的 `strategyStartTime` / `strategyEndTime` 非空 **0 / 733**；`/api/orders`：1014 条订单非空 **0 / 1014**；盘中库 `route_params_snapshot` 原始路由 JSON 中窗口字段也是空串——实时来源本身无策略窗口。
+- 下单快照兜底同时存在断点：`route_strategy_params` 表 0 行；前端 `toStrategyParams()` 输出的 `fields` 只有 `value/disabled`（无 `fieldName`），后端 `extract_strategy_params` 对无 `fieldName` 的字段直接跳过；`submission_service.submit_proposal_core()` 提交路径未调用 `persist_route_strategy`；提取器时间字段白名单未覆盖券商注册表中的 `ContStrtTime/ContEndTime`；券商策略元数据中 `Start Time/End Time` 默认值为空，需交易员填写。
+- 基于该覆盖现状，用户决定面板移除 `Plan` / `Ahead pp`（连同重复的 `Speed×`）；上述下单快照断点本次不修，API 仍保留相关兼容字段。
+
+### 15.2 本次改动
+
+1. **`Ivl Vol` 起点对齐路由起点**：`route_speed_service._interval_for` 只要现有基线不是 `since_route_start_bar` 且能解析路由起始时间，就尝试用 `bars_10s_t0` final 10s bar 回填（包括已有 `since_route_start` 订阅锚点的情况，锚点样本可能早于路由起点）；回填成功即替换并进入既有持久化，bar 不可用时保留订阅样本基线。行指标新增 `market_close_at`（ISO UTC）。
+2. **Speed 相对化**：面板 `Speed` 改名为 `Speed (%/min)`，口径 `Δfilled ÷ Qty ÷ observed_min × 100`（等价 `speed_shares_per_min ÷ amount × 100`）；移除 `Plan` / `Speed×` / `Ahead pp` 三列，后端 `planned_speed_shares_per_min` / `speed_ratio` / `ahead_pp` / `planned_minutes` 字段保留兼容。
+3. **`Remaining` 改由收市时间决定**：`route_speed_calc.market_close_at()` 通过 `ExchangeSessionAdapter` 取交易所当日 `market_close`（半日市覆盖生效，交易所别名与 ticker 后缀兜底）；前端按 `market_close_at` 每秒倒计时，收盘后下限 0，交易所未知显示 `—`；不再依赖策略窗口。
+4. **面板路由范围改为全部 `filled > 0`**：`compute_snapshot` 默认不再按算法族过滤，只返回活跃且 `filled > 0` 的路由；`family` 仍可显式过滤，`include_all=true` 包含 `filled=0` 的活跃路由。行情采样仍覆盖全部活跃路由的 ticker（含暂时未成交而被隐藏的），保证开始成交后可回查路由起点。
+
+### 15.3 测试
+
+- `pytest backend/api/tests/test_route_speed.py backend/api/tests/test_route_speed_bar_baseline.py`：93 passed（含默认全族 `filled>0`、`include_all` 含未成交、`since_route_start` 升级 `since_route_start_bar`、bar 不可用回退、常规/半日市 `market_close_at`、缺交易所返回 `null`）。
+- `vitest`：`ExecutionView/module/lib/route-speed.test.ts` + `ExecutionView/module/views/RouteSpeedBoard.test.tsx` 10 passed（Speed%/min、收市倒计时、列顺序与移除三列）。

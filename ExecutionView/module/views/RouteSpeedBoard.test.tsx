@@ -40,6 +40,7 @@ function row(overrides: Partial<RouteSpeedRow> = {}): RouteSpeedRow {
     vwap_dev_bps: 10.059644080721435,
     vol_cap: 0.05,
     cap_ratio: 0.016332563661270796,
+    market_close_at: null,
     planned_minutes: null,
     data_status: {
       baseline: 'since_route_start',
@@ -62,8 +63,8 @@ function row(overrides: Partial<RouteSpeedRow> = {}): RouteSpeedRow {
 function snapshot(rows: RouteSpeedRow[], asOf = '2026-12-11T15:21:21+00:00'): RouteSpeedSnapshot {
   return {
     as_of: asOf,
-    family: 'vwap',
-    include_all: true,
+    family: 'all',
+    include_all: false,
     thresholds: {
       version: 'route-speed-v1',
       participation_warn_ratio: 1,
@@ -106,9 +107,15 @@ describe('RouteSpeedBoard rendering', () => {
 
     const headers = screen.getAllByRole('columnheader').map(h => h.textContent ?? '');
     expect(headers[headers.indexOf('Elapsed') + 1]).toBe('Remaining');
-    expect(headers[headers.indexOf('Ivl Vol') + 1]).toBe('Ivl Fill%');
+    expect(headers).toContain('Speed (%/min)');
+    expect(headers).not.toContain('Plan');
+    expect(headers).not.toContain('Speed×');
+    expect(headers).not.toContain('Ahead pp');
+    expect(headers[headers.indexOf('Elapsed') + 2]).toBe('Speed (%/min)');
+    expect(headers[headers.indexOf('Speed (%/min)') + 1]).toBe('Ivl Vol');
 
     expect(screen.getByText('66.9')).toBeInTheDocument(); // Elapsed
+    expect(screen.getByText('1.20%')).toBeInTheDocument(); // Speed %/min = 120 / 10,000 × 100
     expect(screen.getByText('979,638')).toBeInTheDocument(); // Ivl Vol
     expect(screen.getByText('0.08%')).toBeInTheDocument(); // Ivl Fill%
     expect(screen.getByText('5.00%')).toBeInTheDocument(); // Vol Cap
@@ -120,28 +127,13 @@ describe('RouteSpeedBoard rendering', () => {
     expect(screen.getByText('no schedule')).toBeInTheDocument();
   });
 
-  it('shows a countdown when a strategy window exists', () => {
+  it('shows a countdown to exchange close', () => {
     const asOf = new Date().toISOString();
+    const closeAt = new Date(Date.parse(asOf) + 90 * 60_000).toISOString();
     renderBoard(snapshot([
-      row({
-        planned_minutes: 120,
-        route_elapsed_min: 30,
-        planned_speed_shares_per_min: 100,
-        speed_ratio: 1.2,
-        ahead_pp: -5,
-        data_status: {
-          baseline: 'since_route_start',
-          quote: 'ok',
-          vwap: 'ok',
-          volume: 'ok',
-          cap: 'route_part_rate1',
-          schedule: 'ok',
-          window: 'ok',
-          deviation: 'ok',
-        },
-      }),
+      row({ market_close_at: closeAt }),
     ], asOf));
 
-    expect(screen.getByText('90.0')).toBeInTheDocument(); // 120 - 30 - ~0 drift
+    expect(screen.getByText('90.0')).toBeInTheDocument();
   });
 });

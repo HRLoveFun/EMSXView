@@ -73,18 +73,31 @@ export function groupByExchange(rows: RouteSpeedRow[]): RouteSpeedGroup[] {
 }
 
 /**
- * 计划窗口剩余分钟：planned − elapsed − 快照后的时间漂移；无窗口/起始 → null。
- * 结果下限 0（已超计划不显示负数）。
+ * 距离交易所收市（`market_close_at`，ISO UTC）的剩余分钟；无收市时刻 → null。
+ * 结果下限 0（已收盘不显示负数）；用 asOf 锚定快照时刻，避免客户端时钟偏差。
  */
 export function remainingMinutes(
   row: RouteSpeedRow,
   asOf: string,
   nowMs: number,
 ): number | null {
-  if (row.planned_minutes == null || row.route_elapsed_min == null) return null;
+  if (!row.market_close_at) return null;
+  const closeMs = Date.parse(row.market_close_at);
+  if (!Number.isFinite(closeMs)) return null;
   const asOfMs = Date.parse(asOf);
-  const drift = Number.isFinite(asOfMs) ? Math.max(0, (nowMs - asOfMs) / 60_000) : 0;
-  return Math.max(0, row.planned_minutes - row.route_elapsed_min - drift);
+  const anchorMs = Number.isFinite(asOfMs) ? Math.max(asOfMs, nowMs) : nowMs;
+  return Math.max(0, (closeMs - anchorMs) / 60_000);
+}
+
+/** 相对路数量的完成速度：每分钟完成 Qty 的百分比（%/min）。 */
+export function speedPctPerMin(row: RouteSpeedRow): number | null {
+  if (row.speed_shares_per_min == null || row.amount <= 0) return null;
+  return (row.speed_shares_per_min / row.amount) * 100;
+}
+
+export function formatSpeedPct(row: RouteSpeedRow): string {
+  const value = speedPctPerMin(row);
+  return value == null ? '—' : `${value.toFixed(2)}%`;
 }
 
 /** 小数（0.052）→ 百分比文本（5.20%）。 */

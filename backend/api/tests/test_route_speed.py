@@ -444,6 +444,7 @@ def test_compute_snapshot_builds_interval_participation():
     assert row["baseline_at"] == at_10.isoformat()
     assert row["baseline_volume"] == 1_000_000
     assert row["baseline_filled"] == 0
+    assert row["market_close_at"] == "2026-12-09T21:00:00+00:00"
     assert row["severity"] == "healthy"
     assert snapshot["summary"]["evaluated"] == 1
 
@@ -465,7 +466,7 @@ def test_compute_snapshot_marks_stale_quote():
     assert row["day_participation_lb"] == pytest.approx(2_000 / 1_050_000)
 
 
-def test_compute_snapshot_excludes_non_vwap_by_default():
+def test_compute_snapshot_includes_non_vwap_filled_by_default():
     svc.reset_state()
     at_10_30 = _utc(15, 30)
     fake = FakeBloomberg(
@@ -474,15 +475,33 @@ def test_compute_snapshot_excludes_non_vwap_by_default():
         {"AAPL US Equity": 100.0},
     )
     snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC)
+    assert len(snapshot["routes"]) == 1
+    assert snapshot["routes"][0]["algo_family"] == "twap"
+    assert snapshot["family"] == "all"
+    assert snapshot["summary"]["routes"] == 1
+
+
+def test_compute_snapshot_excludes_zero_fill_by_default():
+    svc.reset_state()
+    at_10_30 = _utc(15, 30)
+    fake = FakeBloomberg(
+        [_route(filled=0, dayFill=0)],
+        {"AAPL US Equity": _quote(1_000_000, _updated(at_10_30))},
+        {"AAPL US Equity": 100.0},
+    )
+    snapshot = svc.compute_snapshot(fake, now=at_10_30, now_epoch=at_10_30.timestamp(), server_tz=UTC)
     assert snapshot["routes"] == []
     assert snapshot["summary"]["routes"] == 0
 
 
-def test_compute_snapshot_include_all_keeps_other_families():
+def test_compute_snapshot_include_all_keeps_other_families_and_unfilled():
     svc.reset_state()
     at_10_30 = _utc(15, 30)
     fake = FakeBloomberg(
-        [_route(strategyType="TWAP")],
+        [
+            _route(id="1.1", strategyType="TWAP"),
+            _route(id="2.1", filled=0, dayFill=0),
+        ],
         {"AAPL US Equity": _quote(1_000_000, _updated(at_10_30))},
         {"AAPL US Equity": 100.0},
     )
@@ -490,15 +509,16 @@ def test_compute_snapshot_include_all_keeps_other_families():
         fake, include_all=True, now=at_10_30, now_epoch=at_10_30.timestamp(),
         server_tz=UTC,
     )
-    assert len(snapshot["routes"]) == 1
-    assert snapshot["routes"][0]["algo_family"] == "twap"
+    assert len(snapshot["routes"]) == 2
+    assert {row["route_key"] for row in snapshot["routes"]} == {"1.1", "2.1"}
+    assert snapshot["routes"][0]["market_close_at"] is not None
 
 
 def test_compute_snapshot_first_observation_is_warming_up():
     svc.reset_state()
     at_10 = _utc(15, 0)
     fake = FakeBloomberg(
-        [_route(filled=0, dayFill=0)],
+        [_route(filled=100, dayFill=100)],
         {"AAPL US Equity": _quote(1_000_000, _updated(at_10))},
         {"AAPL US Equity": 100.0},
     )
@@ -797,14 +817,39 @@ def _client(fake) -> TestClient:
 
 
 def test_endpoint_returns_snapshot(monkeypatch):
-    payload = {"as_of": "2026-12-09T10:30:00", "family": "vwap", "include_all": False,
+    payload = {"as_of": "2026-12-09T10:30:00", "family": "all", "include_all": False,
                "thresholds": {}, "summary": {"evaluated": 1, "flagged": 0}, "routes": []}
-    monkeypatch.setattr(router_module.svc, "compute_snapshot", lambda *_a, **_k: payload)
+    captured = {}
+
+    def fake_compute(*_args, **kwargs):
+        captured.update(kwargs)
+        return payload
+
+    monkeypatch.setattr(router_module.svc, "compute_snapshot", fake_compute)
     response = _client(object()).get("/api/execution/route-speed")
     assert response.status_code == 200
-    assert response.json()["data"]["family"] == "vwap"
+    assert response.json()["data"]["family"] == "all"
+    assert captured.get("family") is None
+    assert captured.get("include_all") is False
 
 
 def test_endpoint_rejects_unknown_family():
     response = _client(object()).get("/api/execution/route-speed", params={"family": "nope"})
     assert response.status_code == 400
+
+
+def test_market_close_at_regular_half_day_and_unknown():
+    assert calc.market_close_at(
+        _route(exchange="US"), _utc(15, 30),
+    ) == "2026-12-09T21:00:00+00:00"
+    # 2026-11-27 为美股感恩节后半日市，13:00 EST = 18:00 UTC
+    half_day = datetime(2026, 11, 27, 15, 0, tzinfo=_UTC)
+    assert calc.market_close_at(
+        _route(exchange="US"), half_day,
+    ) == "2026-11-27T18:00:00+00:00"
+    assert calc.market_close_at(
+        _route(exchange="", ticker="AAPL US Equity"), _utc(15, 30),
+    ) == "2026-12-09T21:00:00+00:00"
+    assert calc.market_close_at(
+        _route(exchange="ZZ", ticker="XYZ ZZ Equity"), _utc(15, 30),
+    ) is None

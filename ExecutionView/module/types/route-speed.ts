@@ -1,5 +1,5 @@
 /**
- * 232：路由级实时执行速度快照（只读）。
+ * 232：路由级实时执行速度快照（只读；全部活跃且 filled>0 路由，不限算法族）。
  *
  * 字段与后端 `route_speed_calc.build_route_speed_row` 的 snake_case 输出一一对应；
  * 不可得字段为 null，原因在 `data_status` 中显式标注（不插值、不猜数）。
@@ -15,8 +15,8 @@ export interface RouteSpeedFlag {
 
 export interface RouteSpeedDataStatus {
   /**
-   * since_route_start = 起始前已有行情样本；since_route_start_bar = 订阅无起点前样本，
-   * 由 10s bar 回填到路由起点；since_first_sample = 首次观测起算；none = 无基线
+   * since_route_start = 起始前已有行情样本（锚点样本）；since_route_start_bar = 由 J3 10s
+   * bar 回填到路由起点（优先口径）；since_first_sample = 首次观测起算；none = 无基线
    */
   baseline: 'since_route_start' | 'since_route_start_bar' | 'since_first_sample' | 'none';
   quote: 'ok' | 'no_quote' | 'stale';
@@ -70,6 +70,8 @@ export interface RouteSpeedRow {
   vwap_dev_bps: number | null;
   vol_cap: number | null;
   cap_ratio: number | null;
+  /** 交易所当日收市时刻（ISO UTC，含半日市覆盖）；Remaining 由它倒计时 */
+  market_close_at: string | null;
   planned_minutes: number | null;
   data_status: RouteSpeedDataStatus;
   flags: RouteSpeedFlag[];
