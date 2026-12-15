@@ -35,6 +35,15 @@ const SIDE_VIEW_TAGS: Record<SideView, string> = {
   sell: '（卖出）',
 };
 
+/**
+ * Recharts 子元素禁用 React Fragment（`<>...</>`）包裹。
+ *
+ * 本仓库 React 19 + Recharts 2.15.4，Recharts 内部依赖的 react-is@17
+ * `isFragment` 识别不了 React 19 的 Fragment element，导致 Fragment 内的
+ * Bar / Line / Legend 被静默丢弃、图表只剩坐标轴。条件分支请用带 key 的数组
+ *（`hasSide ? [<Legend key="legend" />, ...] : ...`）表达。
+ */
+
 /** 图表面板容器（空态统一处理；action 为面板级方向切换等操作） */
 const ChartPanel = ({
   title,
@@ -84,16 +93,14 @@ export const MarketNotionalRankingChart = ({ rows = [] }: { rows?: TcaReportSumm
           <XAxis dataKey="name" type="category" fontSize={11} interval={0} height={28} />
           <YAxis type="number" fontSize={11} tickFormatter={(v: number) => formatMoney(v)} />
           <Tooltip formatter={(value: number, name: string) => [formatMoney(value), name]} />
-          {hasSide ? (
-            <>
-              <Legend />
-              <Bar dataKey="buy_usd" name={SIDE_LABELS.buy} stackId="side" fill={SIDE_COLORS.buy} />
-              <Bar dataKey="sell_usd" name={SIDE_LABELS.sell} stackId="side" fill={SIDE_COLORS.sell} />
-              {hasOther ? (
-                <Bar dataKey="other_usd" name={SIDE_LABELS.other} stackId="side" fill={SIDE_COLORS.other} radius={[2, 2, 0, 0]} />
-              ) : null}
-            </>
-          ) : (
+          {hasSide ? [
+            <Legend key="legend" />,
+            <Bar key="buy" dataKey="buy_usd" name={SIDE_LABELS.buy} stackId="side" fill={SIDE_COLORS.buy} />,
+            <Bar key="sell" dataKey="sell_usd" name={SIDE_LABELS.sell} stackId="side" fill={SIDE_COLORS.sell} />,
+            ...(hasOther ? [
+              <Bar key="other" dataKey="other_usd" name={SIDE_LABELS.other} stackId="side" fill={SIDE_COLORS.other} radius={[2, 2, 0, 0]} />,
+            ] : []),
+          ] : (
             <Bar dataKey="notional_usd" name="成交金额（美元）" fill="#4fc3f7" radius={[2, 2, 0, 0]}>
               {shown.map((row) => (
                 <Cell key={row.exchange} fill="#4fc3f7" />
@@ -245,16 +252,14 @@ export const PnlHistogram = ({ data }: { data: TcaReportSummary['pnl_vwap_histog
               return bucket ? `[${bucket.lower.toFixed(2)}, ${bucket.upper.toFixed(2)})` : String(v);
             }}
           />
-          {hasSide ? (
-            <>
-              <Legend />
-              <Bar dataKey="buy_count" name={SIDE_LABELS.buy} stackId="side" fill={SIDE_COLORS.buy} />
-              <Bar dataKey="sell_count" name={SIDE_LABELS.sell} stackId="side" fill={SIDE_COLORS.sell} />
-              {hasOther ? (
-                <Bar dataKey="other_count" name={SIDE_LABELS.other} stackId="side" fill={SIDE_COLORS.other} radius={[2, 2, 0, 0]} />
-              ) : null}
-            </>
-          ) : (
+          {hasSide ? [
+            <Legend key="legend" />,
+            <Bar key="buy" dataKey="buy_count" name={SIDE_LABELS.buy} stackId="side" fill={SIDE_COLORS.buy} />,
+            <Bar key="sell" dataKey="sell_count" name={SIDE_LABELS.sell} stackId="side" fill={SIDE_COLORS.sell} />,
+            ...(hasOther ? [
+              <Bar key="other" dataKey="other_count" name={SIDE_LABELS.other} stackId="side" fill={SIDE_COLORS.other} radius={[2, 2, 0, 0]} />,
+            ] : []),
+          ] : (
             <Bar dataKey="count" name="routes" fill="#4fc3f7" radius={[2, 2, 0, 0]} />
           )}
         </BarChart>
@@ -346,14 +351,12 @@ export const RankingBarChart = ({ title, rows }: { title: string; rows: TcaRanki
               return [`${formatNum(value)}${suffix}`, '加权 pnl_vwap'];
             }}
           />
-          {hasSide ? (
-            <>
-              <Legend />
-              <Bar dataKey="weighted_pnl_vwap" name="全部" fill="#4fc3f7" radius={[0, 2, 2, 0]} />
-              <Bar dataKey="weighted_pnl_vwap_buy" name={SIDE_LABELS.buy} fill={SIDE_COLORS.buy} radius={[0, 2, 2, 0]} />
-              <Bar dataKey="weighted_pnl_vwap_sell" name={SIDE_LABELS.sell} fill={SIDE_COLORS.sell} radius={[0, 2, 2, 0]} />
-            </>
-          ) : (
+          {hasSide ? [
+            <Legend key="legend" />,
+            <Bar key="total" dataKey="weighted_pnl_vwap" name="全部" fill="#4fc3f7" radius={[0, 2, 2, 0]} />,
+            <Bar key="buy" dataKey="weighted_pnl_vwap_buy" name={SIDE_LABELS.buy} fill={SIDE_COLORS.buy} radius={[0, 2, 2, 0]} />,
+            <Bar key="sell" dataKey="weighted_pnl_vwap_sell" name={SIDE_LABELS.sell} fill={SIDE_COLORS.sell} radius={[0, 2, 2, 0]} />,
+          ] : (
             <Bar dataKey="weighted_pnl_vwap" radius={[0, 2, 2, 0]}>
               {shown.map((row) => (
                 <Cell key={row.name} fill={(row.weighted_pnl_vwap ?? 0) >= 0 ? '#ef5350' : '#26a69a'} />
@@ -380,39 +383,40 @@ export const PwpCurveChart = ({ data }: { data: TcaReportSummary['pwp_curve'] })
             formatter={(value: number, name: string) => [formatNum(value), name]}
             labelFormatter={(v: number) => `POV ${v}%`}
           />
-          {hasSide ? (
-            <>
-              <Legend />
-              <Line
-                type="monotone"
-                dataKey="avg_pwp"
-                name="全部"
-                stroke="#4fc3f7"
-                strokeWidth={1.8}
-                strokeDasharray="4 4"
-                dot={{ r: 3 }}
-                connectNulls
-              />
-              <Line
-                type="monotone"
-                dataKey="avg_pwp_buy"
-                name={SIDE_LABELS.buy}
-                stroke={SIDE_COLORS.buy}
-                strokeWidth={2}
-                dot={{ r: 3 }}
-                connectNulls
-              />
-              <Line
-                type="monotone"
-                dataKey="avg_pwp_sell"
-                name={SIDE_LABELS.sell}
-                stroke={SIDE_COLORS.sell}
-                strokeWidth={2}
-                dot={{ r: 3 }}
-                connectNulls
-              />
-            </>
-          ) : (
+          {hasSide ? [
+            <Legend key="legend" />,
+            <Line
+              key="total"
+              type="monotone"
+              dataKey="avg_pwp"
+              name="全部"
+              stroke="#4fc3f7"
+              strokeWidth={1.8}
+              strokeDasharray="4 4"
+              dot={{ r: 3 }}
+              connectNulls
+            />,
+            <Line
+              key="buy"
+              type="monotone"
+              dataKey="avg_pwp_buy"
+              name={SIDE_LABELS.buy}
+              stroke={SIDE_COLORS.buy}
+              strokeWidth={2}
+              dot={{ r: 3 }}
+              connectNulls
+            />,
+            <Line
+              key="sell"
+              type="monotone"
+              dataKey="avg_pwp_sell"
+              name={SIDE_LABELS.sell}
+              stroke={SIDE_COLORS.sell}
+              strokeWidth={2}
+              dot={{ r: 3 }}
+              connectNulls
+            />,
+          ] : (
             <Line type="monotone" dataKey="avg_pwp" stroke="#4fc3f7" strokeWidth={2} dot={{ r: 4 }} connectNulls />
           )}
         </LineChart>
