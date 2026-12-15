@@ -2315,3 +2315,122 @@ class TestCredibilityBanner:
         assert all(c["checked"] is False for c in credibility["checks"])
         assert all(c["note"] for c in credibility["checks"])
         assert "已检查 0/4 类 · 触发 0 类 · 影响 0 个 KPI" in html
+
+
+# ── 买卖方向拆分（Report 各面板共用方向桶）──────────────────────────────────
+
+
+class TestSideBreakdown:
+    """Side 归一（B/BUY、S/SELL、其余=OTHER）与各小节方向拆分字段。"""
+
+    @staticmethod
+    def _rows() -> list[dict[str, Any]]:
+        pwp = {
+            "pwp_5": -10.0, "pwp_10": -11.0, "pwp_15": -12.0,
+            "pwp_20": -13.0, "pwp_25": -14.0,
+        }
+        base = {
+            "Exchange": "US", "Currency": "USD", "Broker": "BR", "algo": "VWAP",
+            "RouteShares": 100.0,
+        }
+        return [
+            {**base, **pwp, "OrderId": "B1", "Side": "B", "fill": 100.0,
+             "p_avg": 10.0, "RouteShares": 100.0, "pnl_vwap": -2.0, "par_rate": 0.1,
+             "arrival_cost_bps": -4.0, "wagner_is_bps": -2.0, "RPM": 1.0,
+             "temp_impact_5min_bps": 1.0, "perm_impact_bps": 2.0},
+            {**base, **pwp, "OrderId": "B2", "Side": "BUY", "fill": 200.0,
+             "p_avg": 10.0, "RouteShares": 200.0, "pnl_vwap": 0.0, "par_rate": 0.2,
+             "arrival_cost_bps": 0.0, "wagner_is_bps": 0.0, "RPM": 2.0,
+             "temp_impact_5min_bps": 3.0, "perm_impact_bps": 4.0,
+             "pwp_5": -12.0},
+            {**base, **pwp, "OrderId": "S1", "Side": "S", "fill": 300.0,
+             "p_avg": 10.0, "RouteShares": 300.0, "pnl_vwap": 4.0, "par_rate": 0.3,
+             "arrival_cost_bps": 2.0, "wagner_is_bps": 1.0, "RPM": 0.5,
+             "temp_impact_5min_bps": 5.0, "perm_impact_bps": 6.0,
+             "pwp_5": -14.0},
+            {**base, **pwp, "OrderId": "S2", "Side": "SELL", "fill": 100.0,
+             "p_avg": 10.0, "RouteShares": 100.0, "pnl_vwap": 2.0, "par_rate": 0.4,
+             "arrival_cost_bps": 1.0, "wagner_is_bps": 0.5, "RPM": 0.5,
+             "temp_impact_5min_bps": 7.0, "perm_impact_bps": 8.0,
+             "pwp_5": -13.0},
+            {**base, **pwp, "OrderId": "X1", "Side": None, "fill": 100.0,
+             "p_avg": 10.0, "RouteShares": 100.0, "pnl_vwap": 6.0, "par_rate": 0.5,
+             "arrival_cost_bps": 3.0, "wagner_is_bps": 1.5, "RPM": 0.2,
+             "temp_impact_5min_bps": 9.0, "perm_impact_bps": 10.0},
+        ]
+
+    def test_side_summary_aliases_and_weights(self, tca_mgr_factory):
+        mgr = tca_mgr_factory(self._rows(), with_fx=True)
+        report = TcaReportAggregator(mgr).build_report(
+            "20260803", "20260803", min_fill_count=0, min_notional_usd=0.0,
+        )
+        summary = report["side_summary"]
+
+        # B 与 BUY 同桶；S 与 SELL 同桶；NULL 入其他
+        assert summary["buy"]["route_count"] == 2
+        assert summary["sell"]["route_count"] == 2
+        assert summary["other"]["route_count"] == 1
+        assert summary["total"]["route_count"] == 5
+        assert summary["buy"]["notional"] == pytest.approx(3000.0)
+        assert summary["sell"]["notional"] == pytest.approx(4000.0)
+        assert summary["other"]["notional"] == pytest.approx(1000.0)
+        assert summary["total"]["notional_usd"] == pytest.approx(8000.0)
+        assert summary["buy"]["weighted_pnl_vwap"] == pytest.approx(-2.0 / 3.0)
+        assert summary["sell"]["weighted_pnl_vwap"] == pytest.approx(3.5)
+        assert summary["buy"]["avg_par_rate"] == pytest.approx(0.5 / 3.0)
+        assert summary["sell"]["avg_par_rate"] == pytest.approx(0.325)
+        assert summary["buy"]["avg_fill"] == pytest.approx(1.0)
+        assert summary["total"]["avg_fill"] == pytest.approx(1.0)
+        # 异常数按方向归桶，三桶之和等于全量异常路由数
+        assert summary["total"]["anomaly_count"] == report["anomaly"]["count"]
+        assert (
+            summary["buy"]["anomaly_count"]
+            + summary["sell"]["anomaly_count"]
+            + summary["other"]["anomaly_count"]
+        ) == report["anomaly"]["count"]
+
+    def test_side_fields_flow_to_each_section(self, tca_mgr_factory):
+        mgr = tca_mgr_factory(self._rows(), with_fx=True)
+        report = TcaReportAggregator(mgr).build_report(
+            "20260803", "20260803", min_fill_count=0, min_notional_usd=0.0,
+        )
+
+        market = report["market_notional_ranking"][0]
+        assert market["buy_notional_usd"] == pytest.approx(3000.0)
+        assert market["sell_notional_usd"] == pytest.approx(4000.0)
+        assert market["other_notional_usd"] == pytest.approx(1000.0)
+
+        trend = report["market_notional_trend"][0]
+        assert trend["buy_notional_usd"] == pytest.approx(3000.0)
+        assert trend["sell_notional_usd"] == pytest.approx(4000.0)
+        assert trend["other_notional_usd"] == pytest.approx(1000.0)
+
+        day = report["daily_series"][0]
+        assert day["weighted_pnl_vwap_buy"] == pytest.approx(-2.0 / 3.0)
+        assert day["weighted_pnl_vwap_sell"] == pytest.approx(3.5)
+        assert day["avg_par_rate_buy"] == pytest.approx(0.5 / 3.0)
+        assert day["avg_par_rate_sell"] == pytest.approx(0.325)
+
+        # 排行按方向拆分加权 pnl_vwap（组内加权，不平均两侧均值）
+        broker = report["rankings"]["by_broker"][0]
+        assert broker["weighted_pnl_vwap_buy"] == pytest.approx(-2.0 / 3.0)
+        assert broker["weighted_pnl_vwap_sell"] == pytest.approx(3.5)
+
+        buckets = report["pnl_vwap_histogram"]["buckets"]
+        assert sum(b["buy_count"] for b in buckets) == 2
+        assert sum(b["sell_count"] for b in buckets) == 2
+        assert sum(b["other_count"] for b in buckets) == 1
+
+        pwp = {p["rate"]: p for p in report["pwp_curve"]}
+        assert pwp[5]["avg_pwp_buy"] == pytest.approx(
+            (-10.0 * 1000.0 - 12.0 * 2000.0) / 3000.0,
+        )
+        assert pwp[5]["avg_pwp_sell"] == pytest.approx(
+            (-14.0 * 3000.0 - 13.0 * 1000.0) / 4000.0,
+        )
+
+        impact = report["impact_breakdown"]
+        assert impact["temp_impact_5min_bps"] == pytest.approx(4.75)
+        assert impact["sides"]["buy"]["temp_impact_5min_bps"] == pytest.approx(7.0 / 3.0)
+        assert impact["sides"]["sell"]["temp_impact_5min_bps"] == pytest.approx(5.5)
+        assert impact["sides"]["buy"]["perm_impact_bps"] == pytest.approx(10.0 / 3.0)

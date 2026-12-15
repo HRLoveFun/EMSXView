@@ -94,6 +94,11 @@ interface TcaDailySeriesPoint {
   route_count: number;
   weighted_pnl_vwap: number | null;
   avg_par_rate: number | null;
+  /** 按方向拆分的加权走势（B/BUY=买，S/SELL=卖；旧 payload 无此字段） */
+  weighted_pnl_vwap_buy?: number | null;
+  weighted_pnl_vwap_sell?: number | null;
+  avg_par_rate_buy?: number | null;
+  avg_par_rate_sell?: number | null;
 }
 
 export interface TcaRankingRow {
@@ -103,12 +108,19 @@ export interface TcaRankingRow {
   n_used?: number;
   weighted_pnl_vwap: number | null;
   avg_par_rate: number | null;
+  /** 买卖方向拆分加权 pnl_vwap（旧 payload 无此字段） */
+  weighted_pnl_vwap_buy?: number | null;
+  weighted_pnl_vwap_sell?: number | null;
 }
 
 interface TcaHistogramBucket {
   lower: number;
   upper: number;
   count: number;
+  /** 按方向拆分的桶内路由数（旧 payload 无此字段） */
+  buy_count?: number;
+  sell_count?: number;
+  other_count?: number;
 }
 
 /** pnl_vwap 分布（附样本量披露：分布仅覆盖 pnl_vwap 非 NULL 的路由） */
@@ -121,6 +133,32 @@ interface TcaPnlHistogram {
 interface TcaPwpPoint {
   rate: number;
   avg_pwp: number | null;
+  /** 按方向拆分的加权 PWP（旧 payload 无此字段） */
+  avg_pwp_buy?: number | null;
+  avg_pwp_sell?: number | null;
+}
+
+/** 报告层方向桶聚合块（side_summary.* / KPI 对照卡共用） */
+export interface TcaReportSideBlock {
+  route_count: number;
+  order_count: number;
+  notional: number;
+  notional_usd: number | null;
+  weighted_pnl_vwap: number | null;
+  avg_par_rate: number | null;
+  avg_rpm: number | null;
+  arrival_cost_bps: number | null;
+  wagner_is_bps: number | null;
+  avg_fill: number | null;
+  anomaly_count: number;
+}
+
+/** 买卖方向拆分汇总（买 / 卖 / 其他 / 合计） */
+export interface TcaReportSideSummary {
+  buy: TcaReportSideBlock;
+  sell: TcaReportSideBlock;
+  other: TcaReportSideBlock;
+  total: TcaReportSideBlock;
 }
 
 interface TcaReportSummaryFilters {
@@ -201,12 +239,22 @@ export interface TcaReportExtraKpis {
 }
 
 /** 市场冲击分解（B2-2）：暂时冲击 5/10/30min + 永久冲击 + 收盘价成本 */
+export interface TcaImpactSideBreakdown {
+  temp_impact_5min_bps: number | null;
+  temp_impact_10min_bps: number | null;
+  temp_impact_30min_bps: number | null;
+  perm_impact_bps: number | null;
+  close_cost_bps: number | null;
+}
+
 export interface TcaImpactBreakdown {
   temp_impact_5min_bps: number | null;
   temp_impact_10min_bps: number | null;
   temp_impact_30min_bps: number | null;
   perm_impact_bps: number | null;
   close_cost_bps: number | null;
+  /** 按买卖方向拆分的冲击加权均值（旧 payload 无此字段） */
+  sides?: { buy: TcaImpactSideBreakdown; sell: TcaImpactSideBreakdown } | null;
   /** 因恢复窗口越界使用次日收盘价的路由数与占比 */
   recovery_truncated_count?: number | null;
   recovery_truncated_share?: number | null;
@@ -280,6 +328,12 @@ export interface TcaMarketNotionalRankRow {
   order_count: number;
   notional: number | null;
   notional_usd: number | null;
+  /** 按买卖方向拆分成交金额（本币 / USD；旧 payload 无此字段） */
+  buy_notional?: number | null;
+  sell_notional?: number | null;
+  buy_notional_usd?: number | null;
+  sell_notional_usd?: number | null;
+  other_notional_usd?: number | null;
 }
 
 /** 008: 按市场成交金额（美元）每日趋势点 */
@@ -288,6 +342,10 @@ interface TcaMarketNotionalTrendPoint {
   exchange: string;
   name: string;
   notional_usd: number | null;
+  /** 按方向拆分的期间成交金额（旧 payload 无此字段） */
+  buy_notional_usd?: number | null;
+  sell_notional_usd?: number | null;
+  other_notional_usd?: number | null;
 }
 
 /** 多选筛选选项（007：distinct 值列表，供多选下拉使用） */
@@ -308,6 +366,7 @@ export interface TcaReportSummary {
   market_notional_ranking: TcaMarketNotionalRankRow[];
   market_notional_trend: TcaMarketNotionalTrendPoint[];
   kpi: TcaReportKpi | null;
+  side_summary?: TcaReportSideSummary | null;
   extra_kpis: TcaReportExtraKpis | null;
   impact_breakdown: TcaImpactBreakdown | null;
   /** 加权 KPI 的样本量与权重覆盖率（避免把覆盖子集均值读作全量水位） */
