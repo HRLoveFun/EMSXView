@@ -12,6 +12,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from mv_test_client import make_test_client
+
 # conftest 已设置 sys.path；import 顺序与 main.py 保持一致
 import config  # noqa: F401
 from routers import pretrade
@@ -117,7 +119,7 @@ def _fake_model():
 def _client() -> TestClient:
     app = FastAPI()
     app.include_router(pretrade.router)
-    return TestClient(app)
+    return make_test_client(app)
 
 
 class TestAssemble:

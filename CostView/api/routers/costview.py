@@ -613,24 +613,38 @@ async def pin_broker_strategy_recommendation(request: PinRecommendationRequest):
     GET /api/broker-recommendations. Keeping the publish endpoint here keeps
     write-ownership with the analytics domain.
     """
-    from platform_data import get_shared_handoff_exchange
+    from fastapi.responses import JSONResponse
+    from platform_data import get_shared_handoff_exchange, is_handoff_redis_unavailable
     from platform_data.contracts import CostToExecutionHandoffRequest
 
-    rec = get_shared_handoff_exchange().publish_cost_to_execution(
-        CostToExecutionHandoffRequest(
-            cohort=request.cohort,
-            asset_class=request.asset_class,
-            broker=request.broker,
-            strategy=request.strategy,
-            urgency=request.urgency,
-            sample_size=request.sample_size,
-            arrival_bps=request.arrival_bps,
-            implementation_bps=request.implementation_bps,
-            severity=request.severity,
-            rationale=request.rationale,
-            source_report_trace_id=request.source_report_trace_id,
+    try:
+        rec = get_shared_handoff_exchange().publish_cost_to_execution(
+            CostToExecutionHandoffRequest(
+                cohort=request.cohort,
+                asset_class=request.asset_class,
+                broker=request.broker,
+                strategy=request.strategy,
+                urgency=request.urgency,
+                sample_size=request.sample_size,
+                arrival_bps=request.arrival_bps,
+                implementation_bps=request.implementation_bps,
+                severity=request.severity,
+                rationale=request.rationale,
+                source_report_trace_id=request.source_report_trace_id,
+            )
         )
-    )
+    except Exception as exc:  # noqa: BLE001 - 仅 Redis 不可用转 503
+        if is_handoff_redis_unavailable(exc):
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "success": False,
+                    "data": None,
+                    "error": "handoff_redis_unavailable",
+                    "message": "handoff Redis unavailable",
+                },
+            )
+        raise
     return PinRecommendationResponse(
         success=True,
         data={
@@ -657,9 +671,23 @@ async def pin_broker_strategy_recommendation(request: PinRecommendationRequest):
 )
 async def get_post_trade_handoff(order_id: str):
     """Peek the ExecutionView → CostView post-trade handoff for a given order."""
-    from platform_data import get_shared_handoff_exchange
+    from fastapi.responses import JSONResponse
+    from platform_data import get_shared_handoff_exchange, is_handoff_redis_unavailable
 
-    handoff = get_shared_handoff_exchange().get_execution_to_cost(order_id)
+    try:
+        handoff = get_shared_handoff_exchange().get_execution_to_cost(order_id)
+    except Exception as exc:  # noqa: BLE001 - 仅 Redis 不可用转 503
+        if is_handoff_redis_unavailable(exc):
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "success": False,
+                    "data": None,
+                    "error": "handoff_redis_unavailable",
+                    "message": "handoff Redis unavailable",
+                },
+            )
+        raise
     if handoff is None:
         return PinRecommendationResponse(
             success=True,
@@ -712,7 +740,7 @@ def _intraday_freshness() -> dict:
     server_today = date.today().strftime("%Y%m%d")
     trade_date = server_today
     try:
-        manifest = IntradayStoreReader(server_today).load_manifest()
+        manifest = IntradayStoreReader(server_today).load_latest_manifest()
         if manifest is not None and manifest.trade_date:
             trade_date = manifest.trade_date
         reader = IntradayStoreReader(trade_date)

@@ -12,10 +12,13 @@ Keys:
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
+from platform_data.adapters.handoff import _bounded_strategy_params
 from platform_data.contracts.handoff_contracts import (
+    HANDOFF_MAX_EXECUTION_TO_COST,
     SOURCE_MODULE_MATURITY,
     BrokerStrategyRecommendation,
     CostToExecutionHandoffRequest,
@@ -58,15 +61,61 @@ class RedisHandoffExchangeAdapter:
     _KEY_CV_TO_EV = "emsxview:handoff:cv-to-ev"
 
     _MAX_CV_TO_EV = 200
+    _MAX_EV_TO_CV = HANDOFF_MAX_EXECUTION_TO_COST
 
     # 条目过期时间（秒）— 与内存后端 _HANDOFF_TTL (7 天) 对齐。
     # 此前 Redis 后端三条通道均无 TTL，条目永久存活，消费方可能读到
     # 过期结论而无任何新鲜度信号（跨模块一致性缺陷）。
     _TTL_SECONDS = 7 * 24 * 3600
 
+    # newest-wins 原子写脚本：比较 existing.metadata.generated_at 与 incoming 时间戳，
+    # 仅当 incoming >= existing（相等覆盖，与内存后端一致）时写入。坏 JSON / 缺字段
+    # 一律视为可覆盖；返回值 {1, payload} 写入成功 / {0, existing} 保留旧值。
+    _LUA_SET_IF_NEWER = """
+local existing = redis.call('GET', KEYS[1])
+if existing then
+  local ok, decoded = pcall(cjson.decode, existing)
+  if ok and type(decoded) == 'table' then
+    local meta = decoded['metadata']
+    if type(meta) == 'table' then
+      local ts = meta['generated_at']
+      if type(ts) == 'string' and ts > ARGV[2] then
+        return {0, existing}
+      end
+    end
+  end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
+return {1, ARGV[1]}
+"""
+
+    _LUA_HSET_IF_NEWER = """
+local existing = redis.call('HGET', KEYS[1], ARGV[1])
+if existing then
+  local ok, decoded = pcall(cjson.decode, existing)
+  if ok and type(decoded) == 'table' then
+    local meta = decoded['metadata']
+    if type(meta) == 'table' then
+      local ts = meta['generated_at']
+      if type(ts) == 'string' and ts > ARGV[3] then
+        return {0, existing}
+      end
+    end
+  end
+end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[4]))
+return {1, ARGV[2]}
+"""
+
     def __init__(self, redis_url: str = "redis://localhost:6379/0") -> None:
         import redis
-        self._redis = redis.from_url(redis_url, decode_responses=False)
+        self._redis = redis.from_url(
+            redis_url,
+            decode_responses=False,
+            socket_connect_timeout=5,
+            socket_timeout=5,
+        )
 
     def describe(self) -> dict[str, str]:
         return {
@@ -93,6 +142,22 @@ class RedisHandoffExchangeAdapter:
         data = json.loads(raw.decode('utf-8'))
         return self._rebuild_handoff(data)
 
+    def _safe_deserialize_handoff(self, raw: Any) -> ExecutionCandidateHandoff | None:
+        try:
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8")
+            return self._deserialize_handoff(raw)
+        except Exception:  # noqa: BLE001 - 坏旧值视为可覆盖
+            return None
+
+    def _safe_deserialize_post_trade(self, raw: Any) -> ExecutionPostTradeHandoff | None:
+        try:
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8")
+            return self._deserialize_post_trade(raw)
+        except Exception:  # noqa: BLE001 - 坏旧值视为可覆盖
+            return None
+
     def _rebuild_handoff(self, data: dict[str, Any]) -> ExecutionCandidateHandoff:
         """Rebuild an ExecutionCandidateHandoff from serialized JSON, mapping
         persisted keys back to the canonical MarketCandidatePayload dataclass fields.
@@ -102,7 +167,7 @@ class RedisHandoffExchangeAdapter:
         """
         meta = HandoffMetadata(**data["metadata"])
         cp_data = data["candidate_payload"]
-        filters_data = cp_data.get("filters", {})
+        filters_data = cp_data.get("filters") or {}
         filters = MarketSnapshotFilters(
             min_adv_20d=filters_data.get("min_adv_20d"),
             min_total_volume=filters_data.get("min_total_volume"),
@@ -111,7 +176,7 @@ class RedisHandoffExchangeAdapter:
             liquidity_alert=filters_data.get("liquidity_alert", "all"),
             volatility_alert=filters_data.get("volatility_alert", "all"),
         )
-        sort_data = cp_data.get("sort", {})
+        sort_data = cp_data.get("sort") or {}
         sort_spec = MarketSnapshotSort(
             field=sort_data.get("field", "total_volume"),
             direction=sort_data.get("direction", "desc"),
@@ -127,6 +192,7 @@ class RedisHandoffExchangeAdapter:
             row_count=cp_data.get("row_count", 0),
             candidates=[MarketCandidateRow(**r) for r in cp_data.get("candidates", [])],
         )
+        pretrade_items = data.get("pretrade_items")
         return ExecutionCandidateHandoff(
             metadata=meta,
             trade_date=data.get("trade_date"),
@@ -134,6 +200,10 @@ class RedisHandoffExchangeAdapter:
             pool_label=data.get("pool_label"),
             candidate_payload=cp,
             execution_hint=data.get("execution_hint", {}),
+            schema_version=str(data.get("schema_version") or ""),
+            pretrade_items=(
+                tuple(pretrade_items) if pretrade_items is not None else None
+            ),
         )
 
     def _deserialize_post_trade(self, raw: bytes | None) -> ExecutionPostTradeHandoff | None:
@@ -152,6 +222,7 @@ class RedisHandoffExchangeAdapter:
             urgency=data.get("urgency"),
             route_ids=data.get("route_ids", []),
             strategy_params=data.get("strategy_params"),
+            candidate_trace_id=data.get("candidate_trace_id"),
         )
 
     def _deserialize_recommendation(self, data: dict[str, Any]) -> BrokerStrategyRecommendation:
@@ -194,6 +265,8 @@ class RedisHandoffExchangeAdapter:
         *,
         execution_hint: dict[str, Any] | None = None,
         origin_trace_id: str | None = None,
+        schema_version: str = "",
+        pretrade_items: tuple[dict[str, Any], ...] | None = None,
     ) -> ExecutionCandidateHandoff:
         metadata = HandoffMetadata(
             contract_version=self._MARKET_CONTRACT_VERSION,
@@ -211,26 +284,30 @@ class RedisHandoffExchangeAdapter:
             pool_label=candidate_payload.pool_label,
             candidate_payload=candidate_payload,
             execution_hint=dict(execution_hint or {}),
+            schema_version=str(schema_version or ""),
+            pretrade_items=tuple(pretrade_items) if pretrade_items is not None else None,
         )
-        # newest-wins 守卫（与内存后端对齐）：乱序发布保留较新条目。
-        # get+set 非原子（无 WATCH/Lua），极端并发下守卫可被穿透，
-        # 属尽力防护——语义仍优于 blind last-write-wins。
-        current = self.get_market_to_execution()
-        if (
-            current is not None
-            and current.metadata.generated_at > handoff.metadata.generated_at
-        ):
-            _log.warning(
-                "handoff: 乱序发布检测 — 保留较新的 Market→Execution 条目 "
-                "(existing=%s incoming=%s)",
-                current.metadata.generated_at, handoff.metadata.generated_at,
-            )
-            return current
-        # pipeline 原子写入 + TTL，防止进程在 set 与 expire 之间崩溃留下永久条目
-        pipe = self._redis.pipeline()
-        pipe.set(self._KEY_MV_TO_EV, self._serialize(handoff))
-        pipe.expire(self._KEY_MV_TO_EV, self._TTL_SECONDS)
-        pipe.execute()
+        # newest-wins 守卫（与内存后端对齐）：Lua 原子比较并写入，避免并发
+        # 发布时的 get+set 竞态穿透。
+        payload = self._serialize(handoff)
+        result = self._redis.eval(
+            self._LUA_SET_IF_NEWER,
+            1,
+            self._KEY_MV_TO_EV,
+            payload,
+            handoff.metadata.generated_at,
+            self._TTL_SECONDS,
+        )
+        written, returned = result[0], result[1]
+        if not written:
+            kept = self._safe_deserialize_handoff(returned)
+            if kept is not None:
+                _log.warning(
+                    "handoff: 乱序发布检测 — 保留较新的 Market→Execution 条目 "
+                    "(existing=%s incoming=%s)",
+                    kept.metadata.generated_at, handoff.metadata.generated_at,
+                )
+                return kept
         return handoff
 
     def get_market_to_execution(self) -> ExecutionCandidateHandoff | None:
@@ -264,29 +341,77 @@ class RedisHandoffExchangeAdapter:
             asset_class=request.asset_class,
             urgency=request.urgency,
             route_ids=list(request.route_ids),
-            strategy_params=request.strategy_params,
+            strategy_params=_bounded_strategy_params(request.strategy_params),
             candidate_trace_id=request.candidate_trace_id,
         )
-        # newest-wins 守卫：同一订单的乱序发布保留较新条目（尽力防护，非原子）
-        existing = self.get_execution_to_cost(order_id)
-        if (
-            existing is not None
-            and existing.metadata.generated_at > handoff.metadata.generated_at
-        ):
-            _log.warning(
-                "handoff: 乱序发布检测 — 保留 order %s 较新的 Execution→Cost 条目 "
-                "(existing=%s incoming=%s)",
-                order_id,
-                existing.metadata.generated_at, handoff.metadata.generated_at,
-            )
-            return existing
-        # Hash 级 TTL：每次 publish 刷新整个 Hash 的过期时间（条目活跃即续期，
-        # 停止写入 7 天后整体过期，避免陈旧 order→post-trade 映射被无限期消费）
-        pipe = self._redis.pipeline()
-        pipe.hset(self._KEY_EV_TO_CV, order_id, self._serialize(handoff))
-        pipe.expire(self._KEY_EV_TO_CV, self._TTL_SECONDS)
-        pipe.execute()
+        # newest-wins 守卫（Lua 原子比较并写入）；Hash 级 TTL 同脚本内刷新。
+        payload = self._serialize(handoff)
+        result = self._redis.eval(
+            self._LUA_HSET_IF_NEWER,
+            1,
+            self._KEY_EV_TO_CV,
+            order_id,
+            payload,
+            handoff.metadata.generated_at,
+            self._TTL_SECONDS,
+        )
+        written, returned = result[0], result[1]
+        if not written:
+            kept = self._safe_deserialize_post_trade(returned)
+            if kept is not None:
+                _log.warning(
+                    "handoff: 乱序发布检测 — 保留 order %s 较新的 Execution→Cost 条目 "
+                    "(existing=%s incoming=%s)",
+                    order_id,
+                    kept.metadata.generated_at, handoff.metadata.generated_at,
+                )
+                return kept
+        else:
+            try:
+                self._trim_execution_to_cost()
+            except Exception as exc:  # noqa: BLE001 - 裁剪失败只告警，不撤销已写入条目
+                _log.warning("handoff: Redis ev→cv 容量裁剪失败: %s", exc)
+            return handoff
         return handoff
+
+    def _trim_execution_to_cost(self) -> None:
+        """hash 超过 HANDOFF_MAX_EXECUTION_TO_COST 时按 generated_at 淘汰最旧条目。"""
+        key = self._KEY_EV_TO_CV
+        size = int(self._redis.hlen(key) or 0)
+        if size <= self._MAX_EV_TO_CV:
+            return
+        raw = self._redis.hgetall(key) or {}
+        entries: list[tuple[str, str]] = []
+        for field, value in raw.items():
+            order_key = field.decode("utf-8") if isinstance(field, bytes) else str(field)
+            generated = ""
+            try:
+                text = value.decode("utf-8") if isinstance(value, bytes) else str(value)
+                data = json.loads(text)
+                generated = str((data.get("metadata") or {}).get("generated_at") or "")
+            except Exception:  # noqa: BLE001 - 坏条目按最旧优先清理
+                generated = ""
+            entries.append((generated, order_key))
+        entries.sort(key=lambda item: (item[0], item[1]))
+        excess = size - self._MAX_EV_TO_CV
+        for _, order_key in entries[:excess]:
+            self._redis.hdel(key, order_key)
+            _log.warning(
+                "handoff: Redis Execution→Cost 映射达上限 %d, 淘汰最旧条目 %s",
+                self._MAX_EV_TO_CV, order_key,
+            )
+
+    def list_execution_to_cost(self, limit: int = 50) -> list[ExecutionPostTradeHandoff]:
+        raw = self._redis.hgetall(self._KEY_EV_TO_CV) or {}
+        items: list[ExecutionPostTradeHandoff] = []
+        for value in raw.values():
+            restored = self._deserialize_post_trade(
+                value if isinstance(value, bytes) else str(value).encode("utf-8")
+            )
+            if restored is not None:
+                items.append(restored)
+        items.sort(key=lambda h: h.metadata.generated_at, reverse=True)
+        return items[:limit]
 
     def get_execution_to_cost(self, order_id: str) -> ExecutionPostTradeHandoff | None:
         raw = self._redis.hget(self._KEY_EV_TO_CV, order_id)
@@ -335,7 +460,8 @@ class RedisHandoffExchangeAdapter:
         broker: str | None = None,
         limit: int = 20,
     ) -> list[BrokerStrategyRecommendation]:
-        raw_items = self._redis.lrange(self._KEY_CV_TO_EV, -limit * 10, -1)
+        # 列表由 ltrim 限制在 200 条内；全量扫描避免过滤后不足 limit。
+        raw_items = self._redis.lrange(self._KEY_CV_TO_EV, 0, -1)
         import json
         items: list[BrokerStrategyRecommendation] = []
         for raw in raw_items:

@@ -75,11 +75,27 @@ class SecurityNamesService:
                     self._fetch(missing)
                 except Exception:  # noqa: BLE001 - 终端不可用不应打挂面板
                     logger.warning("security names fetch failed", exc_info=True)
+                    self._reset_session_locked()
             names = {ticker: self._cache[ticker] for ticker in wanted if ticker in self._cache}
             unresolved = [ticker for ticker in wanted if ticker not in self._cache]
         return names, unresolved
 
     # ── 内部 ────────────────────────────────────────────────────────────
+
+    def _reset_session_locked(self) -> None:
+        """清空并停止当前会话（调用方必须已持有 self._lock）。"""
+        session = self._session
+        self._session = None
+        if session is not None:
+            try:
+                session.stop()
+            except Exception:  # noqa: BLE001 - 清理失败不影响后续重建
+                pass
+
+    def _reset_session(self) -> None:
+        """公开的会话重置入口（自持锁）。"""
+        with self._lock:
+            self._reset_session_locked()
 
     def _ensure_session(self):
         if self._session is not None:
@@ -90,7 +106,10 @@ class SecurityNamesService:
         options.setAutoRestartOnDisconnection(True)
         session = blpapi.Session(options)
         if not session.start() or not session.openService("//blp/refdata"):
-            session.stop()
+            try:
+                session.stop()
+            except Exception:  # noqa: BLE001
+                pass
             raise RuntimeError("blpapi refdata 会话不可用")
         self._session = session
         return session
@@ -118,3 +137,4 @@ class SecurityNamesService:
                 if event.eventType() == blpapi.Event.RESPONSE:
                     return
         logger.warning("security names timeout for %d tickers (field=%s)", len(chunk), FIELD)
+        raise TimeoutError(f"security names timeout for {len(chunk)} tickers")

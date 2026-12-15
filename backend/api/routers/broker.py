@@ -12,7 +12,7 @@ from schemas import (
     ApiResponse, BrokerAlgorithmConfig, StrategyConfig, StrategyParameter,
 )
 from deps import verify_token, require_permission, audit_log, get_bloomberg_service, get_broker_storage_service
-from platform_data import get_shared_handoff_exchange
+from platform_data import get_shared_handoff_exchange, is_handoff_redis_unavailable
 from platform_data.contracts import broker_param_fields_payload
 
 logger = logging.getLogger("main")
@@ -235,11 +235,25 @@ async def get_broker_recommendations(
     reads them here when composing a new order/route so trader decisions stay
     backed by post-trade evidence instead of gut feel.
     """
-    recs = get_shared_handoff_exchange().list_cost_to_execution(
-        asset_class=assetClass,
-        broker=broker,
-        limit=max(1, min(limit, 100)),
-    )
+    try:
+        recs = get_shared_handoff_exchange().list_cost_to_execution(
+            asset_class=assetClass,
+            broker=broker,
+            limit=max(1, min(limit, 100)),
+        )
+    except Exception as exc:  # noqa: BLE001 - 仅 Redis 不可用转 503
+        if is_handoff_redis_unavailable(exc):
+            from fastapi.responses import JSONResponse
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "success": False,
+                    "data": None,
+                    "error": "handoff_redis_unavailable",
+                    "message": "handoff Redis unavailable",
+                },
+            )
+        raise
     serialized = [
         {
             "metadata": {

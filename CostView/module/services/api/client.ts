@@ -9,6 +9,9 @@ export interface ExportHtmlThresholdPayload {
 }
 
 export const API_BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
+import { fetchWithTimeout } from '@shared/services/http-client';
+export { fetchWithTimeout } from '@shared/services/http-client';
+
 const TOKEN_KEY = 'emsx_token';
 
 // 010-extract-pipeline: 数据更新维护已迁独立项目 EMSXDataPipeline Runner。
@@ -79,7 +82,7 @@ export function buildMonitoringUrl(path: string, query: MonitoringQuery, extra?:
 
 /** GET JSON 并解包 {success, data, message} 响应 */
 export async function fetchMonitoringJson<T>(url: string): Promise<T> {
-  const response = await fetch(url, { headers: getAuthHeaders() });
+  const response = await fetchWithTimeout(url, { headers: getAuthHeaders(), timeoutMs: 600_000 });
   if (!response.ok) {
     throw new Error(await readError(response));
   }

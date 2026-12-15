@@ -13,17 +13,28 @@ interface RouteStreamStore {
   snapshot(): Route[];
   /** Replace all routes (used for initial REST snapshot). */
   reset(routes: Route[]): void;
+  /** Clear per-entity cursor dedupe state (e.g. after backend cursor epoch reset). */
+  resetCursors(): void;
+  /** Seed only entities not already present (keeps streaming state). */
+  seed(routes: Route[]): void;
   /** Number of tracked routes. */
   readonly size: number;
 }
 
 export function createRouteStreamStore(): RouteStreamStore {
   const map = new Map<string, Route>();
+  const lastCursor = new Map<string, number>();
 
   return {
     apply(event: DeltaEvent): boolean {
       const key = event.key;
+      const cursor = event.cursor;
+      const previous = lastCursor.get(key);
+      if (typeof cursor === 'number' && previous !== undefined && cursor <= previous) {
+        return false;
+      }
       if (event.type === 'delete') {
+        if (typeof cursor === 'number') lastCursor.set(key, cursor);
         return map.delete(key);
       }
       const existing = map.get(key);
@@ -33,6 +44,7 @@ export function createRouteStreamStore(): RouteStreamStore {
       } else {
         map.set(key, incoming);
       }
+      if (typeof cursor === 'number') lastCursor.set(key, cursor);
       return true;
     },
 
@@ -42,8 +54,19 @@ export function createRouteStreamStore(): RouteStreamStore {
 
     reset(routes: Route[]): void {
       map.clear();
+      lastCursor.clear();
       for (const r of routes) {
         map.set(r.id, r);
+      }
+    },
+
+    resetCursors(): void {
+      lastCursor.clear();
+    },
+
+    seed(routes: Route[]): void {
+      for (const r of routes) {
+        if (!map.has(r.id)) map.set(r.id, r);
       }
     },
 

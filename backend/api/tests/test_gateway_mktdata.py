@@ -174,6 +174,7 @@ def test_feed_freezes_and_marks_stale_after_threshold() -> None:
     now[0] = 60.0
     assert feed.is_stale is True
 
+    feed._chunk_count = 1
     feed._connected_chunks.add(0)
     assert feed.is_stale is False, "连接存活时不应标记陈旧"
 

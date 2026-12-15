@@ -41,8 +41,10 @@ from typing import Any, Awaitable, Callable, Iterable, Optional
 from platform_data.contracts.gateway_contracts import HEARTBEAT_SECONDS
 from services.gateway_client import (
     GatewayClient,
+    GatewayContractMismatch,
     GatewayError,
     GatewayStreamTimeout,
+    GatewayUnavailable,
     StreamMessage,
 )
 
@@ -181,7 +183,7 @@ class GatewayMktdataFeed:
 
     @property
     def connected(self) -> bool:
-        return bool(self._connected_chunks)
+        return self._chunk_count > 0 and len(self._connected_chunks) >= self._chunk_count
 
     @property
     def dropped_tickers(self) -> frozenset[str]:
@@ -213,6 +215,8 @@ class GatewayMktdataFeed:
         if self._housekeeping is not None:
             housekeeping_task = asyncio.create_task(self._housekeeping_loop())
         try:
+            if not await self._check_contract():
+                return
             await self._supervise()
         finally:
             if housekeeping_task is not None:
@@ -220,6 +224,24 @@ class GatewayMktdataFeed:
                 await asyncio.gather(housekeeping_task, return_exceptions=True)
             await self._client.close()
             self._connected_chunks.clear()
+
+    async def _check_contract(self) -> bool:
+        """启动期契约校验：版本不一致拒绝启用；网关暂不可达则继续等 WS 退避重连。"""
+        ensure = getattr(self._client, "ensure_compatible", None)
+        if not callable(ensure):
+            return True
+        try:
+            await ensure()
+            return True
+        except GatewayContractMismatch as exc:
+            logger.error("Gateway contract mismatch, marketdata feed disabled: %s", exc)
+            return False
+        except GatewayUnavailable as exc:
+            logger.warning("Gateway not reachable during compatibility check: %s", exc)
+            return True
+        except GatewayError as exc:
+            logger.warning("Gateway compatibility check failed: %s", exc)
+            return True
 
     async def _supervise(self) -> None:
         """按需分块并监督每条连接；订阅集合变化时整体重开。
@@ -232,7 +254,8 @@ class GatewayMktdataFeed:
         current_key: Optional[tuple] = None
         try:
             while not self._stop.is_set():
-                tickers = _normalize(self._targets())
+                # set 迭代顺序不稳定，先排序再构造 key，避免标的集合未变却重开全部 WS。
+                tickers = sorted(_normalize(self._targets()))
                 fields = _normalize(self._fields())
                 chunks = _chunk(tickers, self._max_tickers_per_stream)
                 key = (tuple(tickers), tuple(fields))
@@ -325,14 +348,15 @@ class GatewayMktdataFeed:
             backoff = min(backoff * 2, self._backoff_max)
 
     async def _consume(self, stream: Any) -> None:
-        """消费一条连接上的帧；订阅集合变化由 supervisor 统一处理。"""
+        """消费一条连接上的帧；订阅集合变化由 supervisor 统一处理。
+
+        不在此处包 1s `wait_for`：那会每秒取消内层 GatewayStream 的
+        recv_timeout（心跳×3），使静默半开连接的 GatewayStreamTimeout 永不触发。
+        停止/集合变化由 supervisor 取消任务处理。
+        """
         while not self._stop.is_set():
             try:
-                message = await asyncio.wait_for(
-                    stream.__anext__(), timeout=self._poll_interval
-                )
-            except asyncio.TimeoutError:
-                continue
+                message = await stream.__anext__()
             except StopAsyncIteration:
                 return
             self._last_alive_at = self._clock()

@@ -13,17 +13,28 @@ interface OrderStreamStore {
   snapshot(): Order[];
   /** Replace all orders (used for initial REST snapshot). */
   reset(orders: Order[]): void;
+  /** Clear per-entity cursor dedupe state (e.g. after backend cursor epoch reset). */
+  resetCursors(): void;
+  /** Seed only entities not already present (keeps streaming state). */
+  seed(orders: Order[]): void;
   /** Number of tracked orders. */
   readonly size: number;
 }
 
 export function createOrderStreamStore(): OrderStreamStore {
   const map = new Map<string, Order>();
+  const lastCursor = new Map<string, number>();
 
   return {
     apply(event: DeltaEvent): boolean {
       const key = event.key;
+      const cursor = event.cursor;
+      const previous = lastCursor.get(key);
+      if (typeof cursor === 'number' && previous !== undefined && cursor <= previous) {
+        return false;
+      }
       if (event.type === 'delete') {
+        if (typeof cursor === 'number') lastCursor.set(key, cursor);
         return map.delete(key);
       }
       // snapshot or update — merge data into map
@@ -35,6 +46,7 @@ export function createOrderStreamStore(): OrderStreamStore {
       } else {
         map.set(key, incoming);
       }
+      if (typeof cursor === 'number') lastCursor.set(key, cursor);
       return true;
     },
 
@@ -44,8 +56,19 @@ export function createOrderStreamStore(): OrderStreamStore {
 
     reset(orders: Order[]): void {
       map.clear();
+      lastCursor.clear();
       for (const o of orders) {
         map.set(o.id, o);
+      }
+    },
+
+    resetCursors(): void {
+      lastCursor.clear();
+    },
+
+    seed(orders: Order[]): void {
+      for (const o of orders) {
+        if (!map.has(o.id)) map.set(o.id, o);
       }
     },
 

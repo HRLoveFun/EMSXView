@@ -59,10 +59,11 @@ class TestHandoffV2Contract:
         assert item.log_volume_z is None
 
     def test_v1_contract_unchanged(self):
-        """v1 载荷字段不变（扩展而非替换——旧消费方不破）。"""
+        """v1 字段仍为子集；v2 扩展字段带向后兼容默认值。"""
         names = {f.name for f in fields(ExecutionCandidateHandoff)}
-        assert names == {
+        assert {
             "metadata", "trade_date", "pool_id", "pool_label",
             "candidate_payload", "execution_hint",
-        }
+        } <= names
+        assert {"schema_version", "pretrade_items"} <= names
         assert HANDOFF_MAX_STRATEGY_PARAMS_BYTES == 64 * 1024

@@ -14,7 +14,7 @@ from pathlib import Path
 MV_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = MV_ROOT.parent
 
-for _path in (str(MV_ROOT), str(REPO_ROOT)):
+for _path in (str(MV_ROOT), str(REPO_ROOT), str(Path(__file__).resolve().parent)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 

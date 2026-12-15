@@ -17,6 +17,7 @@ import {
   brokerRecommendationSchema,
 } from '@shared/lib/api-schema';
 import { getToken } from './token-service';
+import { fetchWithTimeout } from './http-client';
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
 
@@ -82,6 +83,8 @@ export interface MarketToExecutionHandoff {
   pool_label: string | null;
   candidate_payload: CandidatePayload;
   execution_hint: Record<string, unknown>;
+  schema_version?: string;
+  pretrade_items?: Record<string, unknown>[] | null;
 }
 
 export interface BrokerRecommendation {
@@ -105,12 +108,13 @@ export interface PublishMarketCandidatesRequest {
   pool_id?: string;
   tickers?: string[];
   execution_hint?: Record<string, unknown>;
+  include_pretrade_items?: boolean;
 }
 
 export async function publishMarketCandidates(
   req: PublishMarketCandidatesRequest,
 ): Promise<MarketToExecutionHandoff> {
-  const response = await fetch(`${API_BASE_URL}/api/marketview/handoff/execution`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/marketview/handoff/execution`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(req),
@@ -121,7 +125,7 @@ export async function publishMarketCandidates(
 }
 
 export async function fetchActiveCandidateHandoff(): Promise<MarketToExecutionHandoff | null> {
-  const response = await fetch(`${API_BASE_URL}/api/executions/handoff/candidates`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/executions/handoff/candidates`, {
     method: 'GET',
     headers: authHeaders(),
   });
@@ -156,7 +160,7 @@ export async function publishPostTradeHandoff(req: PublishPostTradeRequest): Pro
       `strategy_params 超限: ${paramsBytes} bytes (max ${MAX_STRATEGY_PARAMS_BYTES})，请精简后再发布`,
     );
   }
-  const response = await fetch(`${API_BASE_URL}/api/executions/handoff/post-trade`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/executions/handoff/post-trade`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(req),
@@ -182,7 +186,7 @@ export interface PinRecommendationRequest {
 }
 
 export async function pinBrokerRecommendation(req: PinRecommendationRequest): Promise<unknown> {
-  const response = await fetch(`${API_BASE_URL}/api/tca/recommendations/pin`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/tca/recommendations/pin`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(req),
@@ -199,7 +203,7 @@ export async function fetchBrokerRecommendations(
   if (params.broker) q.set('broker', params.broker);
   if (params.limit != null) q.set('limit', String(params.limit));
   const suffix = q.toString() ? `?${q.toString()}` : '';
-  const response = await fetch(`${API_BASE_URL}/api/broker-recommendations${suffix}`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/broker-recommendations${suffix}`, {
     method: 'GET',
     headers: authHeaders(),
   });

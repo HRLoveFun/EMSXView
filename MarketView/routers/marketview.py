@@ -175,6 +175,7 @@ async def get_market_snapshot(
     volatility_alert: MarketAlertFilter = Query(default="all"),
     sort_by: MarketSortField = Query(default="total_volume"),
     sort_direction: MarketSortDirection = Query(default="desc"),
+    user: dict = Depends(require_token),
 ):
     try:
         snapshot = _get_market().get_market_snapshot(
@@ -372,6 +373,7 @@ async def get_intraday_features(
     ),
     trade_date: Optional[str] = Query(default=None, pattern=r"^\d{8}$"),
     bucket_minutes: int = Query(default=INTRADAY_DEFAULT_BUCKET_MINUTES),
+    user: dict = Depends(require_token),
 ):
     if bucket_minutes not in INTRADAY_BUCKET_OPTIONS:
         raise HTTPException(
@@ -429,6 +431,7 @@ class _HandoffMetadataResponse(BaseModel):
     generated_at: str
     trace_id: str
     origin_trace_id: Optional[str] = None
+    source_maturity: Optional[str] = None
 
 
 class MarketToExecutionHandoffPayload(BaseModel):
@@ -469,36 +472,25 @@ def _serialize_handoff_metadata(metadata) -> _HandoffMetadataResponse:
         generated_at=metadata.generated_at,
         trace_id=metadata.trace_id,
         origin_trace_id=metadata.origin_trace_id,
+        source_maturity=metadata.source_maturity,
     )
 
 
 def _serialize_market_handoff(handoff, *, include_pretrade_items: bool = False) -> MarketToExecutionHandoffPayload:
-    payload = MarketToExecutionHandoffPayload(
+    pretrade_items = getattr(handoff, "pretrade_items", None)
+    return MarketToExecutionHandoffPayload(
         metadata=_serialize_handoff_metadata(handoff.metadata),
         trade_date=handoff.trade_date,
         pool_id=handoff.pool_id,
         pool_label=handoff.pool_label,
         candidate_payload=_serialize_candidate_payload(handoff.candidate_payload),
         execution_hint=dict(handoff.execution_hint),
+        schema_version=str(getattr(handoff, "schema_version", "") or ""),
+        pretrade_items=(
+            [dict(item) for item in pretrade_items]
+            if pretrade_items is not None else None
+        ),
     )
-    if include_pretrade_items:
-        # 057 DL-14：装配四路产物为 v2 载荷（装配失败不阻断 v1 发布——
-        # handoff 主体是候选名单，pretrade_items 是增强）
-        from routers.pretrade import assemble_items
-        from platform_data.contracts import HANDOFF_SCHEMA_VERSION
-
-        try:
-            items = assemble_items()
-        except Exception:
-            logger.exception("pretrade items assembly failed; publishing v1 payload")
-            return payload
-        payload = payload.model_copy(
-            update={
-                "schema_version": HANDOFF_SCHEMA_VERSION,
-                "pretrade_items": [_serialize_pretrade_item(i) for i in items],
-            }
-        )
-    return payload
 
 
 def _serialize_pretrade_item(item) -> dict:
@@ -548,15 +540,49 @@ async def publish_execution_handoff(
             candidates=filtered_candidates,
         )
 
+    schema_version = ""
+    pretrade_items: tuple[dict, ...] | None = None
+    if request.include_pretrade_items:
+        # 057 DL-14：发布前装配一次并写入 handoff 本体，保证响应与 GET 读取一致；
+        # 装配失败不阻断 v1 发布（handoff 主体是候选名单，pretrade_items 是增强）。
+        try:
+            from platform_data.contracts import HANDOFF_SCHEMA_VERSION as _V2
+            from routers.pretrade import assemble_items
+
+            pretrade_items = tuple(_serialize_pretrade_item(i) for i in assemble_items())
+            schema_version = _V2
+        except Exception:
+            logger.exception("pretrade items assembly failed; publishing v1 payload")
+            schema_version = ""
+            pretrade_items = None
+
     from platform_data import get_shared_handoff_exchange
 
-    handoff = get_shared_handoff_exchange().publish_market_to_execution(
-        candidate_payload,
-        execution_hint=request.execution_hint,
-    )
+    try:
+        handoff = get_shared_handoff_exchange().publish_market_to_execution(
+            candidate_payload,
+            execution_hint=request.execution_hint,
+            schema_version=schema_version,
+            pretrade_items=pretrade_items,
+        )
+    except Exception as exc:  # noqa: BLE001 - 仅 Redis 类连接故障转 503，其余照常上抛
+        try:
+            from redis.exceptions import RedisError
+        except ImportError:  # pragma: no cover
+            RedisError = ConnectionError  # type: ignore[assignment,misc]
+        if isinstance(exc, (RedisError, ConnectionError, TimeoutError, OSError)):
+            logger.error("handoff publish unavailable: %s", exc)
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "handoff Redis unavailable：请启动 Redis，或设置 "
+                    "EMSXVIEW_HANDOFF_BACKEND=redis 并确保 Redis 可达（单进程开发可设 memory）"
+                ),
+            ) from exc
+        raise
     return MarketToExecutionHandoffEnvelope(
         success=True,
-        data=_serialize_market_handoff(handoff, include_pretrade_items=request.include_pretrade_items),
+        data=_serialize_market_handoff(handoff),
         message=(
             f"Published {candidate_payload.row_count} candidate(s) to ExecutionView "
             f"(trace_id={handoff.metadata.trace_id})"

@@ -10,7 +10,7 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { useModuleNavigation } from '@app/hooks/use-module-navigation';
 import { useStartupStatus } from '@shared/hooks/use-startup-status';
 import { createRealtimeClient, type RealtimeClient } from '@shared/services/realtime';
-import { tokenService, getToken } from '@shared/services/token-service';
+import { tokenService, getToken, TOKEN_KEY, TOKEN_CHANGED_EVENT } from '@shared/services/token-service';
 import { HandoffContractsProvider } from '@shared/hooks/use-handoff-contracts';
 import { importWithRetry } from '@shared/lib/dynamic-import';
 import { moduleRegistry } from '@shared/lib/module-registry';
@@ -73,6 +73,21 @@ export function AppShell() {
   // WS URL is discovered from the first registered module that declares a
   // realtimeWsPath (currently only ExecutionView). No more shell hardcode.
   const [streamConnected, setStreamConnected] = useState(false);
+
+  // token 续期/登出/浏览器其他标签页存储变更时递增，触发 WS 用最新 token 重建连接
+  const [tokenVersion, setTokenVersion] = useState(0);
+  useEffect(() => {
+    const onTokenChanged = () => setTokenVersion((v) => v + 1);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TOKEN_KEY) setTokenVersion((v) => v + 1);
+    };
+    window.addEventListener(TOKEN_CHANGED_EVENT, onTokenChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(TOKEN_CHANGED_EVENT, onTokenChanged);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const [streamEverConnected, setStreamEverConnected] = useState(false);
   const [realtimeClient, setRealtimeClient] = useState<RealtimeClient | null>(null);
 
@@ -83,11 +98,10 @@ export function AppShell() {
   }, []);
 
   useEffect(() => {
-    if (!realtimeWsPath) return; // No module declared a WS path — skip
+    if (!realtimeWsPath || !isAuthenticated) return; // No module declared a WS path — skip
 
-    // 防护 (H3): WS 握手附加认证 token (浏览器 WebSocket 无法携带自定义 header)
+    // 防护 (H3): WS 握手在 token 存在时附加认证 token；本地 BYPASS_AUTH 可无 token 连接
     const token = getToken();
-    if (!token) return; // 未登录不建立实时连接
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const envUrl = import.meta.env.VITE_API_URL;
@@ -109,10 +123,11 @@ export function AppShell() {
     } else {
       wsBase = `${proto}//${window.location.host}`;
     }
-    const wsUrl = `${wsBase}${realtimeWsPath}?token=${encodeURIComponent(token)}`;
+    const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : '';
+    const wsUrl = `${wsBase}${realtimeWsPath}${tokenQuery}`;
     const client = createRealtimeClient({ url: wsUrl });
 
-    client.onStatus((s) => {
+    const unsubscribeStatus = client.onStatus((s) => {
       // 在回调（非渲染期）中同步 client 到 state，避免渲染期访问 ref
       setRealtimeClient(client);
       const isConnected = s === 'connected';
@@ -133,10 +148,12 @@ export function AppShell() {
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
+      unsubscribeStatus();
       client.disconnect();
       setRealtimeClient(null);
+      setStreamConnected(false);
     };
-  }, [addToast, realtimeWsPath]);
+  }, [addToast, isAuthenticated, realtimeWsPath, tokenVersion]);
 
   // ─── Module contribution — generic, not execution-specific ─────────────
   const [moduleContribution, setModuleContribution] = useState<ModuleContribution>({

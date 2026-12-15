@@ -22,7 +22,7 @@ class MockWebSocket {
 
   readyState = MockWebSocket.OPEN;
   onopen: (() => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
   onmessage: WSHandler = null;
   onerror: (() => void) | null = null;
 
@@ -47,8 +47,9 @@ class MockWebSocket {
     this.onmessage?.({ data: JSON.stringify(payload) });
   }
 
-  simulateClose() {
-    this.onclose?.();
+  simulateClose(code = 1006) {
+    this.readyState = MockWebSocket.CLOSED;
+    this.onclose?.({ code } as CloseEvent);
   }
 }
 
@@ -206,6 +207,63 @@ describe('createRealtimeClient', () => {
     expect(pings.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('reconnects when no server message arrives within 3 heartbeats', async () => {
+    const client = createRealtimeClient({ url: 'ws://test/ws', heartbeatMs: 100 });
+    client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(instances).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(450);
+    expect(instances.length).toBeGreaterThanOrEqual(2);
+    client.disconnect();
+  });
+
+  it('resets auth-failed state on connect()', async () => {
+    const client = createRealtimeClient({ url: 'ws://test/ws', reconnectBaseMs: 50 });
+    client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    lastWs().simulateClose(4401);
+    vi.advanceTimersByTime(500);
+    expect(instances).toHaveLength(1);
+    client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(instances).toHaveLength(2);
+  });
+
+  it('keeps cursor monotonic on stale replay_done and delta frames', async () => {
+    const client = createRealtimeClient({ url: 'ws://test/ws' });
+    client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    lastWs().simulateMessage({
+      type: 'update', entity: 'order', key: '1', cursor: 10,
+      version: null, ts: Date.now(), data: {},
+    });
+    expect(client.cursor).toBe(10);
+
+    lastWs().simulateMessage({ type: 'replay_done', replayed: 2, cursor: 5 });
+    lastWs().simulateMessage({
+      type: 'update', entity: 'order', key: '2', cursor: 3,
+      version: null, ts: Date.now(), data: {},
+    });
+    expect(client.cursor).toBe(10);
+  });
+
+  it('notifies onReset when server cursor drops (backend restart)', async () => {
+    const client = createRealtimeClient({ url: 'ws://test/ws' });
+    let resets = 0;
+    client.onReset(() => { resets += 1; });
+    client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    lastWs().simulateMessage({
+      type: 'update', entity: 'order', key: '1', cursor: 10,
+      version: null, ts: Date.now(), data: {},
+    });
+
+    lastWs().simulateMessage({ type: 'connected', cursor: 2, timestamp: 't' });
+    expect(resets).toBe(1);
+    expect(client.cursor).toBe(2);
+  });
+
   it('intentional disconnect prevents reconnect', async () => {
     const client = createRealtimeClient({ url: 'ws://test/ws', reconnectBaseMs: 50 });
     client.connect();
@@ -217,6 +275,21 @@ describe('createRealtimeClient', () => {
 
     expect(instances.length).toBe(initialCount); // no new connections
     expect(client.connected).toBe(false);
+  });
+
+  it('stops reconnecting after auth close code 4401', async () => {
+    const client = createRealtimeClient({ url: 'ws://test/ws', reconnectBaseMs: 50 });
+    client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+
+    lastWs().simulateClose(4401);
+    vi.advanceTimersByTime(5000);
+    expect(instances).toHaveLength(1);
+
+    // 显式 connect/forceReconnect 仍可重新尝试
+    client.forceReconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(instances).toHaveLength(2);
   });
 });
 
@@ -279,6 +352,26 @@ describe('OrderStreamStore', () => {
     expect(store.size).toBe(2);
     expect(store.snapshot().map((o) => o.id)).toEqual(['2', '3']);
   });
+
+  it('skips stale per-key cursor events and accepts epoch reset', () => {
+    const store = createOrderStreamStore();
+    store.apply({
+      type: 'update', entity: 'order', key: '1', cursor: 5,
+      version: null, ts: Date.now(), data: { id: '1', qty: 500 },
+    } as DeltaEvent);
+    expect(store.apply({
+      type: 'update', entity: 'order', key: '1', cursor: 3,
+      version: null, ts: Date.now(), data: { id: '1', qty: 100 },
+    } as DeltaEvent)).toBe(false);
+    expect(store.snapshot()[0]).toMatchObject({ qty: 500 });
+
+    store.resetCursors();
+    expect(store.apply({
+      type: 'update', entity: 'order', key: '1', cursor: 1,
+      version: null, ts: Date.now(), data: { id: '1', qty: 200 },
+    } as DeltaEvent)).toBe(true);
+    expect(store.snapshot()[0]).toMatchObject({ qty: 200 });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -306,5 +399,18 @@ describe('RouteStreamStore', () => {
     const store = createRouteStreamStore();
     store.reset([{ id: '1.1' }, { id: '2.1' }] as unknown as Route[]);
     expect(store.size).toBe(2);
+  });
+
+  it('skips stale per-key cursor events for routes', () => {
+    const store = createRouteStreamStore();
+    store.apply({
+      type: 'update', entity: 'route', key: '1.1', cursor: 7,
+      version: 2, ts: Date.now(), data: { id: '1.1', status: 'filled' },
+    } as DeltaEvent);
+    expect(store.apply({
+      type: 'update', entity: 'route', key: '1.1', cursor: 4,
+      version: 1, ts: Date.now(), data: { id: '1.1', status: 'working' },
+    } as DeltaEvent)).toBe(false);
+    expect(store.snapshot()[0]).toMatchObject({ status: 'filled' });
   });
 });

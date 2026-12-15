@@ -61,6 +61,8 @@ export interface RealtimeClient {
   forceReconnect(): void;
   on(entity: 'order' | 'route', handler: DeltaHandler): () => void;
   onStatus(handler: StatusHandler): () => void;
+  /** 后端进程重启（cursor 回落）时通知订阅方清空本地去重游标。 */
+  onReset(handler: () => void): () => void;
   readonly connected: boolean;
   readonly cursor: number;
   /** True once the socket has reached OPEN at least once in this session. */
@@ -83,10 +85,13 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
   let _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let _heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let _intentionalClose = false;
+  let _authFailed = false;
+  let _lastMessageAt = Date.now();
 
   const orderHandlers = new Set<DeltaHandler>();
   const routeHandlers = new Set<DeltaHandler>();
   const statusHandlers = new Set<StatusHandler>();
+  const resetHandlers = new Set<() => void>();
 
   function notifyStatus(s: 'connecting' | 'connected' | 'disconnected') {
     statusHandlers.forEach((h) => h(s));
@@ -99,10 +104,15 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
     } catch {
       return;
     }
+    _lastMessageAt = Date.now();
 
     if (msg.type === 'connected') {
       const c = msg as ConnectedEvent;
-      if (_cursor > 0 && _cursor < c.cursor) {
+      if (_cursor > 0 && c.cursor < _cursor) {
+        // 后端进程重启，cursor 归零：通知 store 清空每实体游标后重新开始。
+        resetHandlers.forEach((h) => h());
+        _cursor = c.cursor;
+      } else if (_cursor > 0 && _cursor < c.cursor) {
         ws?.send(JSON.stringify({ action: 'replay', cursor: _cursor }));
       } else {
         _cursor = c.cursor;
@@ -112,7 +122,7 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
 
     if (msg.type === 'replay_done') {
       const r = msg as ReplayDoneEvent;
-      _cursor = r.cursor;
+      if (r.cursor > _cursor) _cursor = r.cursor;
       return;
     }
 
@@ -120,7 +130,7 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
 
     // Delta event
     const delta = msg as DeltaEvent;
-    if (delta.cursor) _cursor = delta.cursor;
+    if (delta.cursor > _cursor) _cursor = delta.cursor;
 
     if (delta.entity === 'order') {
       orderHandlers.forEach((h) => h(delta));
@@ -132,9 +142,12 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
   function startHeartbeat() {
     stopHeartbeat();
     _heartbeatTimer = setInterval(() => {
-      if (ws?.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ action: 'ping' }));
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - _lastMessageAt > heartbeatMs * 3) {
+        forceReconnectNow();
+        return;
       }
+      ws.send(JSON.stringify({ action: 'ping' }));
     }, heartbeatMs);
   }
 
@@ -146,7 +159,7 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
   }
 
   function scheduleReconnect() {
-    if (_intentionalClose) return;
+    if (_intentionalClose || _authFailed) return;
     if (maxReconnects > 0 && _reconnectAttempt >= maxReconnects) return;
 
     const delay = Math.min(reconnectBaseMs * 2 ** _reconnectAttempt, 30_000);
@@ -177,6 +190,7 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
       _connected = true;
       _everConnected = true;
       _reconnectAttempt = 0;
+      _lastMessageAt = Date.now();
       notifyStatus('connected');
       startHeartbeat();
     };
@@ -185,10 +199,14 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
       if (typeof ev.data === 'string') handleMessage(ev.data);
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       _connected = false;
       stopHeartbeat();
       notifyStatus('disconnected');
+      if (event?.code === 4401) {
+        _authFailed = true;
+        return;
+      }
       scheduleReconnect();
     };
 
@@ -197,9 +215,32 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
     };
   }
 
+  function forceReconnectNow() {
+    _intentionalClose = false;
+    _authFailed = false;
+    _reconnectAttempt = 0;
+    stopHeartbeat();
+    if (_reconnectTimer) {
+      clearTimeout(_reconnectTimer);
+      _reconnectTimer = null;
+    }
+    if (ws) {
+      try {
+        ws.onclose = null;
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+      ws = null;
+    }
+    _connected = false;
+    doConnect();
+  }
+
   return {
     connect() {
       _intentionalClose = false;
+      _authFailed = false;
       _reconnectAttempt = 0;
       doConnect();
     },
@@ -217,26 +258,7 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
       notifyStatus('disconnected');
     },
 
-    forceReconnect() {
-      _intentionalClose = false;
-      _reconnectAttempt = 0;
-      stopHeartbeat();
-      if (_reconnectTimer) {
-        clearTimeout(_reconnectTimer);
-        _reconnectTimer = null;
-      }
-      if (ws) {
-        try {
-          ws.onclose = null;
-          ws.close();
-        } catch {
-          /* ignore */
-        }
-        ws = null;
-      }
-      _connected = false;
-      doConnect();
-    },
+    forceReconnect: forceReconnectNow,
 
     on(entity: 'order' | 'route', handler: DeltaHandler) {
       const set = entity === 'order' ? orderHandlers : routeHandlers;
@@ -247,6 +269,11 @@ export function createRealtimeClient(opts: RealtimeClientOptions): RealtimeClien
     onStatus(handler: StatusHandler) {
       statusHandlers.add(handler);
       return () => { statusHandlers.delete(handler); };
+    },
+
+    onReset(handler: () => void) {
+      resetHandlers.add(handler);
+      return () => { resetHandlers.delete(handler); };
     },
 
     get connected() {

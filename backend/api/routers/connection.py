@@ -107,7 +107,13 @@ async def get_startup_status(
             _last_reconnect_ts = now
             asyncio.create_task(bloomberg.connect())
     status = bloomberg.get_startup_status()
-    return ApiResponse(success=True, data=status.model_dump(), message=status.message)
+    data = status.model_dump()
+    try:
+        from platform_data.config import HANDOFF_BACKEND
+        data["handoff_backend"] = HANDOFF_BACKEND
+    except Exception:  # noqa: BLE001 - 可选诊断字段
+        pass
+    return ApiResponse(success=True, data=data, message=status.message)
 
 
 @router.post("/api/connection/reconnect", response_model=ApiResponse)
@@ -117,7 +123,7 @@ async def reconnect_bloomberg(
 ) -> ApiResponse:
     """Force reconnection to Bloomberg."""
     from fastapi import HTTPException
-    bloomberg.disconnect()
+    await asyncio.to_thread(bloomberg.disconnect)
     connected = await bloomberg.connect()
     if connected:
         return ApiResponse(success=True, message="Reconnected to Bloomberg")

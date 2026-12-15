@@ -1,10 +1,11 @@
 /** Shared HTTP client infrastructure for all execution API calls. */
 
 import type { BatchOperationItemResult, BatchOperationResult } from '@execution/types';
-import { API_BASE_URL, getAuthHeaders, toErrorString, getToken, TOKEN_KEY } from '@shared/services/http-client';
+import { API_BASE_URL, getAuthHeaders, toErrorString } from '@shared/services/http-client';
 
 // Re-export shared core utilities and config
 export { apiFetch, getToken, getAuthHeaders, toErrorString, API_BASE_URL, TOKEN_KEY } from '@shared/services/http-client';
+export { tokenService } from '@shared/services/token-service';
 
 // ============================================================
 // NDJSON streaming (batch endpoints)
@@ -84,13 +85,3 @@ export async function streamNdjsonBatch(
     clearTimeout(timerId);
   }
 }
-
-// ============================================================
-// Token management
-// ============================================================
-
-export const tokenService = {
-  setToken: (token: string) => localStorage.setItem(TOKEN_KEY, token),
-  getToken,
-  clearToken: () => localStorage.removeItem(TOKEN_KEY),
-};

@@ -386,6 +386,8 @@
 
 ## 跨域 Handoff 契约
 
+Market→Execution v2 扩展字段 `schema_version` / `pretrade_items` 随 handoff 本体持久化（旧数据缺省视为 v1）；`HandoffMetadata.source_maturity` 在所有 handoff 响应透出。
+
 | 字段 | 类型 | 描述 |
 |---|---|---|
 | `id` | str | 唯一 ID |

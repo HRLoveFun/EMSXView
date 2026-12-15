@@ -40,6 +40,8 @@ services:
       # exchange and never sees MarketView's published candidates.
       - EMSXVIEW_HANDOFF_BACKEND=redis
       - EMSXVIEW_REDIS_URL=redis://redis:6379/0
+      # 分析库只读数据根（与 MarketView 一致）：宿主路径由 .env 的 EMSXVIEW_DATA_DIR 指定
+      - EMSXVIEW_DATA_DIR=/data
       - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://emsx:emsx@postgres:5432/emsx}
       - DATABASE_MIGRATION_URL=${DATABASE_MIGRATION_URL:-postgresql+psycopg://emsx:emsx@postgres:5432/emsx}
 
@@ -48,6 +50,9 @@ services:
 
     volumes:
       - logs-data:/app/logs
+      # Read-only data root. Set EMSXVIEW_DATA_DIR on the host to the real
+      # data path (e.g. D:/db on Windows, /mnt/db on Linux).
+      - ${EMSXVIEW_DATA_DIR:-/data}:/data:ro
       - /etc/localtime:/etc/localtime:ro
 
     networks:

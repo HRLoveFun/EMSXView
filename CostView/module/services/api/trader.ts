@@ -6,6 +6,7 @@ import type {
 } from '../../types';
 import {
   API_BASE_URL,
+  fetchWithTimeout,
   downloadResponse,
   fetchMonitoringJson,
   getAuthHeaders,
@@ -139,7 +140,7 @@ export async function exportTraderCsv(
     kind,
     order_id: orderId,
   });
-  const response = await fetch(url, { headers: getAuthHeaders() });
+  const response = await fetchWithTimeout(url, { headers: getAuthHeaders(), timeoutMs: 600_000 });
   return downloadResponse(
     response,
     `trader_${kind}_${new Date().toISOString().slice(0, 10)}.csv`,

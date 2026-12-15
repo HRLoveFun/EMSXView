@@ -16,6 +16,8 @@ interface UseRoutesStreamOptions {
   initialRoutes: Route[];
   /** Whether the stream is enabled */
   enabled: boolean;
+  /** Explicit snapshot epoch: changes on initial load / mutation / manual refresh (not reconcile). */
+  resetToken?: number;
 }
 
 interface UseRoutesStreamResult {
@@ -28,24 +30,57 @@ export function useRoutesStream({
   client,
   initialRoutes,
   enabled,
+  resetToken = 0,
 }: UseRoutesStreamOptions): UseRoutesStreamResult {
   const storeRef = useRef(createRouteStreamStore());
   const [routes, setRoutes] = useState<Route[]>(initialRoutes);
+  const seededRef = useRef(false);
+  const prevEnabledRef = useRef(enabled);
+  const prevTokenRef = useRef(resetToken);
+  const resetPendingRef = useRef(false);
 
-  // Sync initial routes into store
   useEffect(() => {
-    storeRef.current.reset(initialRoutes);
-    setRoutes(storeRef.current.snapshot());
-  }, [initialRoutes]);
+    const reconnected = !prevEnabledRef.current && enabled;
+    const epochChanged = resetToken !== prevTokenRef.current;
+    const pendingReset = resetPendingRef.current;
+    prevEnabledRef.current = enabled;
+    prevTokenRef.current = resetToken;
+
+    if (!enabled) {
+      storeRef.current.reset(initialRoutes);
+      seededRef.current = true;
+      resetPendingRef.current = false;
+      setRoutes(storeRef.current.snapshot());
+      return;
+    }
+    if (!seededRef.current) {
+      if (storeRef.current.size === 0) {
+        storeRef.current.reset(initialRoutes);
+      } else {
+        storeRef.current.seed(initialRoutes);
+      }
+      seededRef.current = true;
+      resetPendingRef.current = false;
+      setRoutes(storeRef.current.snapshot());
+      return;
+    }
+    if (reconnected || epochChanged || pendingReset) {
+      storeRef.current.reset(initialRoutes);
+      resetPendingRef.current = false;
+      setRoutes(storeRef.current.snapshot());
+    }
+  }, [initialRoutes, enabled, resetToken]);
 
   const applyDelta = useCallback((event: DeltaEvent) => {
     if (storeRef.current.apply(event)) {
+      seededRef.current = true;
       setRoutes(storeRef.current.snapshot());
     }
   }, []);
 
   const resetFromSnapshot = useCallback((newRoutes: Route[]) => {
     storeRef.current.reset(newRoutes);
+    seededRef.current = true;
     setRoutes(storeRef.current.snapshot());
   }, []);
 
@@ -53,7 +88,14 @@ export function useRoutesStream({
   useEffect(() => {
     if (!client || !enabled) return;
     const unsub = client.on('route', applyDelta);
-    return unsub;
+    const unsubReset = client.onReset(() => {
+      storeRef.current.resetCursors();
+      resetPendingRef.current = true;
+    });
+    return () => {
+      unsub();
+      unsubReset();
+    };
   }, [client, enabled, applyDelta]);
 
   return { routes, applyDelta, resetFromSnapshot };

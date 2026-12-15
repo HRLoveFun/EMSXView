@@ -1,4 +1,5 @@
 import { API_BASE_URL, getAuthHeaders, readError } from './client';
+import { fetchWithTimeout } from '@shared/services/http-client';
 
 // -- Regime distribution ------------------------------------------------------
 
@@ -36,7 +37,7 @@ export async function fetchRegimeDistribution(params: {
   url.searchParams.set('start_date', params.startDate);
   url.searchParams.set('end_date', params.endDate);
   url.searchParams.set('regime_dim', params.regimeDim ?? 'vol_regime');
-  const response = await fetch(url.toString().replace(window.location.origin, API_BASE_URL || ''), {
+  const response = await fetchWithTimeout(url.toString().replace(window.location.origin, API_BASE_URL || ''), { timeoutMs: 600_000,
     method: 'GET',
     headers: getAuthHeaders(),
   });

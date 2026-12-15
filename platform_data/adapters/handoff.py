@@ -14,6 +14,7 @@ from typing import Any
 
 from platform_data.config import HANDOFF_BACKEND, REDIS_URL
 from platform_data.contracts.handoff_contracts import (
+    HANDOFF_MAX_EXECUTION_TO_COST,
     HANDOFF_MAX_STRATEGY_PARAMS_BYTES,
     SOURCE_MODULE_MATURITY,
     BrokerStrategyRecommendation,
@@ -30,7 +31,7 @@ from platform_data.contracts.market_contracts import MarketCandidatePayload
 _log = logging.getLogger(__name__)
 
 # 防护 (H4): 内存后端的容量边界 — 防止无界写入撑爆进程内存
-_MAX_EXECUTION_TO_COST = 500        # Execution→Cost 映射条目上限
+_MAX_EXECUTION_TO_COST = HANDOFF_MAX_EXECUTION_TO_COST  # Execution→Cost 映射条目上限
 _MAX_COST_TO_EXECUTION = 200        # Cost→Execution 列表上限 (与既有实现对齐)
 _HANDOFF_TTL = timedelta(days=7)    # 条目过期时间, 读取/写入时惰性清理
 
@@ -120,6 +121,8 @@ class HandoffExchangeAdapter:
         *,
         execution_hint: dict[str, Any] | None = None,
         origin_trace_id: str | None = None,
+        schema_version: str = "",
+        pretrade_items: tuple[dict[str, Any], ...] | None = None,
     ) -> ExecutionCandidateHandoff:
         metadata = HandoffMetadata(
             contract_version=self._MARKET_CONTRACT_VERSION,
@@ -137,6 +140,8 @@ class HandoffExchangeAdapter:
             pool_label=candidate_payload.pool_label,
             candidate_payload=candidate_payload,
             execution_hint=dict(execution_hint or {}),
+            schema_version=str(schema_version or ""),
+            pretrade_items=tuple(pretrade_items) if pretrade_items is not None else None,
         )
         with self._lock:
             # newest-wins 守卫（P3 整改）：blind last-write-wins 会因乱序发布
@@ -291,6 +296,23 @@ class HandoffExchangeAdapter:
 # ── Exchange singleton — configurable backend ─────────────────────────────────
 
 _EXCHANGE: HandoffExchangeAdapter | None = None
+_EXCHANGE_LOCK = threading.Lock()
+
+
+def is_handoff_redis_unavailable(exc: BaseException) -> bool:
+    """判断异常是否属于 handoff Redis 连接/超时不可用（用于路由转 503）。
+
+    仅识别连接/超时/Redis 协议错误；ValueError 等业务校验错误返回 False，
+    避免掩盖参数错误。redis 包未安装时退化为 OSError 判定。
+    """
+    try:
+        import redis as _redis
+        redis_errors: tuple[type[BaseException], ...] = (_redis.exceptions.RedisError,)
+    except Exception:  # noqa: BLE001
+        redis_errors = ()
+    if isinstance(exc, (ConnectionError, TimeoutError, OSError) + redis_errors):
+        return True
+    return False
 
 
 def get_shared_handoff_exchange():
@@ -303,13 +325,14 @@ def get_shared_handoff_exchange():
     global _EXCHANGE
     if _EXCHANGE is not None:
         return _EXCHANGE
-
-    if HANDOFF_BACKEND == "redis":
-        from platform_data.adapters.redis_handoff import RedisHandoffExchangeAdapter
-        _log.info("Handoff exchange: Redis backend at %s", REDIS_URL)
-        _EXCHANGE = RedisHandoffExchangeAdapter(redis_url=REDIS_URL)
-    else:
-        _log.info("Handoff exchange: in-memory backend (single-process mode)")
-        _EXCHANGE = HandoffExchangeAdapter()
-
+    with _EXCHANGE_LOCK:
+        if _EXCHANGE is not None:
+            return _EXCHANGE
+        if HANDOFF_BACKEND == "redis":
+            from platform_data.adapters.redis_handoff import RedisHandoffExchangeAdapter
+            _log.info("Handoff exchange: Redis backend at %s", REDIS_URL)
+            _EXCHANGE = RedisHandoffExchangeAdapter(redis_url=REDIS_URL)
+        else:
+            _log.info("Handoff exchange: in-memory backend (single-process mode)")
+            _EXCHANGE = HandoffExchangeAdapter()
     return _EXCHANGE

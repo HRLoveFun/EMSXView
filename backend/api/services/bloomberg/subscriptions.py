@@ -11,6 +11,7 @@ Threading: owns one background thread (emsx-subscription). Uses _data_lock
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import threading
 from datetime import datetime
@@ -1099,6 +1100,10 @@ class EMSXSubscriptionEngine:
             return
         for cb in self._resync_callbacks:
             try:
-                cb(stream)
+                result = cb(stream)
+                if inspect.isawaitable(result):
+                    # async 回调（facade.refresh_subscription）必须调度回主循环，
+                    # 直接丢弃返回值会让重同步永不执行并留下未 await 协程。
+                    self._dispatch_to_main_loop(result)
             except Exception as exc:
                 logger.error("Resync callback failed: %s: %s", type(exc).__name__, exc)

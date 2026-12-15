@@ -52,6 +52,8 @@ export const marketToExecutionHandoffSchema = z.object({
   pool_label: z.string().nullable(),
   candidate_payload: candidatePayloadSchema,
   execution_hint: z.record(z.string(), z.unknown()),
+  schema_version: z.string().optional(),
+  pretrade_items: z.array(z.record(z.string(), z.unknown())).nullable().optional(),
 });
 
 export const brokerRecommendationSchema = z.object({

@@ -32,6 +32,7 @@ Shared envelope for all cross-module communication.
 | generated_at | `string` | `str` (ISO 8601) | Yes |
 | trace_id | `string` | `str` | Yes |
 | origin_trace_id | `string \| null` | `str \| None` | No |
+| source_maturity | `'GA' \| 'Beta' \| 'Scaffold' \| null` | `str \| None` | No |
 
 ## Contract 2: MarketView → ExecutionView (MarketCandidate)
 
@@ -39,7 +40,9 @@ Shared envelope for all cross-module communication.
 
 | Field | TypeScript | Python | Notes |
 |---|---|---|---|
-| metadata | `HandoffMetadata` | `HandoffMetadata` | |
+| metadata | `HandoffMetadata` | `HandoffMetadata` | 含 `source_maturity` |
+| schema_version | `string?` | `str = ""` | v2 扩展；空 = v1 |
+| pretrade_items | `Record<string, unknown>[] \| null?` | `tuple[dict, ...] \| None` | v2 扩展；随 handoff 持久化（memory/Redis） |
 | trade_date | `string \| null` | `str \| None` | YYYYMMDD format |
 | pool_id | `string` | `str` | |
 | pool_label | `string \| null` | `str \| None` | |

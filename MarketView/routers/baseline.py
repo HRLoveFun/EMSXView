@@ -9,8 +9,10 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+
+from auth import require_token
 
 from platform_data.adapters import DailyBaselineAdapter
 from platform_data.contracts import BASELINE_SCHEMA_VERSION, BASELINE_WINDOW_DAYS, MarketBaseline
@@ -81,6 +83,7 @@ def _serialize(baseline: MarketBaseline) -> MarketBaselineResponse:
 async def get_daily_baseline(
     tickers: str = Query(..., description="逗号分隔的 equ_ticker；建议每批 ≤100（access-guide 点查上限）"),
     as_of: Optional[str] = Query(default=None, pattern=r"^\d{8}$"),
+    user: dict = Depends(require_token),
 ):
     try:
         ticker_list = [part.strip() for part in tickers.split(",") if part.strip()]

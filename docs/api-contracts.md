@@ -277,10 +277,10 @@ export function getAuthHeaders(): HeadersInit {
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/marketview/snapshot?pool_id=&limit=&sort_by=` | 市场快照数据 |
-| GET | `/api/marketview/intraday-features?tickers=&bucket_minutes=` | 日内特征数据 |
+| GET | `/api/marketview/snapshot?pool_id=&limit=&sort_by=` | 市场快照数据（需 Bearer token） |
+| GET | `/api/marketview/intraday-features?tickers=&bucket_minutes=` | 日内特征数据（需 Bearer token） |
 | GET | `/api/market-state/snapshot?tickers=&pool_id=` | 盘中市场状态快照；`pool_id` 由服务端展开整池白名单（整池不要用 tickers，避免超 8KB 握手行） |
-| WS | `/ws/market-state?tickers=&pool_id=` | 每 5 秒推送市场状态；白名单可为 `tickers` 或 `pool_id` |
+| WS | `/ws/market-state?tickers=&pool_id=&token=` | 每 5 秒推送市场状态；白名单可为 `tickers` 或 `pool_id`；与 REST 同源鉴权（`token` query，BYPASS_AUTH 时可省） |
 | POST | `/api/market-state/subscribe` | 注册池内额外 mktdata 订阅；请求 `tickers`（可选 `priorities`），响应含 `accepted/rejected/total_extra`、`session_filtered`、`subscription_truncated`（DL-31/218） |
 
 ### 5.9 Debug Router (`🔒`)
@@ -318,7 +318,10 @@ export function getAuthHeaders(): HeadersInit {
 
 ```
 ws://<host>:<API_PORT>/ws/orders        # 默认 ws://localhost:3000/ws/orders
+ws://<host>:<API_PORT>/ws/market-state  # 盘中市场状态推送（?token=... 鉴权）
 ```
+
+两条 WS 使用独立连接处理：`/ws/orders` 通过 `realtime_gw` 广播订单/路由增量；`/ws/market-state` 不注册进订单广播表，只发送 `market_state` 快照（避免未授权/行情客户端收到订单数据）。两条 WS 均在 accept 后校验 token，失败关闭码 4401（BYPASS_AUTH=true 可省略 token）。
 
 ### 协议
 
@@ -509,3 +512,10 @@ EMSXView/
 ---
 
 > **维护说明**: 新增 API 端点或修改现有端点 Schema 时，请同步更新本文档。前后端共享枚举值的修改需在两端保持一致性。
+
+
+## Handoff 通道与 Redis 不可用
+
+- Redis 后端 handoff 写入（MarketView→ExecutionView、ExecutionView→CostView、CostView→ExecutionView）采用 Lua 原子 newest-wins：仅在 `generated_at >= existing` 时覆盖，坏 JSON/缺字段视为可覆盖。
+- handoff 读写遇到 Redis 连接/超时异常统一返回 `503` + `error=handoff_redis_unavailable`；参数校验错误（如 strategy_params 超限）仍返回 `422`。
+- 前端 token 续期/清理通过 `emsx:token-changed` 事件通知，AppShell 以最新 token 重建实时 WS 连接。

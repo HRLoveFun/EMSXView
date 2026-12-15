@@ -76,6 +76,8 @@ class CostToExecutionHandoffRequest:
 # API schema 校验、adapter 双保险三层共用同一数值，由契约测试锁定，
 # 禁止做成环境变量（可配会让前后端口径漂移）。
 HANDOFF_MAX_STRATEGY_PARAMS_BYTES: int = 64 * 1024
+# Execution→Cost 映射容量上限（内存/Redis 适配器共用；超限按 generated_at 淘汰最旧）
+HANDOFF_MAX_EXECUTION_TO_COST: int = 500
 
 # ── 057 DL-14：MV→EV handoff v2 载荷版本 ─────────────────────────────────────
 # v1 载荷（ExecutionCandidateHandoff）无版本字段；v2 在既有字段基础上扩展
@@ -145,6 +147,9 @@ class ExecutionCandidateHandoff:
     pool_label: str | None
     candidate_payload: Any  # MarketCandidatePayload (avoid circular import)
     execution_hint: dict[str, Any] = field(default_factory=dict)
+    # v2 扩展（默认空 = v1 载荷；旧 JSON 缺字段仍可反序列化）
+    schema_version: str = ""
+    pretrade_items: tuple[dict[str, Any], ...] | None = None
 
 
 @dataclass(frozen=True)

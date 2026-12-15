@@ -34,7 +34,7 @@ export const brokerApi = {
     count: number;
     lastUpdated: string;
   }>> {
-    return apiFetch('/api/broker-algorithms/refresh', { method: 'POST' });
+    return apiFetch('/api/broker-algorithms/refresh', { method: 'POST', timeoutMs: 600_000 });
   },
 
   async getBrokerAlgorithmsStatus(): Promise<ApiResponse<{

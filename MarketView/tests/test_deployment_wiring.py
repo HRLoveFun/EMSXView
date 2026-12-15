@@ -46,6 +46,18 @@ def test_core_backend_uses_redis_handoff_exchange():
     assert "EMSXVIEW_REDIS_URL=redis://redis:6379/0" in backend_block
 
 
+def test_backend_mounts_data_root_readonly():
+    compose = _read("backend/docker-compose.yml")
+    backend_block = compose.split("\n  postgres:\n", 1)[0]
+    assert "EMSXVIEW_DATA_DIR=/data" in backend_block
+    assert "${EMSXVIEW_DATA_DIR:-/data}:/data:ro" in backend_block
+
+    host_compose = _read("backend/docker-compose.host.yml")
+    host_backend = host_compose.split("\n  frontend:\n", 1)[0]
+    assert "EMSXVIEW_DATA_DIR=/data" in host_backend
+    assert "${EMSXVIEW_DATA_DIR:-/data}:/data:ro" in host_backend
+
+
 def test_host_compose_runs_marketview_on_loopback():
     compose = _read("backend/docker-compose.host.yml")
 
