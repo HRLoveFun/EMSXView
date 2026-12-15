@@ -25,6 +25,7 @@ SUITES = (
     "MarketView/tests",
     "scripts/quality_gate/tests",
     "scripts/cleanup/tests",
+    "scripts/devtools/tests",
 )
 
 

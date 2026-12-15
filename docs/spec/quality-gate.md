@@ -105,6 +105,7 @@ python scripts/quality_gate.py --suppress <fingerprint> --note "理由"
 
 | 范围 | 命令 | 说明 |
 |------|------|------|
+| 本地增量自检（默认） | `python scripts/devtools/self_check.py` | 按相对 `origin/main` 的改动范围选测：文档→doc_check+doc_drift；Python→AP 审计+受影响 pytest；前端→typecheck+改动文件 eslint+受影响 vitest；跨切面/公共文件自动升级全量；可选 `--scope full` 显式全量 |
 | 后端全量 | `cd backend/api && python -m pytest tests/ -q` | 含 `tests/boundaries/` 契约测试 |
 | 后端边界 | `python -m pytest backend/api/tests/boundaries/ -q` | 跨模块 import、DB 路径等契约 |
 | CostView | `python -m pytest CostView/tests/ -q` | 含 golden 指标锁定 |
@@ -114,8 +115,11 @@ python scripts/quality_gate.py --suppress <fingerprint> --note "理由"
 | 边界审计 | `python scripts/audit_cross_imports.py`、`audit_underscore_access.py`、`audit_db_paths.py`、`audit_doc_drift.py` | CI `boundary-protection` 硬阻断 |
 | 文档对账 | `python scripts/doc_check.py` | 七项：地图覆盖 / 元信息头 / 状态枚举 / 死链 / 失效词表；周报执行（非阻断），规则见 `docs/index.md` §4 |
 | 质量门禁 | `python scripts/quality_gate.py [--report\|--staged]` | 本文档 AP + OE 规则 |
+| 流程指标 | `python scripts/devtools/metrics.py record/summary` | 轻量 JSONL（`logs/process_metrics.jsonl`，gitignored）：任务/复核耗时、findings、确认数 |
 
-CI（`.github/workflows/boundary.yml`，job `boundary-protection`）三组：**audit**（四个审计脚本）、**backend-tests**（boundaries + 后端全量 + CostView 全量 + MarketView 全量 + 门禁工具自测，全部硬阻断；`quality_gate.py --report` 为建议性）、**frontend-tests**（typecheck + lint + lint:modules + vitest）。另有 `doc-drift-report.yml`（周报）与 `cleanup-report.yml`。
+**本地自检与 CI 分工**：修改后先跑 `python scripts/devtools/self_check.py`（受影响范围，秒级到数十秒）；跨模块/公共层/`platform_data/contracts` 等会自动升级全量。**CI 仍是全量权威门禁**（约 1.5–2 分钟），同一树的相同门禁不重复跑；修复后只重跑受影响范围。`self_check.py` 输出的高风险标记（数据访问/契约/权限合规/SQL/golden/boundary）要求保留深档复核与对应全量测试，不得以缩小范围为由跳过。
+
+CI（`.github/workflows/boundary.yml`，job `boundary-protection`）三组：**audit**（四个审计脚本）、**backend-tests**（boundaries + 后端全量 + CostView 全量 + MarketView 全量 + 门禁工具自测（quality_gate / cleanup / devtools），全部硬阻断；`quality_gate.py --report` 为建议性）、**frontend-tests**（typecheck + lint + lint:modules + vitest）。另有 `doc-drift-report.yml`（周报）与 `cleanup-report.yml`。
 
 ## 豁免政策（2026-12-01）
 
