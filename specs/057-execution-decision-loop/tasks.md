@@ -110,6 +110,8 @@
 > **字段级新鲜度 / CAP_MISSING / 对账（2026-12-11）**：行情缓存新增 `volume_updated_at` 与 `mkt_vwap_ts`，Route Speed 按实际使用字段标 `stale volume` / `stale vwap`；VOLUME stale 时不评估参与率告警。cap 缺失且参与率 ≥10%（`cap_missing_review_ratio`）时给 `CAP_MISSING` info（不猜 cap、不计入 flagged）。新增 `scripts/diagnose/reconcile_j3_bar_volume.py` 对账 J3 bar 量与网关 `VOLUME` 增量。ZAB 用 Bloomberg 历史 TRADE tick 回填 route 起点基线（83,560）后，`Ivl Fill%` 恢复为约 **19.8%**、`Ivl VWAP` 31.6748、`Dev bps` 约 -5.6（有利），修正了此前 21:38 局部窗口的 44% / +13.8。
 >
 > **J3 bar 基线回填（2026-12-14，报告 §14）**：网关中断后重启的 `since_first_sample` 基线改为先用盘中 `bars_10s_t0` final 10s bar 回填到路由起点（`data_status.baseline=since_route_start_bar`，`baseline_filled=0`，`deviation=ok`），bar 覆盖不足才保留 partial 口径；PW 15 条路由 `Ivl Vol` 由 20 分钟局部窗口恢复为完整路由区间（PGE 434k→1.80M、ALE 509k→2.33M、ZAB 86k→670k），`Ivl VWAP` 与 `Ivl Fill%` 同窗口。
+>
+> **Speed 面板口径与路由范围（2026-12-15，报告 §15）**：`Ivl Vol` 起点优先对齐路由开始时间（已有 `since_route_start` 锚点也升级为 `since_route_start_bar`，bar 不可用才保留样本基线）；Speed 面板默认改为全部活跃且 `filled > 0` 路由（不再限 VWAP 族，`family` 可选过滤），行情采样覆盖所有活跃 ticker；面板列移除 `Plan` / `Speed×` / `Ahead pp`，`Speed` 改为 `Δfilled ÷ Qty ÷ observed_min × 100`（%/min），`Remaining` 改为距交易所收市时刻（`market_close_at`，含半日市）的倒计时。后端 `test_route_speed.py` + `test_route_speed_bar_baseline.py` 93 passed；前端 `route-speed` 相关 vitest 10 passed。
 
 ## 审计整改（2026-10-25 全项目审计）
 

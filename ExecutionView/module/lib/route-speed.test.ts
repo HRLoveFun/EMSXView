@@ -6,9 +6,11 @@ import {
   formatPct,
   formatRatio,
   formatSigned,
+  formatSpeedPct,
   groupByExchange,
   remainingMinutes,
   sortRows,
+  speedPctPerMin,
 } from './route-speed';
 import type { RouteSpeedDataStatus, RouteSpeedRow } from '../types/route-speed';
 
@@ -60,6 +62,7 @@ function row(overrides: Partial<RouteSpeedRow> = {}): RouteSpeedRow {
     vwap_dev_bps: 5,
     vol_cap: 0.05,
     cap_ratio: 0.8,
+    market_close_at: '2026-12-09T16:00:00+00:00',
     planned_minutes: 120,
     data_status: STATUS,
     flags: [],
@@ -123,15 +126,23 @@ describe('route-speed helpers', () => {
     expect(formatSigned(-3)).toBe('-3.0');
   });
 
-  it('counts down remaining plan minutes', () => {
+  it('counts down remaining minutes to exchange close', () => {
     const asOf = '2026-12-09T15:00:00+00:00';
     const at = Date.parse(asOf);
-    const base = row({ planned_minutes: 120, route_elapsed_min: 30 });
-    expect(remainingMinutes(base, asOf, at)).toBe(90);
-    expect(remainingMinutes(base, asOf, at + 10 * 60_000)).toBe(80);
+    const base = row({ market_close_at: '2026-12-09T16:00:00+00:00' });
+    expect(remainingMinutes(base, asOf, at)).toBe(60);
+    expect(remainingMinutes(base, asOf, at + 10 * 60_000)).toBe(50);
     expect(remainingMinutes(base, asOf, at + 200 * 60_000)).toBe(0);
-    expect(remainingMinutes(row({ planned_minutes: null }), asOf, at)).toBeNull();
-    expect(remainingMinutes(row({ route_elapsed_min: null }), asOf, at)).toBeNull();
+    expect(remainingMinutes(row({ market_close_at: null }), asOf, at)).toBeNull();
+    expect(remainingMinutes(row({ market_close_at: 'bad' }), asOf, at)).toBeNull();
+  });
+
+  it('converts absolute speed into relative percent of route per minute', () => {
+    const base = row({ speed_shares_per_min: 66.7, amount: 10_000 });
+    expect(speedPctPerMin(base)).toBeCloseTo(0.667, 6);
+    expect(formatSpeedPct(base)).toBe('0.67%');
+    expect(formatSpeedPct(row({ speed_shares_per_min: null }))).toBe('—');
+    expect(formatSpeedPct(row({ amount: 0 }))).toBe('—');
   });
 
   it('summarises unavailable reasons', () => {

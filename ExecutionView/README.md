@@ -41,9 +41,9 @@ ExecutionView/                    # 仓库根级独立模块目录（npm workspa
 
 ## Views：Route Speed（232）
 
-Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全部活跃 VWAP 路由（不默认只看告警），按交易所分组、组内按严重度排序；组头显示路由数与告警数，可折叠。表格高度随行数自适应，超过视口上限时出现纵向/横向滚动条。模块级 5s 轮询（`useRouteSpeed`）保证切页签不丢基线；页面隐藏时 `useAutoRefresh` 跳过采样。
+Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全部活跃且 `filled > 0` 的路由（不限定算法族，不默认只看告警），按交易所分组、组内按严重度排序；组头显示路由数与告警数，可折叠。表格高度随行数自适应，超过视口上限时出现纵向/横向滚动条。模块级 5s 轮询（`useRouteSpeed`）保证切页签不丢基线；页面隐藏时 `useAutoRefresh` 跳过采样。
 
-数据来自 `GET /api/execution/route-speed`，后端只读订阅缓存（`intraday_quotes` / `mkt_vwap` / `get_cached_routes()`），**不触发 Bloomberg 连接、不等待 INIT_PAINT**。活跃判定用「排除终态」：`ALLOCATED` / `CANCEL` / `CANCELLED` / `FILLED` / `REJECTED` / `DONE` / `EXPIRED` / `BUST` / `CORRECTED` / `COMPLETED` / `ROUTE-ERR` 不纳入；其余非空状态（含 `WORKING` / `PARTFILL` / `QUEUED` / `SENT` / `HOLD` / `CXLREQ` 等及券商新增写法）都显示。已全成但状态尚未终结的路由不会被剩余量过滤掉。
+数据来自 `GET /api/execution/route-speed`，后端只读订阅缓存（`intraday_quotes` / `mkt_vwap` / `get_cached_routes()`），**不触发 Bloomberg 连接、不等待 INIT_PAINT**。活跃判定用「排除终态」：`ALLOCATED` / `CANCEL` / `CANCELLED` / `FILLED` / `REJECTED` / `DONE` / `EXPIRED` / `BUST` / `CORRECTED` / `COMPLETED` / `ROUTE-ERR` 不纳入；其余非空状态（含 `WORKING` / `PARTFILL` / `QUEUED` / `SENT` / `HOLD` / `CXLREQ` 等及券商新增写法）都显示。默认再按 `filled > 0` 过滤；`family` 可显式按算法族筛选，`include_all=true` 包含 `filled=0` 的活跃路由（人工核对用）。已全成但状态尚未终结的路由不会被剩余量过滤掉。
 
 | 列 | 单位/精度 | 计算 | 不可得条件 |
 | --- | --- | --- | --- |
@@ -52,12 +52,9 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 | Qty / Filled | shares / 千分位 | 路由数量 / 累计成交（缺失回落 `dayFill`） | 无 |
 | Fill% | 百分比 / 1 位 | Filled ÷ Qty × 100 | Qty ≤ 0 |
 | Elapsed | 分钟 / 1 位 | 当前时刻 − 路由起始。`routeCreateTime` 是 EMSX **当日秒数（服务器本地）**，`strategyStartTime` 是交易所本地；两者换算 epoch 后取较晚者 | 起始时间缺失、跨日或时区未知（策略时间） |
-| Remaining | 分钟 / 1 位 | 策略窗口剩余：`planned_minutes − route_elapsed_min − 快照后漂移`，下限 0；前端每秒刷新 | 无策略窗口或起始时间 |
-| Speed | shares/min / 0 位 | 观测窗口内 Δfilled ÷ 观测分钟 | 无基线、观测窗口不足 |
-| Plan | shares/min / 0 位 | Qty ÷ 策略窗口时长（`strategyStartTime`→`strategyEndTime`） | 策略窗口缺失或 end ≤ start |
-| Speed× | 倍 / 2 位 | Speed ÷ Plan | Plan 不可得 |
-| Ahead pp | 百分点 / 1 位 | Fill% − 已过计划窗口占比 | 策略窗口或起始时间缺失 |
-| Ivl Vol | shares / 千分位 | 当前累计市场量 − 基线累计市场量（实时订阅 `VOLUME`；基线缺失时可由 J3 10s bar 按路由起点回填） | 无行情、行情过期、ΔVOL ≤ 0 |
+| Remaining | 分钟 / 1 位 | 距交易所当日收市时刻的剩余分钟（`market_close_at`，含半日市覆盖），下限 0；前端每秒刷新 | 交易所未知或收市时刻不可得 |
+| Speed (%/min) | %/min / 2 位 | 相对订单量的完成速度：`Δfilled ÷ Qty ÷ observed_min × 100`（也可由 `speed_shares_per_min ÷ Qty × 100` 得到） | 无基线、Qty ≤ 0、观测窗口为 0 |
+| Ivl Vol | shares / 千分位 | 当前累计市场量 − 基线累计市场量（实时订阅 `VOLUME`；基线优先由 J3 10s bar 回填到**路由起点**） | 无行情、行情过期、ΔVOL ≤ 0 |
 | Ivl Fill% | 百分比 / 2 位 | 路由 Δfilled ÷ Ivl Vol | 无行情、行情过期、无基线、无区间量 |
 | Vol Cap | 百分比 / 2 位 | 券商实时 `strategyPartRate1`，缺失回落 `strategyPartRate2`；再缺失用下单时持久化的 `strategyParams` 提取值（`persisted_part_rate1/2`），÷100 | 券商未推送且下单未提交可识别字段 |
 | Cap× | 倍 / 2 位 | Ivl Fill% ÷ Vol Cap | Ivl Fill% 或 Vol Cap 不可得 |
@@ -67,7 +64,7 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 | Flags | — | 规则码：`PARTICIPATION_OVER_CAP`、`FILL_SPEED_HIGH`、`FILL_AHEAD_OF_SCHEDULE`、`VWAP_DEVIATION`；`CAP_MISSING` 为 info（cap 不可得且参与率 ≥ 10% review 阈值，不进入告警计数） | 观测窗口未满 1 分钟时整体不评估 |
 | Data | — | 不可得原因清单：`no quote` / `stale quote` / `stale volume` / `stale vwap` / `no baseline` / `since first sample (partial window)` / `no vwap` / `no interval volume` / `no cap` / `no schedule`；全部可得显示 `ok` | — |
 
-**基线口径**：路由起始前有行情样本时按起始时刻回查（`since_route_start`）；订阅覆盖不到路由起点（例如网关中断后重启）时，先用盘中库 `bars_10s_t0` 的 final 10s bar 按路由起点回填累计量/VWAP 与 `filled=0`（`since_route_start_bar`，此时区间量/VWAP/Fill% 覆盖完整路由区间，`deviation=ok`）；bar 也不可用或覆盖不足时才从首次采样起算（`since_first_sample`），此时 `Ivl Fill%` / `Speed` 只覆盖采样后的窗口，Data 列显式标注 `since first sample (partial window)`。API 同时返回 `baseline_at`（ISO UTC）、`baseline_volume`、`baseline_vwap`、`baseline_filled`，可直接核对区间实际起点；`since_first_sample` 的 `baseline_at` 是**服务首次采样时刻，不是路由创建时刻**。
+**基线口径**：`Ivl Vol` 的区间起点优先对齐**路由开始时间**——只要现有基线还不是 `since_route_start_bar`，就尝试用盘中库 `bars_10s_t0` 的 final 10s bar 按路由起点回填累计量/VWAP 与 `filled=0`（`since_route_start_bar`，此时区间量/VWAP/Fill% 覆盖完整路由区间，`deviation=ok`）；已有订阅样本锚点（`since_route_start`，锚点样本可能早于路由起点）也会被升级。bar 也不可用或覆盖不足时保留订阅基线：起始前有样本按最近样本回查（`since_route_start`），否则从首次采样起算（`since_first_sample`，此时 `Ivl Fill%` / `Speed` 只覆盖采样后的窗口，Data 列显式标注 `since first sample (partial window)`）。行情采样覆盖全部活跃路由的 ticker（包括 `filled=0` 暂时隐藏的路由），保证其开始成交后仍可回查路由起点。API 同时返回 `baseline_at`（ISO UTC）、`baseline_volume`、`baseline_vwap`、`baseline_filled`，可直接核对区间实际起点；`since_first_sample` 的 `baseline_at` 是**服务首次采样时刻，不是路由创建时刻**。
 
 基线会写入运营库 `route_speed_baselines`，后端重启后首个 route-speed 请求自动恢复；因此重启不会再把已有基线重置为新的首次采样。若运营库不可用，仍回退为进程内基线并在重启后清零。样本序列本身不持久化，恢复后只保留基线绝对快照。
 
@@ -75,7 +72,7 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 
 **Vol Cap / 策略窗口来源**：券商实时值优先；实时字段缺失时，`/api/execution/route-speed` 读取下单/改单时持久化的 `strategyParams` 快照（运营库 `route_strategy_params`），按字段名保守提取 `Max % Volume` / `Rate1` / `AuctPartRate` / `StartTime` / `EndTime` 等。`data_status.cap` 会标为 `persisted_part_rate1/2`，不会伪装成实时字段；识别不了的字段保持 `no cap` / `no schedule`。
 
-**已知限制**：Bloomberg `VWAP` 覆盖 partial（见 [实时字段矩阵](../docs/report-marketview-live-fields.md)）；`strategyPartRate1/2` 仅部分券商推送；订阅无逐笔成交，速度是 `filled` 差分。完整的数据可得性与覆盖率实测见 [Route Speed 数据可得性报告](../docs/report-route-speed-data-availability.md)。
+**已知限制**：Bloomberg `VWAP` 覆盖 partial（见 [实时字段矩阵](../docs/report-marketview-live-fields.md)）；`strategyPartRate1/2` 仅部分券商推送；订阅无逐笔成交，速度是 `filled` 差分。API 仍保留 `planned_minutes` / `planned_speed_shares_per_min` / `speed_ratio` / `ahead_pp` 字段兼容既有调用，但面板已移除 `Plan` / `Speed×` / `Ahead pp` 列（策略窗口实时字段当前覆盖为 0）。完整的数据可得性与覆盖率实测见 [Route Speed 数据可得性报告](../docs/report-route-speed-data-availability.md)。
 
 ## Responsibilities（职责边界）
 

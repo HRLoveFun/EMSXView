@@ -3,8 +3,12 @@
 进程内状态（无持久化，重启清零）：
 
 - ``_SAMPLES``：逐票 6 小时滚动「累计成交量 / 累计 VWAP」样本（≥4.5s 一个）；
-- ``_BASELINES``：逐路由首次观测快照；路由起始前有样本时按起始时刻回查，
-  否则退化为 ``since_first_sample`` 并在响应中披露。
+- ``_BASELINES``：逐路由区间起点快照；优先用 J3 10s final bar 回填到
+  路由起点（``since_route_start_bar``），bar 不可用时回退到起始前样本
+  （``since_route_start``）或首次采样（``since_first_sample``）并显式披露。
+
+面板默认返回所有「活跃且 filled > 0」的路由（不限算法族）；行情采样覆盖
+全部活跃路由的 ticker，确保未成交路由后续开始成交时仍能回查路由起点。
 
 只读取 ``BloombergEMSXService`` 的公开缓存（``intraday_quotes`` / ``mkt_vwap``）
 与 ``get_cached_routes()``，不触发连接、不等待 INIT_PAINT。
@@ -249,15 +253,16 @@ def _maybe_backfill_baseline(
     route: Mapping[str, Any], current: calc.QuoteSample,
     start_epoch: Optional[float], now_epoch: float, now_utc: datetime,
 ) -> None:
-    """订阅基线为 since_first_sample 时，尝试用 J3 bar 回填到路由起点。
+    """尝试用 J3 bar 把基线对齐到路由起点（目标：Ivl Vol 从 route 开始时起算）。
 
-    只读盘中库且在回填成功后替换进程内基线（随后由既有持久化流程落库）；
-    回填不可得时保持原基线，不改变面板的 partial window 披露。
+    无论现有基线是 since_first_sample 还是 since_route_start（锚点样本可能早于
+    路由起点），只要尚未是 since_route_start_bar 就尝试回填；成功即替换进程内
+    基线（随后由既有持久化流程落库），不可得则保留原基线，不改变 partial 披露。
     """
     key = _route_key(route)
     with _LOCK:
         existing = _BASELINES.get(key)
-        if existing is not None and existing["baseline"].basis != "since_first_sample":
+        if existing is not None and existing["baseline"].basis == "since_route_start_bar":
             return
         last_attempt = _BAR_BACKFILL_ATTEMPTS.get(key)
     if last_attempt is not None and now_epoch - last_attempt < BAR_BACKFILL_RETRY_SECONDS:
@@ -321,15 +326,25 @@ def _is_active(route: Mapping[str, Any]) -> bool:
     return calc.is_active_status(route.get("status"))
 
 
-def _select_routes(routes: list[dict], family: str, include_all: bool) -> list[dict]:
+def _select_routes(
+    routes: list[dict], family: Optional[str], include_all: bool,
+) -> list[dict]:
+    """活跃路由筛选：默认全部算法族的 ``filled > 0`` 路由。
+
+    - ``family`` 非空时才按算法族过滤（人工诊断用）；
+    - ``include_all=True`` 用于人工核对：包含 ``filled == 0`` 的活跃路由。
+    """
+    normalized_family = (family or "").strip().lower()
     selected = []
     for route in routes:
         if not _is_active(route):
             continue
-        if not include_all:
+        if normalized_family:
             algo = calc.classify_algo(route.get("broker") or "", route.get("strategyType"))
-            if algo != family:
+            if algo != normalized_family:
                 continue
+        if not include_all and (calc.to_number(route.get("filled")) or 0.0) <= 0:
+            continue
         selected.append(route)
     return selected
 
@@ -366,23 +381,19 @@ def _interval_for(route: Mapping[str, Any], statuses: dict[str, str],
 
     current = samples[-1]
     start_epoch = calc.parse_route_start_epoch(route, now_utc, server_tz=server_tz)
-    # 仅当订阅基线缺失且覆盖不到路由起点、或现有基线已是 since_first_sample 时，
-    # 才尝试用 bar 回填；订阅能正常建立 since_route_start 时保持原路径不变。
+    # 目标：Ivl Vol 的区间起点 = 路由起点（since_route_start_bar）。只要尚未对齐
+    # 到 bar 路由起点基线且能解析路由起始，就尝试用 J3 final bar 回填；现有
+    # since_route_start 的订阅锚点样本可能早于路由起点，也一并升级。
     # stale_volume / stale_vwap 时 current 含过期字段，回填后会被持久化固化，跳过。
     with _LOCK:
         existing_baseline = (_BASELINES.get(_route_key(route)) or {}).get("baseline")
     bar_source = str(getattr(settings, "ROUTE_SPEED_BAR_SOURCE", "fallback") or "").strip().lower()
+    existing_basis = existing_baseline.basis if existing_baseline is not None else None
     need_backfill = (
         bar_source != "off"
         and status not in ("stale_volume", "stale_vwap")
         and start_epoch is not None
-        and (
-            (existing_baseline is not None and existing_baseline.basis == "since_first_sample")
-            or (
-                existing_baseline is None
-                and _sample_at_or_before(samples, start_epoch) is None
-            )
-        )
+        and existing_basis != "since_route_start_bar"
     )
     if need_backfill:
         _maybe_backfill_baseline(route, current, start_epoch, now_epoch, now_utc)
@@ -498,6 +509,7 @@ def _row_for_route(route: Mapping[str, Any], statuses: dict[str, str],
         route_elapsed_min=_route_elapsed_min(route, now_utc, now_epoch, server_tz),
         observed_min=observed_min,
         cum_volume=calc.to_number(quote.get("VOLUME")),
+        market_close_at=calc.market_close_at(route, now_utc),
     )
 
 
@@ -516,12 +528,17 @@ def _snapshot_payload(rows: list[dict], active_count: int, family: str,
     }
 
 
-def compute_snapshot(bloomberg: Any, *, family: str = "vwap", include_all: bool = False,
+def compute_snapshot(bloomberg: Any, *, family: Optional[str] = None,
+                     include_all: bool = False,
                      now: Optional[datetime] = None,
                      now_epoch: Optional[float] = None,
                      persisted_params: Optional[Mapping[str, Mapping[str, Any]]] = None,
                      server_tz: Optional[tzinfo] = None) -> dict:
     """装配当前所有活跃路由的实时速度快照（只读，无副作用）。
+
+    默认返回全部算法族中「活跃且 filled > 0」的路由；``family`` 可选过滤，
+    ``include_all=True`` 用于人工核对（包含 filled=0）。行情采样覆盖所有活跃
+    路由 ticker，避免未成交路由开始成交后丢失路由起点前的样本。
 
     ``now`` 为带时区的 UTC 时刻（缺省取当前）；行情 ``updated_at`` 是服务器本地
     naive 时间，路由起始时刻是交易所本地 naive 时间，两者分别换算，不混用。
@@ -531,8 +548,11 @@ def compute_snapshot(bloomberg: Any, *, family: str = "vwap", include_all: bool 
     server_now = now_utc.astimezone().replace(tzinfo=None)
 
     routes = list(bloomberg.get_cached_routes() or [])
-    active = _select_routes(routes, family, include_all)
-    tickers = sorted({str(route.get("ticker")) for route in active if route.get("ticker")})
+    shown = _select_routes(routes, family, include_all)
+    active_all = [route for route in routes if _is_active(route)]
+    tickers = sorted({
+        str(route.get("ticker")) for route in active_all if route.get("ticker")
+    })
     statuses = record_samples(
         bloomberg, tickers, now_epoch=current_epoch, now_local=server_now,
     )
@@ -542,8 +562,10 @@ def compute_snapshot(bloomberg: Any, *, family: str = "vwap", include_all: bool 
         _row_for_route(
             route, statuses, current_epoch, now_utc, quotes, persisted_params, server_tz,
         )
-        for route in active
+        for route in shown
     ]
     rows.sort(key=lambda row: (-_severity_rank(row), -(row.get("cap_ratio") or 0.0)))
     _prune_state(current_epoch)
-    return _snapshot_payload(rows, len(active), family, include_all, now_utc)
+    return _snapshot_payload(
+        rows, len(shown), (family or "all"), include_all, now_utc,
+    )

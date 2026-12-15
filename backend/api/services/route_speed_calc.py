@@ -20,7 +20,11 @@ from typing import Any, Callable, Mapping, Optional
 from zoneinfo import ZoneInfo
 
 from data_access.common.exchange_tz import get_exchange_timezone
+from platform_data.adapters.session import ExchangeSessionAdapter
 from platform_data.contracts.algo_taxonomy import classify_algo
+from services.market_session import EXCHANGE_ALIASES, exchange_for_ticker
+
+_SESSIONS = ExchangeSessionAdapter()
 
 #: 阈值版本（变更即升版；随响应下发）
 ROUTE_SPEED_THRESHOLDS_VERSION = "route-speed-v1"
@@ -288,6 +292,51 @@ def planned_minutes(route: Mapping[str, Any]) -> Optional[float]:
     return (end - start) / 60.0
 
 
+def _session_exchange(route: Mapping[str, Any]) -> Optional[str]:
+    """路由 exchange → 交易所会话注册表键；支持 ticker 后缀与别名兜底。"""
+    raw = str(route.get("exchange") or "").strip().upper()
+    ticker_exchange = (
+        exchange_for_ticker(str(route.get("ticker") or ""))
+        if route.get("ticker") else ""
+    )
+    for code in (raw, ticker_exchange):
+        if not code:
+            continue
+        normalized = EXCHANGE_ALIASES.get(code, code)
+        if _SESSIONS.get_session(normalized) is not None:
+            return normalized
+    return None
+
+
+def market_close_at(route: Mapping[str, Any], now: datetime) -> Optional[str]:
+    """该路由交易所当日的收市时刻（ISO UTC）；半日市覆盖优先，未知市场返回 None。
+
+    使用交易所本地日期与交易所时区换算 UTC；不猜、不补节假日日历。
+    """
+    exchange = _session_exchange(route)
+    if not exchange:
+        return None
+    session = _SESSIONS.get_session(exchange)
+    if session is None:
+        return None
+    try:
+        exchange_tz = ZoneInfo(session.timezone)
+    except Exception:  # noqa: BLE001 - 缺 tzdata 时退化为不可得
+        return None
+    now_utc = _coerce_utc(now)
+    local_date = now_utc.astimezone(exchange_tz).date()
+    close_text = _SESSIONS.closing_time_for(exchange, local_date) or session.market_close
+    seconds = _hms_seconds(close_text)
+    if seconds is None:
+        return None
+    close_local = datetime(
+        local_date.year, local_date.month, local_date.day,
+        seconds // 3600, (seconds % 3600) // 60, seconds % 60,
+        tzinfo=exchange_tz,
+    )
+    return close_local.astimezone(timezone.utc).isoformat()
+
+
 # ---------------------------------------------------------------------------
 # 区间市场
 # ---------------------------------------------------------------------------
@@ -469,6 +518,7 @@ def build_route_speed_row(
     observed_min: Optional[float],
     cum_volume: Optional[float] = None,
     thresholds: Optional[Mapping[str, float]] = None,
+    market_close_at: Optional[str] = None,
 ) -> dict:
     """装配单条路由的实时速度行；不可得字段为 None 并在 data_status 标原因。"""
     limits = dict(ROUTE_SPEED_THRESHOLDS)
@@ -503,6 +553,8 @@ def build_route_speed_row(
             participation["interval_participation"] / cap
             if participation["interval_participation"] is not None and cap else None
         ),
+        # 交易所当日收市时刻（ISO UTC）；Remaining 按它倒计时，与策略窗口无关。
+        "market_close_at": market_close_at,
         "planned_minutes": plan_min,
         "data_status": _data_status(interval, baseline, observed_min, cap_source, plan_min, limits),
     })
