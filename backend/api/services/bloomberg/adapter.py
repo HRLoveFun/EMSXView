@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import threading
+import time
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 
@@ -71,6 +74,15 @@ class BloombergEMSXService:
 
         # Backward-compatible async lock (kept for connect())
         self._lock = asyncio.Lock()
+
+        # 日度 ADV5D 兜底缓存（mktdata 不推送 VOLUME_AVG_5D；见
+        # docs/report-marketview-live-fields.md）。按标的节流查库，避免
+        # /api/orders 轮询重复读取 bdib_daily_summary。
+        self._daily_adv5d: Dict[str, float] = {}
+        self._daily_adv5d_queried: set = set()
+        self._daily_adv5d_loaded_at: Optional[float] = None
+        self._daily_adv5d_ttl_s = 300.0
+        self._daily_adv5d_lock = threading.Lock()
 
     def set_main_loop(self, loop) -> None:
         """注入主事件循环 (S4/034)：订阅线程的持久化/广播依赖此引用。"""
@@ -328,6 +340,59 @@ class BloombergEMSXService:
 
     # ── Public API: Orders (combines subscription + enrichment) ───────
 
+    def _daily_adv5d_for(self, symbols: set) -> Dict[str, float]:
+        """订单标的日度 ADV5D（bdib_daily_summary.adv_5d；缺失不补 0）。"""
+        with self._daily_adv5d_lock:
+            now = time.monotonic()
+            stale = (
+                self._daily_adv5d_loaded_at is None
+                or now - self._daily_adv5d_loaded_at >= self._daily_adv5d_ttl_s
+            )
+            if stale:
+                self._daily_adv5d = {}
+                self._daily_adv5d_queried = set()
+                self._daily_adv5d_loaded_at = now
+                pending = sorted(symbols)
+            else:
+                pending = sorted(symbols - self._daily_adv5d_queried)
+            if pending:
+                fetched = self._fetch_daily_adv5d(pending)
+                if fetched is not None:
+                    self._daily_adv5d.update(fetched)
+                    self._daily_adv5d_queried.update(pending)
+            return dict(self._daily_adv5d)
+
+    def _fetch_daily_adv5d(self, pending: list) -> Optional[Dict[str, float]]:
+        try:
+            from platform_data.adapters import DailyBaselineAdapter
+
+            return DailyBaselineAdapter().get_adv5d(pending)
+        except Exception as exc:  # noqa: BLE001 - 基线缺失降级为无 ADV
+            logger.warning(f"Daily ADV5D lookup failed: {exc}")
+            return None
+
+    def _effective_price_changes(self) -> Dict[str, float]:
+        """实时涨跌幅（%）：CHG_PCT_1D 优先，缺失时用 LAST ÷ 前收回落。"""
+        merged: Dict[str, float] = {}
+        for ticker, value in dict(self._enrich.price_changes).items():
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(number):
+                merged[ticker] = round(number, 2)
+        for ticker, quote in dict(self._enrich.intraday_quotes).items():
+            if ticker in merged:
+                continue
+            try:
+                last = float(quote.get("LAST_PRICE"))
+                prev = float(quote.get("PREV_CLOSE_VALUE_REALTIME"))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(last) and math.isfinite(prev) and last > 0 and prev > 0:
+                merged[ticker] = round((last / prev - 1) * 100, 2)
+        return merged
+
     async def get_orders(self, filters: Optional[OrderFilters] = None) -> List[Order]:
         """Return enriched orders from the live subscription cache."""
         if not await self.connect():
@@ -378,10 +443,13 @@ class BloombergEMSXService:
                 order_last_prices[seq_str] = route.lastPrice
 
         odd_lot_mkts = set(settings.ODD_LOT_MARKETS)
+        symbols = {o.symbol for o in orders if o.symbol}
+        adv5d = await asyncio.to_thread(self._daily_adv5d_for, symbols)
+        adv5d.update(self._enrich.adv5d)  # mktdata 推送值优先（若终端将来推送）
         enriched = enrich_orders(
             orders,
-            price_changes=dict(self._enrich.price_changes),
-            adv5d=dict(self._enrich.adv5d),
+            price_changes=self._effective_price_changes(),
+            adv5d=adv5d,
             mkt_vwap=dict(self._enrich.mkt_vwap),
             fx_rates=dict(self._enrich.fx_rates),
             ticker_currencies=dict(self._enrich.ticker_currencies),
