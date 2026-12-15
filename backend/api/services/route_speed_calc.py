@@ -6,7 +6,7 @@
 - 区间 VWAP = (当前累计 VWAP×量 − 基线累计 VWAP×量) ÷ 区间量；
 - 区间参与率 = 路由成交增量 ÷ 区间市场量；
 - 日累计参与率 = dayFill ÷ 当日累计市场量（区间参与率的下界，仅下界已超 cap 才告警）；
-- 价格偏离按方向取不利符号：BUY 买高为正、SELL 卖低为正。
+- 价格偏离符号：`(Avg Px − Ivl VWAP) × sign`，sign：BUY=-1、SELL=+1（正=有利、负=不利）；`VWAP_DEVIATION` 按不利幅度 `-Dev bps` 告警。
 
 任何不可得指标一律 None + ``data_status`` 标注原因，不插值、不猜数。
 """
@@ -462,18 +462,31 @@ def _speeds(qty: dict, baseline: Optional[Baseline], observed_min: Optional[floa
     }
 
 
+def _deviation_sign(side: str) -> float:
+    """偏离符号：BUY -1、SELL +1（正=有利，负=不利）。"""
+    return -1.0 if side == "BUY" else (1.0 if side == "SELL" else 0.0)
+
+
 def _price_deviation_price(qty: dict, side: str, interval: IntervalMarket) -> Optional[float]:
-    """不利方向偏离（价格单位）：BUY 买高为正、SELL 卖低为正。"""
+    """价格偏离：(Avg Px − Ivl VWAP) × sign；BUY 买低为正、SELL 卖高为正。"""
     if qty["avg_price"] is None or not interval.vwap:
         return None
-    sign = 1.0 if side == "BUY" else (-1.0 if side == "SELL" else 0.0)
+    sign = _deviation_sign(side)
     if not sign:
         return None
     return (qty["avg_price"] - interval.vwap) * sign
 
 
+def _notional_deviation(qty: dict, side: str, interval: IntervalMarket) -> Optional[float]:
+    """名义偏离：(Avg Px − Ivl VWAP) × sign × Filled。"""
+    price = _price_deviation_price(qty, side, interval)
+    if price is None:
+        return None
+    return price * qty["filled"]
+
+
 def _price_deviation(qty: dict, side: str, interval: IntervalMarket) -> Optional[float]:
-    """不利方向偏离（bps）：BUY 买高为正、SELL 卖低为正。"""
+    """偏离（bps）：(Avg Px − Ivl VWAP) × sign ÷ Ivl VWAP × 1e4（正=有利，负=不利）。"""
     price = _price_deviation_price(qty, side, interval)
     if price is None or not interval.vwap:
         return None
@@ -555,7 +568,7 @@ def build_route_speed_row(
         "baseline_filled": baseline.filled if baseline is not None else None,
         "interval_volume": interval.volume,
         "interval_vwap": interval.vwap,
-        "vwap_dev": _price_deviation_price(qty, row["side"], interval),
+        "vwap_dev": _notional_deviation(qty, row["side"], interval),
         "vwap_dev_bps": _price_deviation(qty, row["side"], interval),
         "vol_cap": cap,
         "cap_ratio": (
@@ -665,10 +678,12 @@ def _schedule_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]) -> 
 
 def _deviation_flags(row: Mapping[str, Any], thresholds: Mapping[str, float]) -> list[dict]:
     deviation = row.get("vwap_dev_bps")
+    # 正=有利、负=不利；告警只看不利幅度（-Dev bps）。
+    adverse = (-deviation) if deviation is not None else None
     flag = _ratio_flag(
-        "VWAP_DEVIATION", deviation,
+        "VWAP_DEVIATION", adverse,
         thresholds["vwap_dev_warn_bps"], thresholds["vwap_dev_critical_bps"],
-        lambda: f"adverse {deviation:.1f} bps vs interval VWAP {row['interval_vwap']:.4f}",
+        lambda: f"adverse {adverse:.1f} bps vs interval VWAP {row['interval_vwap']:.4f}",
     )
     return [flag] if flag else []
 

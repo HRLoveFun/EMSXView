@@ -37,8 +37,8 @@ function row(overrides: Partial<RouteSpeedRow> = {}): RouteSpeedRow {
     baseline_filled: 0,
     interval_volume: 979_638,
     interval_vwap: 77.544493,
-    vwap_dev: 0.078007,
-    vwap_dev_bps: 10.059644080721435,
+    vwap_dev: -624.056,
+    vwap_dev_bps: -10.059644080721435,
     vol_cap: 0.05,
     cap_ratio: 0.016332563661270796,
     market_close_at: null,
@@ -137,8 +137,8 @@ describe('RouteSpeedBoard rendering', () => {
     expect(screen.getByText('0.02×')).toBeInTheDocument(); // Cap×
     expect(screen.getByText('77.5445')).toBeInTheDocument(); // Ivl VWAP
     expect(screen.getByText('77.6225')).toBeInTheDocument(); // Avg Px
-    expect(screen.getByText('+0.0780')).toBeInTheDocument(); // Dev (price units)
-    expect(screen.getByText('+10.1')).toBeInTheDocument(); // Dev bps
+    expect(screen.getByText('-624.06')).toBeInTheDocument(); // Dev (notional = price diff × sign × filled)
+    expect(screen.getByText('-10.1')).toBeInTheDocument(); // Dev bps
     expect(screen.getByText('VWAP_DEVIATION')).toBeInTheDocument();
     expect(screen.getByText('no schedule')).toBeInTheDocument();
   });

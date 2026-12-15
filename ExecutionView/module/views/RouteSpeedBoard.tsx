@@ -79,27 +79,27 @@ function Row({ row, asOf, nowMs }: { row: RouteSpeedRow; asOf: string; nowMs: nu
       <td
         className={`px-2 py-1.5 text-right font-mono ${
           row.data_status.deviation === 'ok'
-            ? tone(row.vwap_dev_bps, 10, 25)
+            ? tone(row.vwap_dev_bps == null ? null : -row.vwap_dev_bps, 10, 25)
             : 'text-muted-foreground'
         }`}
         title={
           row.data_status.deviation === 'partial'
             ? 'Partial window: Avg Px covers the full route, Ivl VWAP only since first sample'
-            : 'Adverse (Avg Px − Ivl VWAP); + = adverse'
+            : '(Avg Px − Ivl VWAP) × sign × Filled; sign: BUY=-1, SELL=+1; + = favorable, − = adverse'
         }
       >
-        {formatSigned(row.vwap_dev, 4)}
+        {formatSigned(row.vwap_dev, 2)}
       </td>
       <td
         className={`px-2 py-1.5 text-right font-mono ${
           row.data_status.deviation === 'ok'
-            ? tone(row.vwap_dev_bps, 10, 25)
+            ? tone(row.vwap_dev_bps == null ? null : -row.vwap_dev_bps, 10, 25)
             : 'text-muted-foreground'
         }`}
         title={
           row.data_status.deviation === 'partial'
             ? 'Partial window: Avg Px covers the full route, Ivl VWAP only since first sample'
-            : undefined
+            : '(Avg Px − Ivl VWAP) × sign ÷ Ivl VWAP × 1e4; + = favorable, − = adverse'
         }
       >
         {formatSigned(row.vwap_dev_bps)}
@@ -151,8 +151,8 @@ const HEADERS: Array<[string, string, string]> = [
   ['Cap×', 'text-right', 'Ivl Fill% ÷ Vol Cap'],
   ['Ivl VWAP', 'text-right', 'Volume-weighted interval market VWAP'],
   ['Avg Px', 'text-right', 'Route average fill price'],
-  ['Dev', 'text-right', 'Adverse (Avg Px − Ivl VWAP) price deviation'],
-  ['Dev bps', 'text-right', 'Adverse (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4'],
+  ['Dev', 'text-right', '(Avg Px − Ivl VWAP) × sign × Filled; sign BUY=-1 SELL=+1 (+ favorable)'],
+  ['Dev bps', 'text-right', '(Avg Px − Ivl VWAP) × sign ÷ Ivl VWAP × 1e4 (+ favorable)'],
   ['Flags', 'text-left', 'Triggered rule codes (hover for evidence)'],
   ['Data', 'text-left', 'Unavailable reasons; ok when all inputs present'],
 ];
@@ -311,7 +311,8 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
           <div>
             Ivl Vol = Δ cumulative market volume since route start (J3 10s bar backfill preferred; sample anchor
             fallback) · Ivl Fill% = Δfilled ÷ Ivl Vol · Vol Cap = strategy PartRate1/2 (live preferred; order-time
-            snapshot fallback) · Cap× = Ivl Fill% ÷ Vol Cap · Dev = adverse (Avg Px − Ivl VWAP) · Dev bps = Dev ÷ Ivl VWAP × 1e4
+            snapshot fallback) · Cap× = Ivl Fill% ÷ Vol Cap · Dev = (Avg Px − Ivl VWAP) × sign × Filled · Dev bps = (Avg Px
+            − Ivl VWAP) × sign ÷ Ivl VWAP × 1e4 · sign: BUY=-1, SELL=+1 (+ favorable, − adverse)
           </div>
           <div>
             Dev bps only flags when the interval starts at route start; "since first sample" is shown muted

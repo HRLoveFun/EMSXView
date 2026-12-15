@@ -235,28 +235,28 @@ def test_behind_schedule_is_not_flagged():
 
 def test_buy_adverse_deviation_flagged():
     row = _row(_route(avgPrice=100.11), interval=_interval(vwap=100.0))
-    assert row["vwap_dev"] == pytest.approx(0.11, abs=1e-9)
-    assert row["vwap_dev_bps"] == pytest.approx(11.0, abs=1e-6)
+    assert row["vwap_dev"] == pytest.approx(-0.11 * 2_000, abs=1e-6)
+    assert row["vwap_dev_bps"] == pytest.approx(-11.0, abs=1e-6)
     assert "VWAP_DEVIATION" in _codes(row)
     assert row["severity"] == "warning"
 
 
 def test_buy_favorable_deviation_not_flagged():
     row = _row(_route(avgPrice=99.89), interval=_interval(vwap=100.0))
-    assert row["vwap_dev"] == pytest.approx(-0.11, abs=1e-9)
-    assert row["vwap_dev_bps"] == pytest.approx(-11.0, abs=1e-6)
+    assert row["vwap_dev"] == pytest.approx(0.11 * 2_000, abs=1e-6)
+    assert row["vwap_dev_bps"] == pytest.approx(11.0, abs=1e-6)
     assert "VWAP_DEVIATION" not in _codes(row)
 
 
 def test_sell_direction_inverts_deviation():
     adverse = _row(_route(side="SELL", avgPrice=99.89), interval=_interval(vwap=100.0))
-    assert adverse["vwap_dev"] == pytest.approx(0.11, abs=1e-9)
-    assert adverse["vwap_dev_bps"] == pytest.approx(11.0, abs=1e-6)
+    assert adverse["vwap_dev"] == pytest.approx(-0.11 * 2_000, abs=1e-6)
+    assert adverse["vwap_dev_bps"] == pytest.approx(-11.0, abs=1e-6)
     assert "VWAP_DEVIATION" in _codes(adverse)
 
     favorable = _row(_route(side="SELL", avgPrice=100.11), interval=_interval(vwap=100.0))
-    assert favorable["vwap_dev"] == pytest.approx(-0.11, abs=1e-9)
-    assert favorable["vwap_dev_bps"] == pytest.approx(-11.0, abs=1e-6)
+    assert favorable["vwap_dev"] == pytest.approx(0.11 * 2_000, abs=1e-6)
+    assert favorable["vwap_dev_bps"] == pytest.approx(11.0, abs=1e-6)
     assert "VWAP_DEVIATION" not in _codes(favorable)
 
 
@@ -270,7 +270,7 @@ def test_missing_interval_vwap_skips_deviation_flag():
 
 def test_vwap_deviation_critical():
     row = _row(_route(avgPrice=100.26), interval=_interval(vwap=100.0))
-    assert row["vwap_dev_bps"] == pytest.approx(26.0, abs=1e-6)
+    assert row["vwap_dev_bps"] == pytest.approx(-26.0, abs=1e-6)
     assert row["severity"] == "critical"
 
 
@@ -636,7 +636,7 @@ def test_deviation_not_flagged_when_baseline_is_first_sample():
         interval=_interval(vwap=100.0),
         baseline=_baseline(basis="since_first_sample"),
     )
-    assert row["vwap_dev_bps"] == pytest.approx(11.0)  # BUY 买高 100.11 vs 100.00
+    assert row["vwap_dev_bps"] == pytest.approx(-11.0)  # BUY 买高 100.11 vs 100.00（负=不利）
     assert row["data_status"]["deviation"] == "partial"
     assert all(flag["code"] != "VWAP_DEVIATION" for flag in row["flags"])
 
