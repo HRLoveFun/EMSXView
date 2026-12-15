@@ -215,7 +215,14 @@ async def ws_market_state(
                 await ws.send_text(
                     json.dumps({"type": "market_state", "data": {"enabled": False, "tickers": []}})
                 )
-            await asyncio.sleep(max(0.05, float(settings.EMSXVIEW_MARKET_STATE_PUSH_INTERVAL)))
+            # 等待推送间隔，同时监听客户端断开：避免连接关闭后任务滞留
+            interval = max(0.05, float(settings.EMSXVIEW_MARKET_STATE_PUSH_INTERVAL))
+            try:
+                message = await asyncio.wait_for(ws.receive(), timeout=interval)
+            except asyncio.TimeoutError:
+                continue
+            if message.get("type") == "websocket.disconnect":
+                return
     except (WebSocketDisconnect, RuntimeError):
         return
     except Exception:
