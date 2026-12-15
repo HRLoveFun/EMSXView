@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import math
+from datetime import datetime, timedelta
 from statistics import median
 from typing import Iterable, Sequence
 
@@ -28,6 +29,9 @@ logger = logging.getLogger(__name__)
 
 # raw_bdib 点查上限（access-guide 通道规则，tasks.md DL-10）
 MAX_TICKER_DAY_POINTS = 100
+
+#: 日度 ADV5D 允许的最大滞后（自然日）；超过视为该票基线陈旧、不返回（不拿旧量当分母）
+ADV5D_MAX_STALE_DAYS = 14
 
 
 # ── 纯函数（无 IO） ────────────────────────────────────────────────────────────
@@ -175,6 +179,59 @@ class DailyBaselineAdapter:
             self._baseline_for(ticker, as_of=as_of, excluded=excluded, mgr=connection_manager)
             for ticker in equ_tickers
         ]
+
+    def get_adv5d(
+        self,
+        equ_tickers: Sequence[str],
+        *,
+        as_of: str | None = None,
+        connection_manager=None,
+    ) -> dict[str, float]:
+        """逐票最新日度 ADV5D（shares；缺失/≤0 的票不出现，不补 0）。
+
+        供 ExecutionView 订单富化兜底：Bloomberg mktdata 不推送
+        ``VOLUME_AVG_5D``（见 docs/report-marketview-live-fields.md）。
+        """
+        tickers = [t for t in dict.fromkeys(equ_tickers) if t]
+        if not tickers:
+            return {}
+        if connection_manager is None:
+            from data_access import ConnectionManager
+
+            connection_manager = ConnectionManager()
+        from platform_data.contracts.db_constants import BDIB_DAILY_SUMMARY_TABLE
+
+        conn = connection_manager.get_connection("raw_bdib")
+        try:
+            cutoff = as_of or "99999999"
+            ref_row = conn.execute(
+                f"SELECT MAX(trade_date) FROM {BDIB_DAILY_SUMMARY_TABLE} WHERE trade_date <= ?",
+                (cutoff,),
+            ).fetchone()
+            if not ref_row or not ref_row[0]:
+                return {}
+            lower = (
+                datetime.strptime(str(ref_row[0]), "%Y%m%d")
+                - timedelta(days=ADV5D_MAX_STALE_DAYS)
+            ).strftime("%Y%m%d")
+            result: dict[str, float] = {}
+            for start in range(0, len(tickers), MAX_TICKER_DAY_POINTS):
+                chunk = tickers[start:start + MAX_TICKER_DAY_POINTS]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"SELECT s.equ_ticker, s.adv_5d FROM {BDIB_DAILY_SUMMARY_TABLE} s "
+                    "JOIN (SELECT equ_ticker, MAX(trade_date) AS trade_date "
+                    f"FROM {BDIB_DAILY_SUMMARY_TABLE} WHERE equ_ticker IN ({placeholders}) "
+                    "AND trade_date BETWEEN ? AND ? GROUP BY equ_ticker) m "
+                    "ON s.equ_ticker = m.equ_ticker AND s.trade_date = m.trade_date",
+                    (*chunk, lower, cutoff),
+                ).fetchall()
+                for ticker, adv5d in rows:
+                    if adv5d is not None and float(adv5d) > 0:
+                        result[str(ticker)] = float(adv5d)
+            return result
+        finally:
+            conn.close()
 
     # ── 内部 ──
 

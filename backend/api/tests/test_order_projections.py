@@ -159,3 +159,21 @@ def test_missing_fx_leaves_value_none():
     enriched = enrich_one(order, fx_rates={})
     assert enriched.currency == "ILs"
     assert enriched.dollarValueUsd is None
+
+
+def test_adv5d_and_pct_change_are_projected():
+    """MonitorBoard 条件依赖的 adv5d / pctChange 写入订单投影。"""
+    order = make_order(
+        symbol="ZAB PW Equity",
+        exchange="PW",
+        currency="PLN",
+        price=31.44,
+        quantity=1_935_725,
+    )
+    enriched = enrich_one(
+        order,
+        adv5d={"ZAB PW Equity": 1_263_960.4},
+        price_changes={"ZAB PW Equity": 0.32},
+    )
+    assert enriched.adv5d == 1_263_960.4
+    assert enriched.pctChange == 0.32

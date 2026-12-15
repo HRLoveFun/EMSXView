@@ -185,3 +185,30 @@ class TestBaselineIntegration:
             ["SEC_A US Equity"], connection_manager=baseline_db
         )
         assert baselines[0].log_volume_z > 0  # 放量 → 正 z（旧口径 2× 即 warning）
+
+    def test_get_adv5d_latest_positive_only(self, tmp_path: Path):
+        """日度 ADV5D：取每票最新交易日；缺失/零值/陈旧不返回（不补 0）。"""
+        db_path = tmp_path / "raw_bdib.db"
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("CREATE TABLE bdib_daily_summary (equ_ticker TEXT, trade_date TEXT, adv_5d REAL)")
+        conn.executemany(
+            "INSERT INTO bdib_daily_summary VALUES (?, ?, ?)",
+            [
+                ("ZAB PW Equity", "20261213", 400_000.0),
+                ("ZAB PW Equity", "20261214", 1_263_960.4),
+                ("ZERO US Equity", "20261214", 0.0),
+                ("OLD US Equity", "20260901", 500_000.0),
+            ],
+        )
+        conn.commit()
+        conn.close()
+        mgr = ConnectionManager(path_overrides={"raw_bdib": db_path})
+        result = DailyBaselineAdapter().get_adv5d(
+            ["ZAB PW Equity", "ZERO US Equity", "OLD US Equity", "NOPE US Equity"],
+            connection_manager=mgr,
+        )
+        assert result == {"ZAB PW Equity": 1_263_960.4}
+        earlier = DailyBaselineAdapter().get_adv5d(
+            ["ZAB PW Equity"], as_of="20261213", connection_manager=mgr
+        )
+        assert earlier == {"ZAB PW Equity": 400_000.0}
