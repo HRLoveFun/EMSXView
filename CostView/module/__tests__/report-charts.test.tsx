@@ -35,24 +35,26 @@ afterEach(() => {
 });
 
 describe('Report 图表买卖方向拆分渲染', () => {
-  it('成交金额排名渲染买卖堆叠柱', async () => {
+  it('成交金额排名渲染买 / 卖 / 其他堆叠柱与图例', async () => {
     const { container } = render(
       <MarketNotionalRankingChart
         rows={[
           {
             exchange: 'US', name: '美国', route_count: 10, order_count: 7,
-            notional: 1500000, notional_usd: 1500000,
-            buy_notional_usd: 900000, sell_notional_usd: 600000, other_notional_usd: 0,
+            notional: 1750000, notional_usd: 1750000,
+            buy_notional_usd: 900000, sell_notional_usd: 600000, other_notional_usd: 250000,
           },
         ]}
       />,
     );
     await waitFor(() => {
-      expect(container.querySelectorAll('.recharts-bar-rectangle').length).toBeGreaterThan(0);
+      // 一行 × 3 根堆叠柱（买 / 卖 / 其他）
+      expect(container.querySelectorAll('.recharts-bar-rectangle').length).toBe(3);
+      expect(container.querySelectorAll('.recharts-legend-item').length).toBe(3);
     });
   });
 
-  it('pnl_vwap 分布渲染买卖堆叠柱', async () => {
+  it('pnl_vwap 分布渲染买卖堆叠柱（其他全为 0 时不渲染其他柱）', async () => {
     const { container } = render(
       <PnlHistogram
         data={{
@@ -66,11 +68,13 @@ describe('Report 图表买卖方向拆分渲染', () => {
       />,
     );
     await waitFor(() => {
-      expect(container.querySelectorAll('.recharts-bar-rectangle').length).toBeGreaterThan(0);
+      // 两个桶 × 2 根柱（买 / 卖）
+      expect(container.querySelectorAll('.recharts-bar-rectangle').length).toBe(4);
+      expect(container.querySelectorAll('.recharts-legend-item').length).toBe(2);
     });
   });
 
-  it('Broker / Algo 排行渲染全部 / 买入 / 卖出分组柱', async () => {
+  it('Broker / Algo 排行渲染全部 / 买入 / 卖出分组柱与图例', async () => {
     const { container } = render(
       <RankingBarChart
         title="Broker 排行（加权 pnl_vwap）"
@@ -84,11 +88,13 @@ describe('Report 图表买卖方向拆分渲染', () => {
       />,
     );
     await waitFor(() => {
-      expect(container.querySelectorAll('.recharts-bar-rectangle').length).toBeGreaterThan(0);
+      // 一行 × 3 根分组柱（全部 / 买入 / 卖出）
+      expect(container.querySelectorAll('.recharts-bar-rectangle').length).toBe(3);
+      expect(container.querySelectorAll('.recharts-legend-item').length).toBe(3);
     });
   });
 
-  it('PWP 分档均值渲染全部 / 买入 / 卖出三线', async () => {
+  it('PWP 分档均值渲染全部 / 买入 / 卖出三线与图例', async () => {
     const { container } = render(
       <PwpCurveChart
         data={[
@@ -99,6 +105,7 @@ describe('Report 图表买卖方向拆分渲染', () => {
     );
     await waitFor(() => {
       expect(container.querySelectorAll('.recharts-line-curve').length).toBe(3);
+      expect(container.querySelectorAll('.recharts-legend-item').length).toBe(3);
     });
   });
 });
