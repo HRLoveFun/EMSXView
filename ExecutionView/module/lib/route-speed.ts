@@ -44,7 +44,7 @@ export interface RouteSpeedGroup {
   severity: RouteSpeedSeverity;
 }
 
-/** 按交易所分组：组内按严重度排序；组间最严重在前，其次交易所字母序。 */
+/** 按交易所分组：组间固定按 exchange 字母序；组内按严重度排序。 */
 export function groupByExchange(rows: RouteSpeedRow[]): RouteSpeedGroup[] {
   const buckets = new Map<string, RouteSpeedRow[]>();
   for (const row of rows) {
@@ -65,11 +65,7 @@ export function groupByExchange(rows: RouteSpeedRow[]): RouteSpeedGroup[] {
       ),
     };
   });
-  return groups.sort(
-    (a, b) =>
-      SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] ||
-      a.exchange.localeCompare(b.exchange),
-  );
+  return groups.sort((a, b) => a.exchange.localeCompare(b.exchange));
 }
 
 /**

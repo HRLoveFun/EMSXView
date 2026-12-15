@@ -41,7 +41,7 @@ ExecutionView/                    # 仓库根级独立模块目录（npm workspa
 
 ## Views：Route Speed（232）
 
-Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全部活跃且 `filled > 0` 的路由（不限定算法族，不默认只看告警），按交易所分组、组内按严重度排序；每个 exchange 分组**默认折叠**，点击组头展开/收起，组头显示路由数与告警数。表格高度随行数自适应，超过视口上限时出现纵向/横向滚动条。模块级 5s 轮询（`useRouteSpeed`）保证切页签不丢基线；页面隐藏时 `useAutoRefresh` 跳过采样。
+Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全部活跃且 `filled > 0` 的路由（不限定算法族，不默认只看告警），按交易所分组（组间固定按 exchange 字母顺序，组内按严重度排序）；每个 exchange 分组**默认折叠**，点击组头展开/收起，组头显示路由数与告警数。表格高度随行数自适应，超过视口上限时出现纵向/横向滚动条。模块级 5s 轮询（`useRouteSpeed`）保证切页签不丢基线；页面隐藏时 `useAutoRefresh` 跳过采样。
 
 数据来自 `GET /api/execution/route-speed`，后端只读订阅缓存（`intraday_quotes` / `mkt_vwap` / `get_cached_routes()`），**不触发 Bloomberg 连接、不等待 INIT_PAINT**。活跃判定用「排除终态」：`ALLOCATED` / `CANCEL` / `CANCELLED` / `FILLED` / `REJECTED` / `DONE` / `EXPIRED` / `BUST` / `CORRECTED` / `COMPLETED` / `ROUTE-ERR` 不纳入；其余非空状态（含 `WORKING` / `PARTFILL` / `QUEUED` / `SENT` / `HOLD` / `CXLREQ` 等及券商新增写法）都显示。默认再按 `filled > 0` 过滤；`family` 可显式按算法族筛选，`include_all=true` 包含 `filled=0` 的活跃路由（人工核对用）。已全成但状态尚未终结的路由不会被剩余量过滤掉。
 
