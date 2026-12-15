@@ -2,7 +2,7 @@
 
 > L1 | 权威：启动与验证流程、常见任务入口、启动器与项目根路径规则 | 不权威：命令完整清单（见 `README.md` §9）、编码与文件放置约定（见 `.codebuddy/rules/coding-style.md`）、项目现状（见 `specs/057-execution-decision-loop/tasks.md`）
 
-> Last updated: 2026-10-29 | Version: 2.3
+> Last updated: 2026-12-15 | Version: 2.4
 > 与 [`README.md` §9 Installation & Running](../README.md#9-installation--running) 对齐
 
 ## 1. 快速启动
@@ -61,13 +61,19 @@ npm run dev
 
 ## 3. 验证清单
 
+本地自检（改动后优先）：
+
+- 运行 `python scripts/devtools/self_check.py`：按改动范围选测（文档 / Python / 前端），跨切面或公共文件自动升级全量；全量权威门禁仍是 CI（约 1.5–2 分钟），同一棵树不重复跑。
+- 修复后只重跑受影响范围；不要把全量 pytest 当成每次小改的默认动作。
+- 输出高风险标记（数据访问 / 契约 / 权限合规 / SQL / golden / boundary）时保留深档复核与对应全量测试。
+
 前端改动：
 
-- 在 frontend 运行 npm run build
+- 在 frontend 运行 npm run build（或按 self_check 提示跑受影响的 typecheck / eslint / vitest）
 
 后端改动：
 
-- 优先运行受影响切面的 pytest，而不是只做全量语法检查
+- 优先运行受影响切面的 pytest，而不是只做全量语法检查（self_check 会按模块名匹配专项用例；匹配不到时回退整包并在输出提示）
 - 如修改了运行时行为，重启后端并做一次接口 smoke test
 
 文档改动：

@@ -97,7 +97,7 @@ jobs:
           python -m pytest MarketView/tests/ -q
       - name: "门禁工具自测 (硬阻断)"
         run: |
-          python -m pytest scripts/quality_gate/tests scripts/cleanup/tests -q
+          python -m pytest scripts/quality_gate/tests scripts/cleanup/tests scripts/devtools/tests -q
       # OE 过度工程规则为建议性（存量债务不阻断），结果进日志便于跟进。
       - name: "质量门禁报告 (建议性)"
         continue-on-error: true

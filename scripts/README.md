@@ -23,6 +23,9 @@ scripts/
 │
 ├── devtools/               # Developer tooling
 │   ├── export-localstorage-cache.js  Browser storage cache export
+│   ├── self_check.py           本地增量自检统一入口（按改动范围选测；全量以 CI 为准）
+│   ├── metrics.py              轻量流程指标 JSONL（logs/process_metrics.jsonl）
+│   ├── tests/                  上述工具自测（接入 CI 门禁工具自测）
 │   └── wt-*.ps1                Git worktree 多任务并行工具集（ADR-0700；wt-gc 负责残留自动清理）
 │
 ├── deploy/                 # Deployment & environment setup
@@ -47,7 +50,9 @@ scripts/
 | Create desktop shortcuts          | `deploy\create-desktop-shortcut.ps1`          |
 | Check startup status              | `diagnose\check-startup-status.ps1`          |
 | J3 bar 量 vs 网关 VOLUME 对账     | `python diagnose/reconcile_j3_bar_volume.py --tickers "ZAB PW Equity" --seconds 60` |
+| 本地增量自检（改动后优先）         | `python devtools/self_check.py`（`--scope full` 全量） |
 | 质量门禁（全量 + 债务报告）        | `python quality_gate.py --report`            |
+| 流程指标记录/汇总                  | `python devtools/metrics.py record --kind review --duration-s 180 --findings 4 --confirmed 2` / `python devtools/metrics.py summary` |
 | 文档地图对账（改文档后）           | `python doc_check.py`（`--strict` 让 WARN 也失败） |
 | 清理门禁（冗余 / 性能热点）        | `python cleanup.py --report`                 |
 | 模块边界审计（CI 同款）            | `python audit_cross_imports.py`              |
