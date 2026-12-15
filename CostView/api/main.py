@@ -33,6 +33,11 @@ async def lifespan(app: FastAPI):
     memory 后端，recommendations 将对本进程外的消费方不可见，
     启动即告警而不是静默失效。
     """
+    try:
+        from data_access.config import warn_if_default_data_dir_unavailable
+        warn_if_default_data_dir_unavailable(logger)
+    except Exception:  # noqa: BLE001 - 诊断日志失败不影响启动
+        pass
     backend = os.getenv("EMSXVIEW_HANDOFF_BACKEND", "memory")
     logger.info(
         "CostView 运行模式=standalone (port %s) handoff_backend=%s",

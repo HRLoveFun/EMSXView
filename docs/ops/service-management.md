@@ -205,7 +205,8 @@ powershell -ExecutionPolicy Bypass -File "service-manager.ps1" start -Environmen
 数据访问：
 
 ```bash
-# 数据根解析优先级：${EMSXVIEW_DATA_DIR} > Config.DEFAULT_DATA_DIR
+# 数据根解析优先级：${EMSXVIEW_DATA_DIR}（空串视为未设置）> Config.DEFAULT_DATA_DIR（~/emsx_data，与上游 DataPipeline 统一）
+# 三个服务启动时若未设 EMSXVIEW_DATA_DIR 且默认目录不存在，会输出 warning（不 fail-fast）
 set EMSXVIEW_DATA_DIR=<data-dir>          # Windows cmd
 $env:EMSXVIEW_DATA_DIR = "<data-dir>"     # PowerShell
 export EMSXVIEW_DATA_DIR=<data-dir>       # Linux / macOS

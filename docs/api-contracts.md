@@ -512,3 +512,10 @@ EMSXView/
 ---
 
 > **维护说明**: 新增 API 端点或修改现有端点 Schema 时，请同步更新本文档。前后端共享枚举值的修改需在两端保持一致性。
+
+
+## Handoff 通道与 Redis 不可用
+
+- Redis 后端 handoff 写入（MarketView→ExecutionView、ExecutionView→CostView、CostView→ExecutionView）采用 Lua 原子 newest-wins：仅在 `generated_at >= existing` 时覆盖，坏 JSON/缺字段视为可覆盖。
+- handoff 读写遇到 Redis 连接/超时异常统一返回 `503` + `error=handoff_redis_unavailable`；参数校验错误（如 strategy_params 超限）仍返回 `422`。
+- 前端 token 续期/清理通过 `emsx:token-changed` 事件通知，AppShell 以最新 token 重建实时 WS 连接。

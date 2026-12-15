@@ -68,6 +68,46 @@ class RedisHandoffExchangeAdapter:
     # 过期结论而无任何新鲜度信号（跨模块一致性缺陷）。
     _TTL_SECONDS = 7 * 24 * 3600
 
+    # newest-wins 原子写脚本：比较 existing.metadata.generated_at 与 incoming 时间戳，
+    # 仅当 incoming >= existing（相等覆盖，与内存后端一致）时写入。坏 JSON / 缺字段
+    # 一律视为可覆盖；返回值 {1, payload} 写入成功 / {0, existing} 保留旧值。
+    _LUA_SET_IF_NEWER = """
+local existing = redis.call('GET', KEYS[1])
+if existing then
+  local ok, decoded = pcall(cjson.decode, existing)
+  if ok and type(decoded) == 'table' then
+    local meta = decoded['metadata']
+    if type(meta) == 'table' then
+      local ts = meta['generated_at']
+      if type(ts) == 'string' and ts > ARGV[2] then
+        return {0, existing}
+      end
+    end
+  end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
+return {1, ARGV[1]}
+"""
+
+    _LUA_HSET_IF_NEWER = """
+local existing = redis.call('HGET', KEYS[1], ARGV[1])
+if existing then
+  local ok, decoded = pcall(cjson.decode, existing)
+  if ok and type(decoded) == 'table' then
+    local meta = decoded['metadata']
+    if type(meta) == 'table' then
+      local ts = meta['generated_at']
+      if type(ts) == 'string' and ts > ARGV[3] then
+        return {0, existing}
+      end
+    end
+  end
+end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[4]))
+return {1, ARGV[2]}
+"""
+
     def __init__(self, redis_url: str = "redis://localhost:6379/0") -> None:
         import redis
         self._redis = redis.from_url(
@@ -101,6 +141,22 @@ class RedisHandoffExchangeAdapter:
             return None
         data = json.loads(raw.decode('utf-8'))
         return self._rebuild_handoff(data)
+
+    def _safe_deserialize_handoff(self, raw: Any) -> ExecutionCandidateHandoff | None:
+        try:
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8")
+            return self._deserialize_handoff(raw)
+        except Exception:  # noqa: BLE001 - 坏旧值视为可覆盖
+            return None
+
+    def _safe_deserialize_post_trade(self, raw: Any) -> ExecutionPostTradeHandoff | None:
+        try:
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8")
+            return self._deserialize_post_trade(raw)
+        except Exception:  # noqa: BLE001 - 坏旧值视为可覆盖
+            return None
 
     def _rebuild_handoff(self, data: dict[str, Any]) -> ExecutionCandidateHandoff:
         """Rebuild an ExecutionCandidateHandoff from serialized JSON, mapping
@@ -231,25 +287,27 @@ class RedisHandoffExchangeAdapter:
             schema_version=str(schema_version or ""),
             pretrade_items=tuple(pretrade_items) if pretrade_items is not None else None,
         )
-        # newest-wins 守卫（与内存后端对齐）：乱序发布保留较新条目。
-        # get+set 非原子（无 WATCH/Lua），极端并发下守卫可被穿透，
-        # 属尽力防护——语义仍优于 blind last-write-wins。
-        current = self.get_market_to_execution()
-        if (
-            current is not None
-            and current.metadata.generated_at > handoff.metadata.generated_at
-        ):
-            _log.warning(
-                "handoff: 乱序发布检测 — 保留较新的 Market→Execution 条目 "
-                "(existing=%s incoming=%s)",
-                current.metadata.generated_at, handoff.metadata.generated_at,
-            )
-            return current
-        # pipeline 原子写入 + TTL，防止进程在 set 与 expire 之间崩溃留下永久条目
-        pipe = self._redis.pipeline()
-        pipe.set(self._KEY_MV_TO_EV, self._serialize(handoff))
-        pipe.expire(self._KEY_MV_TO_EV, self._TTL_SECONDS)
-        pipe.execute()
+        # newest-wins 守卫（与内存后端对齐）：Lua 原子比较并写入，避免并发
+        # 发布时的 get+set 竞态穿透。
+        payload = self._serialize(handoff)
+        result = self._redis.eval(
+            self._LUA_SET_IF_NEWER,
+            1,
+            self._KEY_MV_TO_EV,
+            payload,
+            handoff.metadata.generated_at,
+            self._TTL_SECONDS,
+        )
+        written, returned = result[0], result[1]
+        if not written:
+            kept = self._safe_deserialize_handoff(returned)
+            if kept is not None:
+                _log.warning(
+                    "handoff: 乱序发布检测 — 保留较新的 Market→Execution 条目 "
+                    "(existing=%s incoming=%s)",
+                    kept.metadata.generated_at, handoff.metadata.generated_at,
+                )
+                return kept
         return handoff
 
     def get_market_to_execution(self) -> ExecutionCandidateHandoff | None:
@@ -286,29 +344,34 @@ class RedisHandoffExchangeAdapter:
             strategy_params=_bounded_strategy_params(request.strategy_params),
             candidate_trace_id=request.candidate_trace_id,
         )
-        # newest-wins 守卫：同一订单的乱序发布保留较新条目（尽力防护，非原子）
-        existing = self.get_execution_to_cost(order_id)
-        if (
-            existing is not None
-            and existing.metadata.generated_at > handoff.metadata.generated_at
-        ):
-            _log.warning(
-                "handoff: 乱序发布检测 — 保留 order %s 较新的 Execution→Cost 条目 "
-                "(existing=%s incoming=%s)",
-                order_id,
-                existing.metadata.generated_at, handoff.metadata.generated_at,
-            )
-            return existing
-        # Hash 级 TTL：每次 publish 刷新整个 Hash 的过期时间（条目活跃即续期，
-        # 停止写入 7 天后整体过期，避免陈旧 order→post-trade 映射被无限期消费）
-        pipe = self._redis.pipeline()
-        pipe.hset(self._KEY_EV_TO_CV, order_id, self._serialize(handoff))
-        pipe.expire(self._KEY_EV_TO_CV, self._TTL_SECONDS)
-        pipe.execute()
-        try:
-            self._trim_execution_to_cost()
-        except Exception as exc:  # noqa: BLE001 - 裁剪失败只告警，不撤销已写入条目
-            _log.warning("handoff: Redis ev→cv 容量裁剪失败: %s", exc)
+        # newest-wins 守卫（Lua 原子比较并写入）；Hash 级 TTL 同脚本内刷新。
+        payload = self._serialize(handoff)
+        result = self._redis.eval(
+            self._LUA_HSET_IF_NEWER,
+            1,
+            self._KEY_EV_TO_CV,
+            order_id,
+            payload,
+            handoff.metadata.generated_at,
+            self._TTL_SECONDS,
+        )
+        written, returned = result[0], result[1]
+        if not written:
+            kept = self._safe_deserialize_post_trade(returned)
+            if kept is not None:
+                _log.warning(
+                    "handoff: 乱序发布检测 — 保留 order %s 较新的 Execution→Cost 条目 "
+                    "(existing=%s incoming=%s)",
+                    order_id,
+                    kept.metadata.generated_at, handoff.metadata.generated_at,
+                )
+                return kept
+        else:
+            try:
+                self._trim_execution_to_cost()
+            except Exception as exc:  # noqa: BLE001 - 裁剪失败只告警，不撤销已写入条目
+                _log.warning("handoff: Redis ev→cv 容量裁剪失败: %s", exc)
+            return handoff
         return handoff
 
     def _trim_execution_to_cost(self) -> None:

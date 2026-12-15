@@ -22,7 +22,10 @@ from schemas.handoff import (
     PostTradeHandoffPayload,
 )
 # Phase 5: Use canonical import path (not compatibility re-export)
-from platform_data.adapters.handoff import get_shared_handoff_exchange
+from platform_data.adapters.handoff import (
+    get_shared_handoff_exchange,
+    is_handoff_redis_unavailable,
+)
 from platform_data.contracts import ExecutionToCostHandoffRequest
 
 router = APIRouter(tags=["Handoff"])
@@ -49,7 +52,19 @@ def _serialize_metadata(metadata) -> HandoffMetadataResponse:
 )
 async def get_active_candidate_handoff(user: dict = Depends(verify_token)) -> ApiResponse:
     """Peek the latest MarketView → ExecutionView candidate handoff."""
-    handoff = get_shared_handoff_exchange().get_market_to_execution()
+    try:
+        handoff = get_shared_handoff_exchange().get_market_to_execution()
+    except Exception as exc:  # noqa: BLE001 - 仅 Redis 不可用转 503
+        if is_handoff_redis_unavailable(exc):
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "success": False,
+                    "error": "handoff_redis_unavailable",
+                    "message": "handoff Redis unavailable",
+                },
+            )
+        raise
     if handoff is None:
         return ApiResponse(
             success=True, data=None, message="No active MarketView → ExecutionView handoff"
@@ -133,6 +148,17 @@ async def publish_post_trade_handoff(
                 "message": str(exc),
             },
         )
+    except Exception as exc:  # noqa: BLE001 - 仅 Redis 不可用转 503
+        if is_handoff_redis_unavailable(exc):
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "success": False,
+                    "error": "handoff_redis_unavailable",
+                    "message": "handoff Redis unavailable",
+                },
+            )
+        raise
     return ApiResponse(
         success=True,
         data=PostTradeHandoffPayload(

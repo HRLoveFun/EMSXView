@@ -1,12 +1,12 @@
 r"""EMSXView 只读数据访问层（010-extract-pipeline D3）。
 
 EMSXView 自 010 起为**纯读取消费者**：数据库更新维护已迁往独立仓库
-EMSXDataPipeline（唯一写入方，数据根 D:\db）。本包是 EMSXView 内
+EMSXDataPipeline（唯一写入方，数据根默认 ~/emsx_data）。本包是 EMSXView 内
 ``import DataPipeline`` 的替代物——从 DataPipeline 只读路径裁剪而来：
 
 - ``ConnectionManager``：仅提供 READ tier（sqlite3 URI mode=ro，文件系统级
   拒绝写；不隐式建库）；WRITE/admin 请求直接拒绝。
-- ``Config``：数据目录（默认 ``D:\db``，``EMSXVIEW_DATA_DIR`` 可覆盖）与
+- ``Config``：数据目录（默认 ``~/emsx_data``，``EMSXVIEW_DATA_DIR`` 可覆盖）与
   库名/表名常量——与独立仓库 ``DataPipeline.config`` 保持契约一致，
   由契约测试锁定。
 - 读 repository / MarketStoreReader / exchange_tz 等只读工具随包提供。

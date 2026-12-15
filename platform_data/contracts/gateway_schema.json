@@ -150,7 +150,7 @@
                 },
                 "stale_since": {
                   "type": ["string", "null"],
-                  "description": "非必填。退订时刻；非 null 表示这些值是退订前留下的（宽限期到期后保留而非清空）。重订并收到推送后恢复 null。消费方据此判断是否可采用。"
+                  "description": "非必填。退订时刻；非 null 表示这些值是退订前留下的（宽限期到期后保留而非清空，超过 GATEWAY_QUOTE_STALE_TTL_SECONDS 后被清理）。重订并收到推送后恢复 null。消费方据此判断是否可采用。"
                 }
               }
             }
@@ -173,7 +173,7 @@
             "fields": {
               "type": "array",
               "items": {"type": "string"},
-              "description": "省略时用 limits 对应的默认字段清单（fieldCatalog.mktdata 中 scope 含 default 的项）。"
+              "description": "仅用于字段目录校验（未知字段返回 1001），不改变实际订阅字段；实际订阅字段固定为 GATEWAY_MKTDATA_FIELDS（11 个），输出过滤见 WS / quote 的 fields 参数。"
             }
           }
         }

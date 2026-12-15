@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { getTokenRole, tokenService } from './token-service';
+import { getTokenRole, tokenService, TOKEN_KEY, TOKEN_CHANGED_EVENT } from './token-service';
 
 function tokenWith(payload: Record<string, unknown>): string {
   const encode = (value: unknown): string =>
@@ -33,5 +33,30 @@ describe('getTokenRole', () => {
   it('payload 缺 role 时返回 null', () => {
     tokenService.setToken(tokenWith({ sub: 'u1' }));
     expect(getTokenRole()).toBeNull();
+  });
+});
+
+describe('tokenService 事件广播', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('setToken / clearToken 派发 token 变更事件', () => {
+    const events: Array<string | null> = [];
+    const listener = (e: Event) => events.push((e as CustomEvent).detail);
+    window.addEventListener(TOKEN_CHANGED_EVENT, listener);
+    try {
+      tokenService.setToken('abc');
+      tokenService.clearToken();
+      expect(events).toEqual(['abc', null]);
+    } finally {
+      window.removeEventListener(TOKEN_CHANGED_EVENT, listener);
+    }
+  });
+
+  it('TOKEN_KEY 与 shared http-client 导出一致', async () => {
+    const http = await import('./http-client');
+    expect(http.TOKEN_KEY).toBe(TOKEN_KEY);
+    expect(http.getToken()).toBeNull();
+    tokenService.setToken('xyz');
+    expect(http.getToken()).toBe('xyz');
   });
 });

@@ -11,6 +11,7 @@ from .adapters import (
     RedisHandoffExchangeAdapter,
     MarketReferenceDataAdapter,
     get_shared_handoff_exchange,
+    is_handoff_redis_unavailable,
     get_tca_query_service,
     register_tca_service_impl,
 )

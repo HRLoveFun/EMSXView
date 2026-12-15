@@ -11,6 +11,7 @@ Run:
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,10 +30,21 @@ from routers.monitor_board import router as monitor_board_router  # 057 节点�
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        from data_access.config import warn_if_default_data_dir_unavailable
+        warn_if_default_data_dir_unavailable(logger)
+    except Exception:  # noqa: BLE001 - 诊断日志失败不影响启动
+        pass
+    yield
+
+
 app = FastAPI(
     title="EMSXView — Market View",
     description="Pre-trade market snapshot and candidate handoff service",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

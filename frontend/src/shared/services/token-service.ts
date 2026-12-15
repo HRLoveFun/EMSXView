@@ -5,7 +5,13 @@
  * re-exports tokenService from here for backward compatibility.
  */
 
-const TOKEN_KEY = 'emsx_token';
+export const TOKEN_KEY = 'emsx_token';
+export const TOKEN_CHANGED_EVENT = 'emsx:token-changed';
+
+function notifyTokenChanged(token: string | null): void {
+  if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<string | null>(TOKEN_CHANGED_EVENT, { detail: token }));
+}
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -32,7 +38,13 @@ export function getTokenRole(): string | null {
 }
 
 export const tokenService = {
-  setToken: (token: string) => localStorage.setItem(TOKEN_KEY, token),
+  setToken: (token: string) => {
+    localStorage.setItem(TOKEN_KEY, token);
+    notifyTokenChanged(token);
+  },
   getToken: () => getToken(),
-  clearToken: () => localStorage.removeItem(TOKEN_KEY),
+  clearToken: () => {
+    localStorage.removeItem(TOKEN_KEY);
+    notifyTokenChanged(null);
+  },
 };

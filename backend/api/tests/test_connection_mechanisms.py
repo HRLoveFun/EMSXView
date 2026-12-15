@@ -703,3 +703,189 @@ def test_intraday_reader_uri_escapes_special_directory(tmp_path) -> None:
     reader = IntradayStoreReader("20261027", data_dir=root)
     assert reader.available() is True
     assert reader.dataset_status("intraday_order_snapshots") == "ok"
+
+
+class _FakeLuaRedis:
+    """模拟 Redis eval 的 CAS 脚本语义（bytes 返回，对齐 decode_responses=False）。"""
+
+    def __init__(self) -> None:
+        self.strings: dict[str, bytes] = {}
+        self.hashes: dict[str, dict[str, bytes]] = {}
+        self.expires: list[tuple] = []
+
+    @staticmethod
+    def _newer(script: str) -> bool:
+        return "LUA_HSET" in script or "HGET" in script and "HSET" in script
+
+    def eval(self, script, numkeys, key, *args):
+        if "HGET" in script or "HSET" in script and "cjson" in script and "ARGV[4]" in script:
+            order_id, payload, ts, ttl = args
+            h = self.hashes.setdefault(key, {})
+            existing = h.get(order_id)
+            if existing:
+                try:
+                    data = json.loads(existing)
+                    meta = data.get("metadata") if isinstance(data, dict) else None
+                    if isinstance(meta, dict) and isinstance(meta.get("generated_at"), str):
+                        if meta["generated_at"] > ts:
+                            return [0, existing]
+                except Exception:  # noqa: BLE001 - 坏 JSON 可覆盖
+                    pass
+            h[order_id] = payload if isinstance(payload, bytes) else str(payload).encode("utf-8")
+            self.expires.append((key, ttl))
+            return [1, h[order_id]]
+        payload, ts, ttl = args
+        existing = self.strings.get(key)
+        if existing:
+            try:
+                data = json.loads(existing)
+                meta = data.get("metadata") if isinstance(data, dict) else None
+                if isinstance(meta, dict) and isinstance(meta.get("generated_at"), str):
+                    if meta["generated_at"] > ts:
+                        return [0, existing]
+            except Exception:  # noqa: BLE001
+                pass
+        self.strings[key] = payload if isinstance(payload, bytes) else str(payload).encode("utf-8")
+        self.expires.append((key, ttl))
+        return [1, self.strings[key]]
+
+
+def _make_mv_handoff(adapter, ts: str):
+    import platform_data.contracts.handoff_contracts as hc
+    from platform_data.contracts.market_contracts import MarketCandidatePayload
+    metadata = HandoffMetadata(
+        contract_version="v1", source="MarketView", handoff_target="ExecutionView",
+        generated_at=ts, trace_id="t", origin_trace_id=None, source_maturity="GA",
+    )
+    payload = MarketCandidatePayload(
+        source="test", handoff_target="ExecutionView", trade_date=None,
+        pool_id="p1", pool_label=None, filters=None, sort=None,
+        row_count=0, candidates=[],
+    )
+    return hc.ExecutionCandidateHandoff(
+        metadata=metadata, trade_date=None, pool_id="p1", pool_label=None,
+        candidate_payload=payload,
+    )
+
+
+def test_redis_handoff_mv_newest_wins_is_atomic(monkeypatch) -> None:
+    adapter = object.__new__(RedisHandoffExchangeAdapter)
+    adapter._redis = _FakeLuaRedis()
+    newer = _make_mv_handoff(adapter, "2026-12-15T10:00:00+00:00")
+    older = _make_mv_handoff(adapter, "2026-12-15T09:00:00+00:00")
+    equal = _make_mv_handoff(adapter, "2026-12-15T10:00:00+00:00")
+
+    mp = __import__("pytest").MonkeyPatch()
+    try:
+        mp.setattr("platform_data.adapters.redis_handoff._now_iso", lambda: newer.metadata.generated_at)
+        assert adapter.publish_market_to_execution(newer.candidate_payload).metadata.generated_at == newer.metadata.generated_at
+        mp.setattr("platform_data.adapters.redis_handoff._now_iso", lambda: older.metadata.generated_at)
+        kept = adapter.publish_market_to_execution(older.candidate_payload)
+    finally:
+        mp.undo()
+    assert kept.metadata.generated_at == newer.metadata.generated_at
+    # 相等时间戳覆盖（与内存后端一致）；坏 JSON 可覆盖
+    adapter._redis.strings[adapter._KEY_MV_TO_EV] = b"{broken"
+    mp = __import__("pytest").MonkeyPatch()
+    try:
+        mp.setattr("platform_data.adapters.redis_handoff._now_iso", lambda: equal.metadata.generated_at)
+        written = adapter.publish_market_to_execution(equal.candidate_payload)
+    finally:
+        mp.undo()
+    assert written.metadata.generated_at == "2026-12-15T10:00:00+00:00"
+    assert adapter._redis.expires
+
+
+def test_redis_handoff_ev_newest_wins_is_atomic() -> None:
+    from platform_data.contracts.handoff_contracts import ExecutionToCostHandoffRequest
+    adapter = object.__new__(RedisHandoffExchangeAdapter)
+    adapter._redis = _FakeLuaRedis()
+
+    def _req(ts_holder):
+        return ExecutionToCostHandoffRequest(
+            order_id="1001", parent_execution_id=None, broker="GS", strategy="VWAP",
+            asset_class="EQTY", urgency="normal", route_ids=[], strategy_params={},
+        )
+
+    monkeypatch = __import__("pytest").MonkeyPatch()
+    try:
+        monkeypatch.setattr("platform_data.adapters.redis_handoff._now_iso", lambda: "2026-12-15T10:00:00+00:00")
+        first = adapter.publish_execution_to_cost(_req(None))
+        monkeypatch.setattr("platform_data.adapters.redis_handoff._now_iso", lambda: "2026-12-15T09:00:00+00:00")
+        kept = adapter.publish_execution_to_cost(_req(None))
+    finally:
+        monkeypatch.undo()
+    assert kept.metadata.generated_at == "2026-12-15T10:00:00+00:00"
+    assert first.order_id == "1001"
+
+
+def test_handoff_redis_unavailable_classification() -> None:
+    from platform_data.adapters.handoff import is_handoff_redis_unavailable
+    assert is_handoff_redis_unavailable(ConnectionError("down"))
+    assert is_handoff_redis_unavailable(TimeoutError("timeout"))
+    assert not is_handoff_redis_unavailable(ValueError("too large"))
+
+
+def test_data_default_root_matches_upstream() -> None:
+    from pathlib import Path
+    from data_access.config import Config
+    assert Config.DEFAULT_DATA_DIR == Path.home() / "emsx_data"
+    assert "D:" not in str(Config.DEFAULT_DATA_DIR)
+
+
+def test_handoff_routes_return_503_when_redis_unavailable() -> None:
+    import asyncio
+    import sys
+    from pathlib import Path
+    backend_dir = str(Path(__file__).resolve().parents[1])
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    from routers import orders_handoff as oh
+
+    class _DownExchange:
+        def publish_execution_to_cost(self, *_a, **_kw):
+            raise ConnectionError("redis down")
+
+        def get_market_to_execution(self):
+            raise ConnectionError("redis down")
+
+    mp = __import__("pytest").MonkeyPatch()
+    try:
+        mp.setattr(oh, "get_shared_handoff_exchange", lambda: _DownExchange())
+        req = oh.PostTradeHandoffRequest(
+            order_id="1", broker="GS", strategy="VWAP",
+            asset_class="EQTY", urgency="normal",
+        )
+        resp = asyncio.run(oh.publish_post_trade_handoff(req, user={"sub": "u"}))
+        assert resp.status_code == 503
+        assert b"handoff_redis_unavailable" in resp.body
+        resp2 = asyncio.run(oh.get_active_candidate_handoff(user={"sub": "u"}))
+        assert resp2.status_code == 503
+    finally:
+        mp.undo()
+
+
+def test_handoff_routes_keep_422_for_value_error() -> None:
+    import asyncio
+    import sys
+    from pathlib import Path
+    backend_dir = str(Path(__file__).resolve().parents[1])
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    from routers import orders_handoff as oh
+
+    class _TooLargeExchange:
+        def publish_execution_to_cost(self, *_a, **_kw):
+            raise ValueError("strategy_params too large")
+
+    mp = __import__("pytest").MonkeyPatch()
+    try:
+        mp.setattr(oh, "get_shared_handoff_exchange", lambda: _TooLargeExchange())
+        req = oh.PostTradeHandoffRequest(
+            order_id="1", broker="GS", strategy="VWAP",
+            asset_class="EQTY", urgency="normal",
+        )
+        resp = asyncio.run(oh.publish_post_trade_handoff(req, user={"sub": "u"}))
+        assert resp.status_code == 422
+    finally:
+        mp.undo()

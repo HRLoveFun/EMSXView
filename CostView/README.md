@@ -61,7 +61,7 @@ CostView/                          # CostView domain
 #     `.gitignore` 的 `CostView/data.migrated.*/` 规则保留以防迁移脚本再次产生归档目录
 ```
 
-> **数据根（唯一来源）**：`${EMSXVIEW_DATA_DIR}` 环境变量 > 默认 `D:\db`（`data_access/config.Config.DEFAULT_DATA_DIR`）。库/表常量唯一来源 `data_access/config.py`，禁止在本模块硬编码。
+> **数据根（唯一来源）**：`${EMSXVIEW_DATA_DIR}` 环境变量 > 默认 `~/emsx_data`（`data_access/config.Config.DEFAULT_DATA_DIR`）。库/表常量唯一来源 `data_access/config.py`，禁止在本模块硬编码。
 > **数据更新触发**（010-extract-pipeline）：`platform_data/pipeline_jobs.py`（`trigger_pipeline` / `get_job`）与 `/api/tca/trigger-update`、`/api/db/update` 端点已移除；数据更新维护的唯一写入方是独立仓库 EMSXDataPipeline，经 backend 鉴权代理（`POST /api/tca/runner/run` / `GET /api/tca/runner/status`，`backend/api/routers/costview.py`）转发至其 Runner（`POST /run`、`GET /status`，本机 `:8100`，单任务模型，重复触发返回 409 幂等受理）。
 
 ## Deployment

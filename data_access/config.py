@@ -7,12 +7,14 @@ r"""EMSXView 只读数据访问层 — 配置常量（010-extract-pipeline D3）
 Data directory resolution (010-extract-pipeline):
 
 1. ``EMSXVIEW_DATA_DIR`` environment variable (explicit override, wins).
-2. Default: ``D:\db`` — 数据独立于任何代码树，由独立仓库 EMSXDataPipeline
-   维护，本仓库只读消费。
+2. Default: ``Path.home() / "emsx_data"`` — 与上游 EMSXDataPipeline 默认值统一；
+   数据独立于任何代码树，由独立仓库 EMSXDataPipeline 维护，本仓库只读消费。
+   旧本机若仍使用 ``D:\db``，需显式设置 ``EMSXVIEW_DATA_DIR=D:\db``。
 """
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -43,9 +45,10 @@ class Config:
     _PROJECT_ROOT: Path = Path(__file__).resolve().parents[1]
 
     # ── 数据目录解析（010-extract-pipeline）───────────────────────────────
-    # 优先级：EMSXVIEW_DATA_DIR 环境变量 > 默认值 D:\db（独立数据盘，与代码树解耦）。
-    DEFAULT_DATA_DIR: Path = Path(r"D:\db")
-    DATA_DIR: Path = Path(os.getenv("EMSXVIEW_DATA_DIR", str(DEFAULT_DATA_DIR)))
+    # 优先级：EMSXVIEW_DATA_DIR 环境变量 > 默认值 ~/emsx_data（与上游 DataPipeline 统一）。
+    # 空串视为未设置（与上游 `os.getenv(...) or default` 语义一致）。
+    DEFAULT_DATA_DIR: Path = Path.home() / "emsx_data"
+    DATA_DIR: Path = Path(os.getenv("EMSXVIEW_DATA_DIR") or str(DEFAULT_DATA_DIR))
     LOGGING_DIR: Path = _PROJECT_ROOT / "logs" / "pipeline"
 
     FETCH_HISTORY_DB: Path = DATA_DIR / "fill_fetch_history.db"
@@ -329,3 +332,20 @@ def _validate_config() -> None:
 
 
 _validate_config()
+
+
+def warn_if_default_data_dir_unavailable(logger: logging.Logger) -> None:
+    """默认数据根不存在时输出一次启动告警（非 fail-fast）。
+
+    仅当未显式设置 EMSXVIEW_DATA_DIR 时生效；不阻断启动，提示用户检查
+    数据目录或设置 EMSXVIEW_DATA_DIR（例如旧机器仍使用 D:\\db）。
+    """
+    if os.getenv("EMSXVIEW_DATA_DIR"):
+        return
+    default_dir = Config.DEFAULT_DATA_DIR
+    if not default_dir.exists():
+        logger.warning(
+            "未设置 EMSXVIEW_DATA_DIR 且默认数据根 %s 不存在；若数据在旧路径"
+            "（如 D:\\db）请显式设置 EMSXVIEW_DATA_DIR 指向实际数据目录",
+            default_dir,
+        )

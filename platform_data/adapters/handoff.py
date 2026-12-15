@@ -296,6 +296,23 @@ class HandoffExchangeAdapter:
 # ── Exchange singleton — configurable backend ─────────────────────────────────
 
 _EXCHANGE: HandoffExchangeAdapter | None = None
+_EXCHANGE_LOCK = threading.Lock()
+
+
+def is_handoff_redis_unavailable(exc: BaseException) -> bool:
+    """判断异常是否属于 handoff Redis 连接/超时不可用（用于路由转 503）。
+
+    仅识别连接/超时/Redis 协议错误；ValueError 等业务校验错误返回 False，
+    避免掩盖参数错误。redis 包未安装时退化为 OSError 判定。
+    """
+    try:
+        import redis as _redis
+        redis_errors: tuple[type[BaseException], ...] = (_redis.exceptions.RedisError,)
+    except Exception:  # noqa: BLE001
+        redis_errors = ()
+    if isinstance(exc, (ConnectionError, TimeoutError, OSError) + redis_errors):
+        return True
+    return False
 
 
 def get_shared_handoff_exchange():
@@ -308,13 +325,14 @@ def get_shared_handoff_exchange():
     global _EXCHANGE
     if _EXCHANGE is not None:
         return _EXCHANGE
-
-    if HANDOFF_BACKEND == "redis":
-        from platform_data.adapters.redis_handoff import RedisHandoffExchangeAdapter
-        _log.info("Handoff exchange: Redis backend at %s", REDIS_URL)
-        _EXCHANGE = RedisHandoffExchangeAdapter(redis_url=REDIS_URL)
-    else:
-        _log.info("Handoff exchange: in-memory backend (single-process mode)")
-        _EXCHANGE = HandoffExchangeAdapter()
-
+    with _EXCHANGE_LOCK:
+        if _EXCHANGE is not None:
+            return _EXCHANGE
+        if HANDOFF_BACKEND == "redis":
+            from platform_data.adapters.redis_handoff import RedisHandoffExchangeAdapter
+            _log.info("Handoff exchange: Redis backend at %s", REDIS_URL)
+            _EXCHANGE = RedisHandoffExchangeAdapter(redis_url=REDIS_URL)
+        else:
+            _log.info("Handoff exchange: in-memory backend (single-process mode)")
+            _EXCHANGE = HandoffExchangeAdapter()
     return _EXCHANGE

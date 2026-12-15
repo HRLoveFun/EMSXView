@@ -261,6 +261,11 @@ async def lifespan(app: FastAPI):
             )
     except Exception:  # noqa: BLE001 - 诊断日志失败不影响启动
         pass
+    try:
+        from data_access.config import warn_if_default_data_dir_unavailable
+        warn_if_default_data_dir_unavailable(logger)
+    except Exception:  # noqa: BLE001 - 诊断日志失败不影响启动
+        pass
     logger.info(f"Database: {settings.DATABASE_URL}")
     logger.info("=" * 60)
 

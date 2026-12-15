@@ -29,6 +29,7 @@ from platform_data.adapters.market import (
 from platform_data.adapters.handoff import (
     HandoffExchangeAdapter,
     get_shared_handoff_exchange,
+    is_handoff_redis_unavailable,
 )
 
 from platform_data.adapters.redis_handoff import (

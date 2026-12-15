@@ -10,7 +10,7 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { useModuleNavigation } from '@app/hooks/use-module-navigation';
 import { useStartupStatus } from '@shared/hooks/use-startup-status';
 import { createRealtimeClient, type RealtimeClient } from '@shared/services/realtime';
-import { tokenService, getToken } from '@shared/services/token-service';
+import { tokenService, getToken, TOKEN_KEY, TOKEN_CHANGED_EVENT } from '@shared/services/token-service';
 import { HandoffContractsProvider } from '@shared/hooks/use-handoff-contracts';
 import { importWithRetry } from '@shared/lib/dynamic-import';
 import { moduleRegistry } from '@shared/lib/module-registry';
@@ -73,6 +73,21 @@ export function AppShell() {
   // WS URL is discovered from the first registered module that declares a
   // realtimeWsPath (currently only ExecutionView). No more shell hardcode.
   const [streamConnected, setStreamConnected] = useState(false);
+
+  // token 续期/登出/浏览器其他标签页存储变更时递增，触发 WS 用最新 token 重建连接
+  const [tokenVersion, setTokenVersion] = useState(0);
+  useEffect(() => {
+    const onTokenChanged = () => setTokenVersion((v) => v + 1);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TOKEN_KEY) setTokenVersion((v) => v + 1);
+    };
+    window.addEventListener(TOKEN_CHANGED_EVENT, onTokenChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(TOKEN_CHANGED_EVENT, onTokenChanged);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const [streamEverConnected, setStreamEverConnected] = useState(false);
   const [realtimeClient, setRealtimeClient] = useState<RealtimeClient | null>(null);
 
@@ -137,9 +152,8 @@ export function AppShell() {
       client.disconnect();
       setRealtimeClient(null);
       setStreamConnected(false);
-      setStreamEverConnected(false);
     };
-  }, [addToast, isAuthenticated, realtimeWsPath]);
+  }, [addToast, isAuthenticated, realtimeWsPath, tokenVersion]);
 
   // ─── Module contribution — generic, not execution-specific ─────────────
   const [moduleContribution, setModuleContribution] = useState<ModuleContribution>({

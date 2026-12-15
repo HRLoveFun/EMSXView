@@ -279,7 +279,7 @@ ends at clean, well-structured data delivery.
 本仓库是**只读消费者**，取数只经一条通道：
 
 - 入口：`data_access.config.Config` + `data_access.storage.ConnectionManager`（仅 READ tier；WRITE / admin 请求被拒绝）。
-- 数据根解析优先级：`${EMSXVIEW_DATA_DIR}` 环境变量 > `Config.DEFAULT_DATA_DIR`。
+- 数据根解析优先级：`${EMSXVIEW_DATA_DIR}` 环境变量（空串视为未设置）> `Config.DEFAULT_DATA_DIR`（`~/emsx_data`，与上游 DataPipeline 默认值一致）；未显式设置且默认目录不存在时启动仅告警不阻断。
 - 库/表常量全部在 `data_access/config.py`；与他仓共享的数据契约由契约测试锁定（`backend/api/tests/boundaries/`）。
 - **永不写入**：数据更新与维护由独立仓库 EMSXDataPipeline 独占（触发链见 [`docs/schema-contract.md`](../schema-contract.md) §3.2）；本仓库禁止 `import DataPipeline.*`。
 - 降级语义（缺库 → 空结果而非静默补数）见 [`docs/ops/service-management.md`](../ops/service-management.md)「降级路径」；库文件实测规模见本文「Storage scale & selection」。

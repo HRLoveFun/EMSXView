@@ -6,13 +6,15 @@
  */
 
 import type { ApiResponse } from '@shared/types';
+import { TOKEN_KEY, getToken } from '@shared/services/token-service';
+
+export { TOKEN_KEY, getToken };
 
 // ============================================================
 // Configuration
 // ============================================================
 
 export const API_BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
-export const TOKEN_KEY = 'emsx_token';
 
 export interface FetchWithTimeoutOptions extends RequestInit {
   timeoutMs?: number;
@@ -48,10 +50,6 @@ export async function fetchWithTimeout(
 ): Promise<Response> {
   const { timeoutMs = defaultTimeoutMs, signal, ...init } = options;
   return fetch(input, { ...init, signal: timeoutSignal(timeoutMs, signal ?? null) });
-}
-
-export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
 }
 
 export function getAuthHeaders(): HeadersInit {
