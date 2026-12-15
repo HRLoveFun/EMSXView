@@ -41,7 +41,7 @@ ExecutionView/                    # 仓库根级独立模块目录（npm workspa
 
 ## Views：Route Speed（232）
 
-Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全部活跃且 `filled > 0` 的路由（不限定算法族，不默认只看告警），按交易所分组、组内按严重度排序；组头显示路由数与告警数，可折叠。表格高度随行数自适应，超过视口上限时出现纵向/横向滚动条。模块级 5s 轮询（`useRouteSpeed`）保证切页签不丢基线；页面隐藏时 `useAutoRefresh` 跳过采样。
+Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全部活跃且 `filled > 0` 的路由（不限定算法族，不默认只看告警），按交易所分组、组内按严重度排序；每个 exchange 分组**默认折叠**，点击组头展开/收起，组头显示路由数与告警数。表格高度随行数自适应，超过视口上限时出现纵向/横向滚动条。模块级 5s 轮询（`useRouteSpeed`）保证切页签不丢基线；页面隐藏时 `useAutoRefresh` 跳过采样。
 
 数据来自 `GET /api/execution/route-speed`，后端只读订阅缓存（`intraday_quotes` / `mkt_vwap` / `get_cached_routes()`），**不触发 Bloomberg 连接、不等待 INIT_PAINT**。活跃判定用「排除终态」：`ALLOCATED` / `CANCEL` / `CANCELLED` / `FILLED` / `REJECTED` / `DONE` / `EXPIRED` / `BUST` / `CORRECTED` / `COMPLETED` / `ROUTE-ERR` 不纳入；其余非空状态（含 `WORKING` / `PARTFILL` / `QUEUED` / `SENT` / `HOLD` / `CXLREQ` 等及券商新增写法）都显示。默认再按 `filled > 0` 过滤；`family` 可显式按算法族筛选，`include_all=true` 包含 `filled=0` 的活跃路由（人工核对用）。已全成但状态尚未终结的路由不会被剩余量过滤掉。
 
@@ -60,7 +60,8 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 | Cap× | 倍 / 2 位 | Ivl Fill% ÷ Vol Cap | Ivl Fill% 或 Vol Cap 不可得 |
 | Ivl VWAP | 价格 / 4 位 | (VWAPₙ·VOLₙ − VWAPᵦ·VOLᵦ) ÷ ΔVOL | 实时 `VWAP` 缺失（部分市场不推送） |
 | Avg Px | 价格 / 4 位 | 路由 `avgPrice`（缺失回落 `dayAvgPrice`） | 尚无成交 |
-| Dev bps | bps / 1 位 | 不利方向 (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4：BUY 买高为正、SELL 卖低为正 | Avg Px 或 Ivl VWAP 缺失 |
+| Dev | 价格 / 4 位 | 不利方向 (Avg Px − Ivl VWAP)：BUY 买高为正、SELL 卖低为正 | Avg Px 或 Ivl VWAP 缺失 |
+| Dev bps | bps / 1 位 | 不利方向 (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4 = Dev ÷ Ivl VWAP × 1e4 | Avg Px 或 Ivl VWAP 缺失 |
 | Flags | — | 规则码：`PARTICIPATION_OVER_CAP`、`FILL_SPEED_HIGH`、`FILL_AHEAD_OF_SCHEDULE`、`VWAP_DEVIATION`；`CAP_MISSING` 为 info（cap 不可得且参与率 ≥ 10% review 阈值，不进入告警计数） | 观测窗口未满 1 分钟时整体不评估 |
 | Data | — | 不可得原因清单：`no quote` / `stale quote` / `stale volume` / `stale vwap` / `no baseline` / `since first sample (partial window)` / `no vwap` / `no interval volume` / `no cap` / `no schedule`；全部可得显示 `ok` | — |
 
@@ -68,7 +69,7 @@ Speed 页签是**只读**的 Route 级实时执行速度面板，默认展示全
 
 基线会写入运营库 `route_speed_baselines`，后端重启后首个 route-speed 请求自动恢复；因此重启不会再把已有基线重置为新的首次采样。若运营库不可用，仍回退为进程内基线并在重启后清零。样本序列本身不持久化，恢复后只保留基线绝对快照。
 
-**Dev bps 告警口径**：只有区间起点是 route 起点（`deviation=ok`）时才产出 `VWAP_DEVIATION`；`since_first_sample` 时 `Avg Px`（route 全生命周期）与 `Ivl VWAP`（采样后窗口）不同源，`Dev bps` 仍展示数值但置灰、不告警。API 的 `data_status.deviation` 取 `ok | partial | missing`。
+**Dev / Dev bps 告警口径**：`Dev` 是价格单位的同向偏离（`vwap_dev`），`Dev bps` 是其 bps 归一化（`vwap_dev_bps`）；只有区间起点是 route 起点（`deviation=ok`）时才产出 `VWAP_DEVIATION`。`since_first_sample` 时 `Avg Px`（route 全生命周期）与 `Ivl VWAP`（采样后窗口）不同源，两列仍展示数值但置灰、不告警。API 的 `data_status.deviation` 取 `ok | partial | missing`。
 
 **Vol Cap / 策略窗口来源**：券商实时值优先；实时字段缺失时，`/api/execution/route-speed` 读取下单/改单时持久化的 `strategyParams` 快照（运营库 `route_strategy_params`），按字段名保守提取 `Max % Volume` / `Rate1` / `AuctPartRate` / `StartTime` / `EndTime` 等。`data_status.cap` 会标为 `persisted_part_rate1/2`，不会伪装成实时字段；识别不了的字段保持 `no cap` / `no schedule`。
 

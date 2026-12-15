@@ -59,6 +59,7 @@ function row(overrides: Partial<RouteSpeedRow> = {}): RouteSpeedRow {
     baseline_filled: 0,
     interval_volume: 50_000,
     interval_vwap: 100.05,
+    vwap_dev: 5,
     vwap_dev_bps: 5,
     vol_cap: 0.05,
     cap_ratio: 0.8,

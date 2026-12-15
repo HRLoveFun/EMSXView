@@ -462,14 +462,22 @@ def _speeds(qty: dict, baseline: Optional[Baseline], observed_min: Optional[floa
     }
 
 
-def _price_deviation(qty: dict, side: str, interval: IntervalMarket) -> Optional[float]:
-    """不利方向偏离（bps）：BUY 买高为正、SELL 卖低为正。"""
+def _price_deviation_price(qty: dict, side: str, interval: IntervalMarket) -> Optional[float]:
+    """不利方向偏离（价格单位）：BUY 买高为正、SELL 卖低为正。"""
     if qty["avg_price"] is None or not interval.vwap:
         return None
     sign = 1.0 if side == "BUY" else (-1.0 if side == "SELL" else 0.0)
     if not sign:
         return None
-    return (qty["avg_price"] - interval.vwap) / interval.vwap * 10_000.0 * sign
+    return (qty["avg_price"] - interval.vwap) * sign
+
+
+def _price_deviation(qty: dict, side: str, interval: IntervalMarket) -> Optional[float]:
+    """不利方向偏离（bps）：BUY 买高为正、SELL 卖低为正。"""
+    price = _price_deviation_price(qty, side, interval)
+    if price is None or not interval.vwap:
+        return None
+    return price / interval.vwap * 10_000.0
 
 
 def _data_status(interval: IntervalMarket, baseline: Optional[Baseline],
@@ -547,6 +555,7 @@ def build_route_speed_row(
         "baseline_filled": baseline.filled if baseline is not None else None,
         "interval_volume": interval.volume,
         "interval_vwap": interval.vwap,
+        "vwap_dev": _price_deviation_price(qty, row["side"], interval),
         "vwap_dev_bps": _price_deviation(qty, row["side"], interval),
         "vol_cap": cap,
         "cap_ratio": (

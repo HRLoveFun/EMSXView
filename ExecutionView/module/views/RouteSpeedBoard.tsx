@@ -22,7 +22,7 @@ import {
 } from '@execution/lib/route-speed';
 import type { RouteSpeedRow, RouteSpeedSnapshot } from '@execution/types';
 
-const TOTAL_COLS = 23;
+const TOTAL_COLS = 24;
 
 interface RouteSpeedBoardProps {
   snapshot?: RouteSpeedSnapshot;
@@ -85,6 +85,20 @@ function Row({ row, asOf, nowMs }: { row: RouteSpeedRow; asOf: string; nowMs: nu
         title={
           row.data_status.deviation === 'partial'
             ? 'Partial window: Avg Px covers the full route, Ivl VWAP only since first sample'
+            : 'Adverse (Avg Px − Ivl VWAP); + = adverse'
+        }
+      >
+        {formatSigned(row.vwap_dev, 4)}
+      </td>
+      <td
+        className={`px-2 py-1.5 text-right font-mono ${
+          row.data_status.deviation === 'ok'
+            ? tone(row.vwap_dev_bps, 10, 25)
+            : 'text-muted-foreground'
+        }`}
+        title={
+          row.data_status.deviation === 'partial'
+            ? 'Partial window: Avg Px covers the full route, Ivl VWAP only since first sample'
             : undefined
         }
       >
@@ -137,6 +151,7 @@ const HEADERS: Array<[string, string, string]> = [
   ['Cap×', 'text-right', 'Ivl Fill% ÷ Vol Cap'],
   ['Ivl VWAP', 'text-right', 'Volume-weighted interval market VWAP'],
   ['Avg Px', 'text-right', 'Route average fill price'],
+  ['Dev', 'text-right', 'Adverse (Avg Px − Ivl VWAP) price deviation'],
   ['Dev bps', 'text-right', 'Adverse (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4'],
   ['Flags', 'text-left', 'Triggered rule codes (hover for evidence)'],
   ['Data', 'text-left', 'Unavailable reasons; ok when all inputs present'],
@@ -144,7 +159,8 @@ const HEADERS: Array<[string, string, string]> = [
 
 export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: RouteSpeedBoardProps) {
   const [flaggedOnly, setFlaggedOnly] = useState(false);
-  const [collapsedExchanges, setCollapsedExchanges] = useState<Set<string>>(new Set());
+  // 默认按 exchange 全部折叠；只记录用户显式展开的 exchange。
+  const [expandedExchanges, setExpandedExchanges] = useState<Set<string>>(new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
   const hasClose = snapshot?.routes.some(row => row.market_close_at != null) ?? false;
   useEffect(() => {
@@ -159,7 +175,7 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
   const groups = useMemo(() => groupByExchange(rows), [rows]);
 
   const toggleExchange = (exchange: string) => {
-    setCollapsedExchanges(prev => {
+    setExpandedExchanges(prev => {
       const next = new Set(prev);
       if (next.has(exchange)) next.delete(exchange);
       else next.add(exchange);
@@ -242,7 +258,7 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
               </tr>
             )}
             {groups.map(group => {
-              const isCollapsed = collapsedExchanges.has(group.exchange);
+              const isCollapsed = !expandedExchanges.has(group.exchange);
               const groupColor =
                 group.severity === 'critical'
                   ? 'text-red-600'
@@ -295,7 +311,7 @@ export function RouteSpeedBoard({ snapshot, isLoading, error, onRefresh }: Route
           <div>
             Ivl Vol = Δ cumulative market volume since route start (J3 10s bar backfill preferred; sample anchor
             fallback) · Ivl Fill% = Δfilled ÷ Ivl Vol · Vol Cap = strategy PartRate1/2 (live preferred; order-time
-            snapshot fallback) · Cap× = Ivl Fill% ÷ Vol Cap · Dev bps = adverse (Avg Px − Ivl VWAP) ÷ Ivl VWAP × 1e4
+            snapshot fallback) · Cap× = Ivl Fill% ÷ Vol Cap · Dev = adverse (Avg Px − Ivl VWAP) · Dev bps = Dev ÷ Ivl VWAP × 1e4
           </div>
           <div>
             Dev bps only flags when the interval starts at route start; "since first sample" is shown muted

@@ -112,6 +112,8 @@
 > **J3 bar 基线回填（2026-12-14，报告 §14）**：网关中断后重启的 `since_first_sample` 基线改为先用盘中 `bars_10s_t0` final 10s bar 回填到路由起点（`data_status.baseline=since_route_start_bar`，`baseline_filled=0`，`deviation=ok`），bar 覆盖不足才保留 partial 口径；PW 15 条路由 `Ivl Vol` 由 20 分钟局部窗口恢复为完整路由区间（PGE 434k→1.80M、ALE 509k→2.33M、ZAB 86k→670k），`Ivl VWAP` 与 `Ivl Fill%` 同窗口。
 >
 > **Speed 面板口径与路由范围（2026-12-15，报告 §15）**：`Ivl Vol` 起点优先对齐路由开始时间（已有 `since_route_start` 锚点也升级为 `since_route_start_bar`，bar 不可用才保留样本基线）；Speed 面板默认改为全部活跃且 `filled > 0` 路由（不再限 VWAP 族，`family` 可选过滤），行情采样覆盖所有活跃 ticker；面板列移除 `Plan` / `Speed×` / `Ahead pp`，`Speed` 改为 `Δfilled ÷ Qty ÷ observed_min × 100`（%/min），`Remaining` 改为距交易所收市时刻（`market_close_at`，含半日市）的倒计时。后端 `test_route_speed.py` + `test_route_speed_bar_baseline.py` 93 passed；前端 `route-speed` 相关 vitest 10 passed。
+>
+> **Speed 面板默认折叠与 Dev 列（2026-12-15）**：exchange 分组默认全部折叠（点击组头展开/收起）；新增 `Dev` 列放在 `Dev bps` 左侧，`vwap_dev = 不利方向 (Avg Px − Ivl VWAP)`（价格单位），`Dev bps = Dev ÷ Ivl VWAP × 1e4`，两列同源同号。
 
 ## 审计整改（2026-10-25 全项目审计）
 

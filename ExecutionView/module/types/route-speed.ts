@@ -67,6 +67,8 @@ export interface RouteSpeedRow {
   baseline_filled: number | null;
   interval_volume: number | null;
   interval_vwap: number | null;
+  /** 不利方向价格偏离（Avg Px − Ivl VWAP，BUY 买高为正、SELL 卖低为正） */
+  vwap_dev: number | null;
   vwap_dev_bps: number | null;
   vol_cap: number | null;
   cap_ratio: number | null;
