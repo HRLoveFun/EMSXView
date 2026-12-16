@@ -523,7 +523,10 @@ def test_standalone_filter_payload_forwards_exchange(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(cv._analytics, "build_evaluation_report", _fake_eval)
 
     request = cv.EvaluationReportRequest(
-        filters=cv.TcaFilterPayload(exchange="US"), granularity="day",
+        filters=cv.TcaFilterPayload(
+            start_date="20260803", end_date="20260803", exchange="US",
+        ),
+        granularity="day",
     )
     response = asyncio.run(cv.evaluation_report(request))
     assert response.success is True
