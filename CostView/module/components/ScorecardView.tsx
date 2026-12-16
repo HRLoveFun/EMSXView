@@ -3,6 +3,7 @@ import { BarChart3, Download, RefreshCw } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { fetchScorecard } from '../services/api';
+import { downloadBlob } from '../lib/export';
 import { toScorecardPayload } from '../lib/unified-filters';
 import type {
   CostViewConfig,
@@ -58,16 +59,6 @@ function toCsv(report: ScorecardReport): string {
   return [headers.join(','), ...rows].join('\n');
 }
 
-function downloadCsv(filename: string, csv: string): void {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
 export function ScorecardView({ config, filters }: ScorecardViewProps) {
   const [report, setReport] = useState<ScorecardReport | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -89,7 +80,7 @@ export function ScorecardView({ config, filters }: ScorecardViewProps) {
   const handleExport = useCallback(() => {
     if (!report) return;
     const name = `costview-scorecard-${report.cohort}-${new Date().toISOString().slice(0, 10)}.csv`;
-    downloadCsv(name, toCsv(report));
+    downloadBlob(new Blob([toCsv(report)], { type: 'text/csv;charset=utf-8' }), name);
   }, [report]);
 
   const eligibleCohorts = useMemo(

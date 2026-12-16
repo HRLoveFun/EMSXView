@@ -17,7 +17,7 @@ CostView Report 页已有"导出 HTML 报告"按钮 → `GET /api/tca/monitoring
 
 | 文件 | 职责 |
 |------|------|
-| `CostView/api/routers/monitoring.py` | export-html 端点（`_parse_thresholds` / `_load_health_appendix`） |
+| `CostView/api/routers/monitoring.py` | export-html 端点（阈值解析复用 `CostView/api/config.py::parse_thresholds_query` / `_load_health_appendix`） |
 | `CostView/src/monitoring/tca_report_html.py` | HTML 渲染器（纯标准库，改样式/结构在此） |
 | `CostView/src/monitoring/report_aggregator.py` | 报告数据聚合（KPI/走势/排行/直方图/PWP/extra/impact/anomaly） |
 | `CostView/src/monitoring/anomaly_query.py` | 异常路由判定 + 阈值默认值 `DEFAULT_THRESHOLDS` |
