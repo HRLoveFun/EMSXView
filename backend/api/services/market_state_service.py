@@ -27,12 +27,14 @@ logger = logging.getLogger(__name__)
 THRESHOLDS = MarketStateThresholds()
 
 #: MonitorBoard 服务端默认阈值（057 DL-15：替代前端 localStorage 全局常数）
-MONITOR_THRESHOLDS_VERSION = "monitor-thresholds-v1"
+MONITOR_THRESHOLDS_VERSION = "monitor-thresholds-v2"
 MONITOR_THRESHOLDS_DEFAULTS: dict = {
     "dollarValueLow": 10_000,
     "dollarValueHigh": 49_000_000,
     "pctChangeBuy": 4.5,
     "pctChangeSell": 4.5,
+    "pctChangeSellUp": 4.5,
+    "pctChangeBuyDown": 4.5,
     "qtyAdvRatio": 5,
 }
 

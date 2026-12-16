@@ -52,9 +52,11 @@ def test_monitor_thresholds_endpoint():
     response = _client().get("/api/market-state/thresholds")
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["version"] == "monitor-thresholds-v1"
+    assert data["version"] == "monitor-thresholds-v2"
     assert data["monitor"]["dollarValueLow"] == 10_000
     assert data["monitor"]["dollarValueHigh"] == 49_000_000
+    assert data["monitor"]["pctChangeSellUp"] == 4.5
+    assert data["monitor"]["pctChangeBuyDown"] == 4.5
 
 
 def test_snapshot_disabled_by_default(monkeypatch):

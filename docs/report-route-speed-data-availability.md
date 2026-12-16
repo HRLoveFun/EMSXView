@@ -235,7 +235,7 @@ PY
 
 | 表 | 去重键 | 保留 |
 | --- | --- | --- |
-| `bars_10s_t0` | `(equ_ticker, order_as_of_date, mkt_timestamp, source)` | `final` 优先，其次较晚 `as_of` / `watermark` |
+| `bars_10s_t0` | 读侧按 `(equ_ticker, order_as_of_date, mkt_timestamp)` 去重（同时间戳多来源 J3 优先于 J2，不删除 J3 未覆盖时段的 J2 行）；`final` 优先，其次较晚 `as_of` / `watermark` |
 | `intraday_fills` | `(OrderId, RouteId, FillId, order_as_of_date)` | 最新 `ingested_at` |
 | `intraday_raw_fills` | `(OrderId, RouteId, FillId, order_as_of_date)` | 最新 `ingested_at` / `fetched_at` |
 | `snapshot_t0` | `(equ_ticker, trade_date)` | 最晚 `last_bar_time`，其次更大 `volume` |

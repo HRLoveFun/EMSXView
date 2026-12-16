@@ -86,8 +86,21 @@ describe('applyServerThresholds（DL-15 服务端阈值下发）', () => {
     expect(next.dollarValueLow.enabled).toBe(true);
     expect(next.qtyAdvRatio.threshold).toBe(8);
     expect(next.pctChangeBuy.threshold).toBe(DEFAULT_CONDITIONS.pctChangeBuy.threshold);
+    expect(next.pctChangeSellUp.threshold).toBe(DEFAULT_CONDITIONS.pctChangeSellUp.threshold);
+    expect(next.pctChangeBuyDown.threshold).toBe(DEFAULT_CONDITIONS.pctChangeBuyDown.threshold);
     expect(next.oddLot).toEqual(DEFAULT_CONDITIONS.oddLot);
     expect(next.lazy).toEqual(DEFAULT_CONDITIONS.lazy);
+  });
+
+  it('服务端下发新增 %Chg 阈值时覆盖默认值', () => {
+    const server = {
+      version: 'monitor-thresholds-v2',
+      monitor: { pctChangeSellUp: 5, pctChangeBuyDown: 6 },
+    };
+    const next = applyServerThresholds(DEFAULT_CONDITIONS, server);
+    expect(next.pctChangeSellUp.threshold).toBe(5);
+    expect(next.pctChangeBuyDown.threshold).toBe(6);
+    expect(next.pctChangeSellUp.enabled).toBe(true);
   });
 
   it('忽略未知键与非数值（含 NaN）', () => {
@@ -161,6 +174,8 @@ describe('matchesAnyCondition', () => {
     dollarValueHigh: { enabled: false, threshold: 49000000 },
     pctChangeBuy: { enabled: false, threshold: 4.5 },
     pctChangeSell: { enabled: false, threshold: 4.5 },
+    pctChangeSellUp: { enabled: false, threshold: 4.5 },
+    pctChangeBuyDown: { enabled: false, threshold: 4.5 },
     qtyAdvRatio: { enabled: false, threshold: 5 },
     oddLot: { enabled: false, value: true },
     lazy: { enabled: false, value: true },
@@ -196,6 +211,20 @@ describe('matchesAnyCondition', () => {
     expect(matchesAnyCondition(createOrder({ side: 'BUY', pctChange: -5.0 }), conditions)).toBe(false);
   });
 
+  it('matches pctChangeSellUp for SELL orders (positive)', () => {
+    const conditions: MonitorConditions = { ...allDisabled, pctChangeSellUp: { enabled: true, threshold: 2.0 } };
+    expect(matchesAnyCondition(createOrder({ side: 'SELL', pctChange: 3.0 }), conditions)).toBe(true);
+    expect(matchesAnyCondition(createOrder({ side: 'SELL', pctChange: 1.0 }), conditions)).toBe(false);
+    expect(matchesAnyCondition(createOrder({ side: 'BUY', pctChange: 10.0 }), conditions)).toBe(false);
+  });
+
+  it('matches pctChangeBuyDown for BUY orders (negative)', () => {
+    const conditions: MonitorConditions = { ...allDisabled, pctChangeBuyDown: { enabled: true, threshold: 2.0 } };
+    expect(matchesAnyCondition(createOrder({ side: 'BUY', pctChange: -3.0 }), conditions)).toBe(true);
+    expect(matchesAnyCondition(createOrder({ side: 'BUY', pctChange: -1.0 }), conditions)).toBe(false);
+    expect(matchesAnyCondition(createOrder({ side: 'SELL', pctChange: -10.0 }), conditions)).toBe(false);
+  });
+
   it('matches qtyAdvRatio', () => {
     const conditions: MonitorConditions = { ...allDisabled, qtyAdvRatio: { enabled: true, threshold: 2.0 } };
     expect(matchesAnyCondition(createOrder({ quantity: 1000, adv5d: 20000 }), conditions)).toBe(true);
@@ -220,6 +249,8 @@ describe('getOrderFlags', () => {
     dollarValueHigh: { enabled: true, threshold: 49000000 },
     pctChangeBuy: { enabled: true, threshold: 4.5 },
     pctChangeSell: { enabled: true, threshold: 4.5 },
+    pctChangeSellUp: { enabled: true, threshold: 4.5 },
+    pctChangeBuyDown: { enabled: true, threshold: 4.5 },
     qtyAdvRatio: { enabled: true, threshold: 5 },
     oddLot: { enabled: true, value: true },
     lazy: { enabled: true, value: true },
@@ -231,6 +262,20 @@ describe('getOrderFlags', () => {
     expect(flags.length).toBeGreaterThanOrEqual(2);
     expect(flags.some(f => f.label.includes('$Value'))).toBe(true);
     expect(flags.some(f => f.label.includes('Odd Lot'))).toBe(true);
+  });
+
+  it('returns %Chg flag labels for the new sell-up and buy-down conditions', () => {
+    const sellUp = getOrderFlags(
+      createOrder({ side: 'SELL', pctChange: 5.25 }),
+      { ...allEnabled, dollarValueLow: { enabled: false, threshold: 100000 }, oddLot: { enabled: false, value: true } },
+    );
+    expect(sellUp.some(f => f.label === '%Chg 5.25%')).toBe(true);
+
+    const buyDown = getOrderFlags(
+      createOrder({ side: 'BUY', pctChange: -5.25 }),
+      { ...allEnabled, dollarValueLow: { enabled: false, threshold: 100000 }, oddLot: { enabled: false, value: true } },
+    );
+    expect(buyDown.some(f => f.label === '%Chg -5.25%')).toBe(true);
   });
 
   it('returns empty array when no condition matches', () => {
@@ -245,8 +290,34 @@ describe('getOrderFlags', () => {
 });
 
 describe('CONDITION_DEFS', () => {
-  it('has 6 condition definitions', () => {
-    expect(CONDITION_DEFS).toHaveLength(6);
+  it('has 8 condition definitions', () => {
+    expect(CONDITION_DEFS).toHaveLength(8);
+  });
+
+  it('orders definitions for MonitorBoard Active conditions', () => {
+    expect(CONDITION_DEFS.map(d => d.id)).toEqual([
+      'dollarValueHigh',
+      'qtyAdvRatio',
+      'oddLot',
+      'pctChangeBuy',
+      'pctChangeSell',
+      'pctChangeSellUp',
+      'pctChangeBuyDown',
+      'dollarValueLow',
+    ]);
+  });
+
+  it('includes %Chg > (Sell) and %Chg < − (Buy) with 4.5% defaults enabled', () => {
+    const sellUp = CONDITION_DEFS.find(d => d.id === 'pctChangeSellUp');
+    const buyDown = CONDITION_DEFS.find(d => d.id === 'pctChangeBuyDown');
+    expect(sellUp?.groupLabel(4.5)).toBe('%Chg > 4.5% (Sell)');
+    expect(buyDown?.groupLabel(4.5)).toBe('%Chg < \u22124.5% (Buy)');
+    expect(DEFAULT_CONDITIONS.pctChangeSellUp).toEqual({ enabled: true, threshold: 4.5 });
+    expect(DEFAULT_CONDITIONS.pctChangeBuyDown).toEqual({ enabled: true, threshold: 4.5 });
+    expect(sellUp?.color).toBe('text-emerald-700');
+    expect(sellUp?.bgColor).toBe('bg-emerald-100');
+    expect(buyDown?.color).toBe('text-emerald-700');
+    expect(buyDown?.bgColor).toBe('bg-emerald-100');
   });
 
   it('each definition has required fields', () => {

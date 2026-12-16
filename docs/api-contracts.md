@@ -280,6 +280,7 @@ export function getAuthHeaders(): HeadersInit {
 | GET | `/api/marketview/snapshot?pool_id=&limit=&sort_by=` | 市场快照数据（需 Bearer token） |
 | GET | `/api/marketview/intraday-features?tickers=&bucket_minutes=` | 日内特征数据（需 Bearer token） |
 | GET | `/api/market-state/snapshot?tickers=&pool_id=` | 盘中市场状态快照；`pool_id` 由服务端展开整池白名单（整池不要用 tickers，避免超 8KB 握手行） |
+| GET | `/api/market-state/thresholds` | MonitorBoard 默认阈值（版本化，当前 `monitor-thresholds-v2`）；响应 `data={version, monitor{dollarValueLow/dollarValueHigh/pctChangeBuy/pctChangeSell/pctChangeSellUp/pctChangeBuyDown/qtyAdvRatio}}` |
 | WS | `/ws/market-state?tickers=&pool_id=&token=` | 每 5 秒推送市场状态；白名单可为 `tickers` 或 `pool_id`；与 REST 同源鉴权（`token` query，BYPASS_AUTH 时可省） |
 | POST | `/api/market-state/subscribe` | 注册池内额外 mktdata 订阅；请求 `tickers`（可选 `priorities`），响应含 `accepted/rejected/total_extra`、`session_filtered`、`subscription_truncated`（DL-31/218） |
 
