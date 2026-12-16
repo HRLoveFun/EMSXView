@@ -16,6 +16,7 @@
   "big": [
     {"input": 1500, "expected": "1.5K"},
     {"input": 1602000, "expected": "1.60M"},
+    {"input": -1500, "expected": "-1.5K"},
     {"input": null, "expected": "—"}
   ],
   "usd": [
@@ -24,6 +25,7 @@
   ],
   "local_money": [
     {"value": 9360000, "currency": "HKD", "expected": "HKD 9.36M"},
+    {"value": 9360000, "currency": null, "expected": "9.36M"},
     {"value": null, "currency": "HKD", "expected": "—"}
   ],
   "trade_date": [
@@ -44,6 +46,10 @@
     {
       "entry": {"n_used": 9, "n_total": 10, "sample_pct": 90, "weight_pct": 98, "insufficient": false},
       "expected": "样本 9/10（90%） · 权重覆盖 98%"
+    },
+    {
+      "entry": {"n_used": 1234, "n_total": 2000, "sample_pct": 61.7, "weight_pct": 100, "insufficient": false},
+      "expected": "样本 1,234/2,000（62%） · 权重覆盖 100%"
     }
   ]
 }

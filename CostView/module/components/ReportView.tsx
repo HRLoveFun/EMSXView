@@ -59,13 +59,15 @@ const fallbackPresent = (report: TcaReportSummary, id: string): boolean => {
     case 'footer':
       return true;
     case 'credibility':
-      return Boolean(report.metric_coverage?.credibility);
+    case 'data_quality':
+    case 'trader_summary':
+      // 这些小节由后端 ReportDocument 共享块提供；无 document 的旧 payload 不渲染空壳
+      return false;
     case 'market_overview':
-      return (report.market_notional_ranking?.length ?? 0) > 0;
+      return (report.market_notional_ranking?.length ?? 0) > 0
+        || (report.markets?.length ?? 0) > 0;
     case 'side_summary':
       return Boolean(report.side_summary);
-    case 'trader_summary':
-      return Boolean(report.trader_summary?.rows?.length);
     case 'impact':
       return Boolean(report.impact_breakdown);
     case 'anomaly':
@@ -167,7 +169,8 @@ export function ReportView({ config, filters }: ReportViewProps) {
         );
       case 'market_overview': {
         const rows = (data as { rows?: TcaReportSummary['market_notional_ranking'] }).rows
-          ?? current.market_notional_ranking;
+          ?? current.market_notional_ranking
+          ?? current.markets;
         return <MarketOverviewTable rows={rows} />;
       }
       case 'kpi':

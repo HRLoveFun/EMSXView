@@ -70,6 +70,8 @@ export interface MetricCoverageReport {
   bdib_dependent_metrics: string[];
   /** 期望内 NULL 指标集合（SLA 豁免） */
   expected_null_metrics?: string[];
+  /** 指标 → NULL 原因（顶层；由 MetricCoverageService.get_coverage 下发） */
+  null_reasons?: Record<string, string>;
   /** 全区间整体覆盖率（原始 / SLA） */
   overall?: { coverage: number | null; sla_coverage: number | null };
   group_by_exchange: boolean;

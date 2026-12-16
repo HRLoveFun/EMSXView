@@ -419,9 +419,9 @@ def build_anomaly_notes(
         notes.append({
             "kind": "warn",
             "text": (
-                f"已按严重度降序（critical 优先）渲染最严重的前 {rendered} 条异常路由；"
-                f"其余 {truncated} 条未在 HTML 中展开，已计入上方「Route 总数」卡中的异常路由计数，"
-                "可缩小时间范围或收紧阈值查看。"
+                f"已按严重度降序（critical 优先）展示最严重的前 {rendered} 条异常路由；"
+                f"其余 {truncated} 条未展开，已计入「Route 总数」卡中的异常路由计数，"
+                "可缩小时间范围或收紧阈值查看，或下载全量明细 CSV。"
             ),
         })
     throttle = anomaly.get("throttle") or {}

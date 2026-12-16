@@ -436,3 +436,95 @@ def test_export_anomaly_csv_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert "text/csv" in response.media_type
     assert "O1" in response.body.decode("utf-8-sig")
     assert "anomaly_20260803_20260803.csv" in response.headers["content-disposition"]
+
+
+def test_summary_payload_truncates_large_anomaly_list_without_mutating_cache() -> None:
+    from CostView.api.routers import monitoring as router
+    from CostView.src.monitoring import REPORT_SPEC
+
+    limit = int(REPORT_SPEC["anomaly_row_limit"])
+    report = {"anomaly": {
+        "count": limit + 2,
+        "rows": [{"order_id": f"O{i}", "route_id": "R1", "date": "20260803"} for i in range(limit + 2)],
+        "rows_truncated": 0,
+    }}
+    summary = router._limit_anomaly_rows(report)
+
+    assert len(summary["anomaly"]["rows"]) == limit
+    assert summary["anomaly"]["rows_truncated"] == 2
+    assert len(report["anomaly"]["rows"]) == limit + 2
+    assert report["anomaly"]["rows_truncated"] == 0
+
+
+def test_export_anomaly_csv_keeps_full_rows_beyond_render_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from CostView.api.routers import monitoring as router
+    from CostView.src.monitoring import REPORT_SPEC
+
+    row_count = int(REPORT_SPEC["anomaly_row_limit"]) + 5
+    report = {"anomaly": {
+        "count": row_count,
+        "rows": [{
+            "order_id": f"O{i}", "route_id": "R1", "date": "20260803", "hits": [],
+        } for i in range(row_count)],
+    }}
+    monkeypatch.setattr(router.tempfile, "gettempdir", lambda: str(tmp_path))
+
+    csv_path = router._export_anomaly_csv_for_html(report)
+
+    assert csv_path is not None
+    lines = csv_path.read_text(encoding="utf-8-sig").splitlines()
+    assert len(lines) == row_count + 1
+    assert "O0" in lines[1] and f"O{row_count - 1}" in lines[-1]
+
+
+def test_export_anomaly_csv_empty_result_uses_full_schema_header(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from CostView.api.routers import monitoring as router
+    from CostView.src.monitoring import ANOMALY_CSV_COLUMNS
+
+    monkeypatch.setattr(router.tempfile, "gettempdir", lambda: str(tmp_path))
+
+    async def _fake_report(_params: dict):
+        return {"anomaly": {"count": 0, "rows": [], "rows_truncated": 0}}, True
+
+    async def _run():
+        orig = router._build_report_cached
+        router._build_report_cached = _fake_report
+        try:
+            return await router.export_anomaly_csv(
+                start_date="20260803", end_date="20260803", last=None,
+                broker=None, algo=None, symbol=None, exchange=None,
+                metrics=None, thresholds=None, min_fill_count=10,
+                min_notional_usd=10000.0, granularity="day",
+            )
+        finally:
+            router._build_report_cached = orig
+
+    response = asyncio.run(_run())
+    header = response.body.decode("utf-8-sig").splitlines()[0]
+    assert header == ",".join(ANOMALY_CSV_COLUMNS)
+    assert len(header.split(",")) == 32
+
+
+def test_standalone_filter_payload_forwards_exchange(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from CostView.api.routers import costview as cv
+
+    seen: dict = {}
+
+    def _fake_eval(filters, granularity="day", max_routes=None):
+        del granularity, max_routes
+        seen["exchange"] = filters.exchange
+        return {"primary_benchmark": "arrival", "sections": {"dimensions": []}, "total_routes_considered": 0}
+
+    monkeypatch.setattr(cv.DataAccessConfig, "TCA_EVAL_ENABLED", True, raising=False)
+    monkeypatch.setattr(cv._analytics, "build_evaluation_report", _fake_eval)
+
+    request = cv.EvaluationReportRequest(
+        filters=cv.TcaFilterPayload(exchange="US"), granularity="day",
+    )
+    response = asyncio.run(cv.evaluation_report(request))
+    assert response.success is True
+    assert seen["exchange"] == "US"

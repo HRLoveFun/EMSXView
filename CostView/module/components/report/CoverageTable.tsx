@@ -38,8 +38,8 @@ export function CoverageTable({
           <span className="ml-2 text-[10px] text-muted-foreground">
             * = 依赖 BDIB 行情；单元格＝原始 / SLA（底色按 SLA，悬停查看 NULL 原因）；
             暗红行＝BDIB 缺口日；橙底行＝TCA 整日缺失
-            {overall?.coverage != null
-              ? `；整体 原始 ${overall.coverage.toFixed(2)}% / SLA ${overall.sla_coverage?.toFixed(2) ?? '—'}%`
+            {overall && (overall.coverage != null || overall.sla_coverage != null)
+              ? `；整体 原始 ${overall.coverage != null ? `${overall.coverage.toFixed(2)}%` : '—'} / SLA ${overall.sla_coverage != null ? `${overall.sla_coverage.toFixed(2)}%` : '—'}`
               : ''}
           </span>
         </CardTitle>
@@ -71,7 +71,7 @@ export function CoverageTable({
                   {coverage.metrics.map((m) => {
                     const v = row.coverage[m];
                     const sla = row.sla_coverage?.[m];
-                    const reason = row.null_reasons?.[m];
+                    const reason = coverage.null_reasons?.[m] ?? row.null_reasons?.[m];
                     const text = v == null
                       ? (sla == null ? '—' : sla.toFixed(1))
                       : sla == null || Math.abs(sla - v) < 0.05

@@ -48,8 +48,9 @@ export const formatLocalMoney = (
   value: number | null,
   currency: string | null | undefined,
 ): string => {
-  if (value == null || !Number.isFinite(value) || !currency) return '—';
-  return `${currency.toUpperCase()} ${formatAmount(value)}`;
+  if (value == null || !Number.isFinite(value)) return '—';
+  const ccy = (currency ?? '').trim().toUpperCase();
+  return ccy ? `${ccy} ${formatAmount(value)}` : formatAmount(value);
 };
 
 /** 双币展示：``美元 / 本币``；任一侧不可得时保留占位，口径缺口可见 */
@@ -76,10 +77,12 @@ export const formatTradeDate = (value: string | null | undefined): string => {
 
 export const formatShares = (value: number | null): string => {
   if (value == null || !Number.isFinite(value)) return '—';
-  if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
-  if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
-  if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`;
-  return value.toFixed(0);
+  const abs = Math.abs(value);
+  const prefix = value < 0 ? '-' : '';
+  if (abs >= 1e9) return `${prefix}${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${prefix}${(abs / 1e6).toFixed(2)}M`;
+  if (abs >= 1e3) return `${prefix}${(abs / 1e3).toFixed(1)}K`;
+  return `${prefix}${abs.toFixed(0)}`;
 };
 
 /** bps 值格式化（保留两位小数，None → —） */
@@ -101,7 +104,7 @@ export const formatPct = (value: number | null): string => {
 
 /** 风险区间展示 stddev / CVaR */
 export const formatRisk = (stddev: number | null, cvar: number | null): string =>
-  `${formatNum(stddev)} / ${formatNum(cvar)}`;
+  `${formatReportNum(stddev)} / ${formatReportNum(cvar)}`;
 
 export const formatInt = (value: number | null): string => {
   if (value == null || !Number.isFinite(value)) return '—';
@@ -151,7 +154,7 @@ export const formatWeightCoverage = (entry?: TcaWeightCoverageEntry | null): str
   if (!entry) return '';
   const parts: string[] = [];
   if (entry.n_total) {
-    parts.push(`样本 ${entry.n_used}/${entry.n_total}（${formatPctPoint(entry.sample_pct)}）`);
+    parts.push(`样本 ${formatInt(entry.n_used)}/${formatInt(entry.n_total)}（${formatPctPoint(entry.sample_pct)}）`);
   }
   if (entry.weight_pct != null) parts.push(`权重覆盖 ${formatPctPoint(entry.weight_pct)}`);
   if (entry.insufficient) parts.push('样本/权重覆盖不足，结论仅供参考');

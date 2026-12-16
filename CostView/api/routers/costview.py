@@ -78,6 +78,10 @@ class TcaFilterPayload(BaseModel):
         default=None,
         description="Bloomberg equity ticker(s) e.g. AAPL US Equity"
     )
+    exchange: Optional[str | list[str]] = Field(
+        default=None,
+        description="Market scope (Exchange IN, case-insensitive) e.g. US / HK",
+    )
 
     @field_validator("order_ids")
     @classmethod
@@ -214,6 +218,7 @@ async def analyze_tca(request: TcaAnalyzeRequest, raw_request: Request):
         end_date=f.end_date,
         broker=f.broker,
         symbol=f.symbol,
+        exchange=f.exchange,
         aggregation=request.aggregation,
         limit=request.limit,
         offset=request.offset,
@@ -289,6 +294,7 @@ async def analyze_tca_orders(request: TcaAnalyzeRequest):
         end_date=f.end_date,
         broker=f.broker,
         symbol=f.symbol,
+        exchange=f.exchange,
         aggregation="aggregated",
         limit=request.limit,
         offset=request.offset,
@@ -390,6 +396,7 @@ async def analyze_scorecard(request: ScorecardRequest):
         end_date=f.end_date,
         broker=f.broker,
         symbol=f.symbol,
+        exchange=f.exchange,
         min_sample_size=request.min_sample_size,
         max_orders=request.max_orders,
     )
@@ -494,6 +501,7 @@ async def evaluation_report(request: EvaluationReportRequest):
         end_date=f.end_date,
         broker=f.broker,
         symbol=f.symbol,
+        exchange=f.exchange,
     )
     try:
         data = await run_bounded(
@@ -537,6 +545,7 @@ async def broker_scores(
     end_date: Optional[str] = None,
     broker: Optional[str] = None,
     algo: Optional[str] = None,
+    exchange: Optional[str] = None,
 ):
     """券商分项得分快照（DL-24/217）；只出分项，不合成（D-5）。"""
     if not DataAccessConfig.TCA_EVAL_ENABLED:
@@ -548,6 +557,7 @@ async def broker_scores(
 
     filters = ScorecardFilters(
         start_date=start_date, end_date=end_date, broker=broker, algo=algo,
+        exchange=exchange,
     )
     try:
         data = await run_bounded(

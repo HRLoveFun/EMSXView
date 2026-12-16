@@ -79,6 +79,8 @@ export function toTcaPayload(filters: CostViewUnifiedFilters): TcaFilterPayload 
   if (broker) payload.broker = broker;
   const symbol = nonEmpty(filters.tickers);
   if (symbol) payload.symbol = symbol;
+  const exchange = nonEmpty(filters.exchanges);
+  if (exchange) payload.exchange = exchange;
   return payload;
 }
 

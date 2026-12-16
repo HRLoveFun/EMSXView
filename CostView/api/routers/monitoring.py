@@ -37,6 +37,7 @@ from CostView.src.monitoring import (
     TcaReportAggregator,
     ThresholdRules,
     TimeRange,
+    ANOMALY_CSV_COLUMNS,
     ANOMALY_RULE_META,
     REPORT_SPEC,
     export_anomaly_rows_csv,
@@ -126,9 +127,8 @@ def _report_cache_params(
         # 缓存 key 纳入解析后的阈值（sort_keys 归一化；默认阈值与未传等价同 key）
         "thresholds": rules.rules,
         "min_fill_count": min_fill_count, "min_notional_usd": min_notional_usd,
-        # 014: 异常明细响应体上限（按严重度排序后截断，count 仍为全量）；
-        # 与 REPORT_SPEC 同源，避免与渲染层上限分叉
-        "anomaly_limit": int(REPORT_SPEC["anomaly_row_limit"]),
+        # 缓存保留全量异常明细（不设 anomaly_limit）：
+        # report-summary 响应按 REPORT_SPEC 截断，导出 CSV/HTML 使用全量
         # 报告期语义：数据截至日与预设，供报告头自证（014）
         "as_of_date": tr.as_of_date,
         "preset": tr.preset,
@@ -385,11 +385,13 @@ async def get_report_summary(
         "报告聚合（缓存）" if from_cache
         else f"报告聚合完成：{kpi.get('route_count', 0)} 条路由"
     )
-    # 展示文档与原始 payload 分离：缓存对象不被污染（export-html 复用同一缓存）
+    # 展示文档与原始 payload 分离：缓存对象不被污染（export-html 复用同一缓存）；
+    # 响应按 REPORT_SPEC 截断异常明细，缓存保留全量供 CSV 导出。
+    summary_data = _limit_anomaly_rows(data)
     document = build_report_document(
-        data, health, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        summary_data, health, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     )
-    payload = {**data, "health": health, "document": document}
+    payload = {**summary_data, "health": health, "document": document}
     return MonitoringResponse(success=True, data=payload, message=message)
 
 
@@ -591,12 +593,34 @@ async def export_anomaly_csv(
         raise HTTPException(status_code=500, detail=f"异常明细 CSV 导出失败: {exc}")
     filename = f"anomaly_{tr.start_date}_{tr.end_date}.csv"
     if not content:
-        content = "\ufefforder_id,route_id,date\n".encode("utf-8")
+        header = ",".join(ANOMALY_CSV_COLUMNS) + "\n"
+        content = ("\ufeff" + header).encode("utf-8")
     return Response(
         content=content,
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _limit_anomaly_rows(report: dict) -> dict:
+    """report-summary 响应按 REPORT_SPEC 截断异常明细（缓存保留全量供 CSV 导出）。"""
+    anomaly = report.get("anomaly")
+    if not isinstance(anomaly, dict):
+        return report
+    rows = anomaly.get("rows") or []
+    limit = int(REPORT_SPEC["anomaly_row_limit"])
+    if len(rows) <= limit:
+        return report
+    shown = rows[:limit]
+    count = int(anomaly.get("count", len(rows)) or len(rows))
+    return {
+        **report,
+        "anomaly": {
+            **anomaly,
+            "rows": shown,
+            "rows_truncated": max(0, count - len(shown)),
+        },
+    }
 
 
 def _export_anomaly_csv_for_html(report: dict) -> Optional[Path]:

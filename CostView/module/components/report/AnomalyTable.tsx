@@ -208,10 +208,10 @@ export function AnomalyTable({
         ) : null}
       </CardHeader>
       <CardContent>
-        {truncated > 0 ? (
+        {!notes?.length && truncated > 0 ? (
           <div className="mb-2 rounded border border-yellow-500/40 bg-yellow-500/10 px-3 py-2 text-xs text-yellow-300">
-            已按严重度降序（critical 优先）渲染最严重的前 {MAX_ANOMALY_ROWS_RENDERED} 条；其余 {truncated} 条已计入上方「Route 总数」卡中的异常路由计数，
-            可缩小时间范围或收紧阈值查看明细
+            已按严重度降序（critical 优先）展示最严重的前 {MAX_ANOMALY_ROWS_RENDERED} 条；其余 {truncated} 条已计入「Route 总数」卡中的异常路由计数，
+            可缩小时间范围或收紧阈值查看，或下载全量明细 CSV
             {anomaly.export_ref ? (
               <>
                 {" "}

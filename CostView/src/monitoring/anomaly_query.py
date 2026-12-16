@@ -939,7 +939,7 @@ def _anomaly_notional_exprs(fbfx_ready: bool, has_fx: bool) -> tuple[str, str, s
 # ── 全量明细导出（014：HTML 截断与审计导出分离）──────────────────────────────
 
 #: 异常明细 CSV 列（与报告明细表列一致 + 数据质量标记，便于离线审计核对）
-_ANOMALY_CSV_COLUMNS: tuple[str, ...] = (
+ANOMALY_CSV_COLUMNS: tuple[str, ...] = (
     "order_id", "route_id", "date", "ticker", "exchange", "side",
     "broker", "algo", "currency",
     # amount_shares = 委托股数（Amount）；notional_* = 成交金额（fill × p_avg）
@@ -972,9 +972,9 @@ def export_anomaly_rows_csv(rows: list[dict[str, Any]], path: str | Path) -> Pat
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(_ANOMALY_CSV_COLUMNS)
+        writer.writerow(ANOMALY_CSV_COLUMNS)
         for row in rows:
-            values = [row.get(col) for col in _ANOMALY_CSV_COLUMNS[:-1]]
+            values = [row.get(col) for col in ANOMALY_CSV_COLUMNS[:-1]]
             values.append("; ".join(_format_hit(h) for h in row.get("hits") or []))
             writer.writerow(values)
     return target

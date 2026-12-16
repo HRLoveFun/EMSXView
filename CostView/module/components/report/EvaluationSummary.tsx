@@ -124,7 +124,7 @@ export function EvaluationSummary({
   summary?: TcaEvaluationSummaryBlock | null;
 }) {
   if (!summary) {
-    if (!evaluation?.enabled) return null;
+    if (!evaluation) return null;
     const blocks = evaluation.sections?.dimensions ?? [];
     if (!blocks.length) return null;
     return (

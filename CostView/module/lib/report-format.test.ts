@@ -7,6 +7,7 @@ import {
   formatMoney,
   formatPct,
   formatReportNum,
+  formatRisk,
   formatScopeLabel,
   formatScopeWarning,
   formatShares,
@@ -147,5 +148,11 @@ describe('共享格式 golden（与后端 report_format_golden.json 同源）', 
   it('本币带币种前缀且不叠加 $（修复 HKD $ 格式）', () => {
     expect(formatLocalMoney(9360000, 'HKD')).toBe('HKD 9.36M');
     expect(formatLocalMoney(9360000, 'HKD')).not.toContain('$');
+    expect(formatLocalMoney(9360000, '')).toBe('9.36M');
+  });
+
+  it('风险卡片与 HTML 同规则（固定 2 位小数）', () => {
+    expect(formatRisk(5.6, 12.3)).toBe('5.60 / 12.30');
+    expect(formatRisk(null, null)).toBe('— / —');
   });
 });
