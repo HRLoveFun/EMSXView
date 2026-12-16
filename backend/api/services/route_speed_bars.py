@@ -21,9 +21,8 @@ import math
 from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
-from data_access import IntradayStoreReader
+from data_access import IntradayStoreReader, J3_BAR_SOURCES
 from data_access.common.exchange_tz import get_exchange_timezone
-from data_access.storage.intraday_store_reader import J3_BAR_SOURCES
 from services import route_speed_calc as calc
 
 DEFAULT_BAR_MAX_AGE_SECONDS = 300.0

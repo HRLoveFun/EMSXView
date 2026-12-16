@@ -13,11 +13,14 @@ interface UseExecutionStateParams {
 export function useExecutionState({ effectiveOrders }: UseExecutionStateParams) {
   const [activeTab, setActiveTab] = useState<ExecutionViewTab>('monitor');
   const [currentFilters, setCurrentFilters] = useState<OrderFilters>({});
-  const [monitorConditions, setMonitorConditions] = useState<MonitorConditions>(loadConditions);
+  const [monitorConditions, setMonitorConditionsState] = useState<MonitorConditions>(loadConditions);
 
-  useEffect(() => {
-    saveConditions(monitorConditions);
-  }, [monitorConditions]);
+  // 仅用户显式修改才落 localStorage；默认值/服务端下发不写入，
+  // 避免首次挂载就制造出「已自定义」标记而屏蔽服务端阈值。
+  const setMonitorConditions = useCallback((next: MonitorConditions) => {
+    setMonitorConditionsState(next);
+    saveConditions(next);
+  }, []);
 
   useEffect(() => {
     // DL-15：阈值由服务端统一下发（版本化）；用户已自定义时以本地为准
@@ -28,7 +31,7 @@ export function useExecutionState({ effectiveOrders }: UseExecutionStateParams) 
         if (cancelled || !resp.success || !resp.data) return;
         const data = resp.data as { version?: string; monitor?: Record<string, number> };
         if (!data.version) return;
-        setMonitorConditions((prev) => applyServerThresholds(prev, data));
+        setMonitorConditionsState((prev) => applyServerThresholds(prev, data));
       })
       .catch(() => {
         /* 阈值服务不可用 → 保留本地默认 */

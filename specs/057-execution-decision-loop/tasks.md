@@ -51,7 +51,7 @@
 | DL-12 | 路由到达价与延迟拆分（本侧自给 + 上游请求） | 1c | 低 | 1 | 无 | 已完成 | 063 |
 | DL-13 | 预期成本与 timing risk 模型 | 1c | 低 | 1.5 | DL-04、DL-10、DL-12 | 已完成 | 068 |
 | DL-14 | 盘前单与 handoff v2 | 1c | 低 | 1 | DL-01、DL-10、DL-11、DL-13 | 已完成 | 069 |
-| DL-15 | 盘中市场状态 | 1d | 中低 | 1.5 | DL-10 | 已完成（079 后端契约/订阅扩字段/快照服务/REST+WS + 080 MonitorBoard 阈值下发与前端消费；2026-12-15 订单 `adv5d` 改取日度 `bdib_daily_summary.adv_5d`、`pctChange` 补充实时回落，修复 Qty/ADV 与 %Chg 告警不触发；2026-12-16 MonitorBoard 新增 `%Chg > 4.5% (Sell)` 与 `%Chg < −4.5% (Buy)` 两个默认启用条件，服务端阈值升 `monitor-thresholds-v2`） | 079/080 |
+| DL-15 | 盘中市场状态 | 1d | 中低 | 1.5 | DL-10 | 已完成（079 后端契约/订阅扩字段/快照服务/REST+WS + 080 MonitorBoard 阈值下发与前端消费；2026-12-15 订单 `adv5d` 改取日度 `bdib_daily_summary.adv_5d`、`pctChange` 补充实时回落，修复 Qty/ADV 与 %Chg 告警不触发；2026-12-16 MonitorBoard 新增 `%Chg > 4.5% (Sell)` 与 `%Chg < −4.5% (Buy)` 两个默认启用条件，服务端阈值升 `monitor-thresholds-v2`，并修复首次挂载即写 localStorage 导致服务端阈值未拉取） | 079/080 |
 | DL-29 | MarketView 固定筛选池汇集与检查（量价/难度/成本同屏） | 1e | 低 | 1.5 | DL-13、DL-14、DL-15 | 已完成（097：`pool-board` 端点 + `PoolBoardPanel`）；**前端池板于 2026-10-28 退役，取数层与额外订阅机制由 DL-32 复用** | 097 |
 | DL-30 | ExecutionView 执行区间量价视图（区间曲线 + 对照） | 1e | 中低 | 1.5 | DL-12、DL-13、DL-15 | 已完成（098）；**2026-10-28 移出节点一**，按执行侧需要另排 | 098 |
 | DL-31 | 指数成分股池与订阅范围（池 → 订阅） | 1e | 低 | 1.5 | DL-03、DL-15、DL-29 | 已完成（100 + 218 + 2026-12-02：管道 `index_constituent.db` 7 池 2125 只；MarketView 表优先/缺表回落；会话窗口 + 850 配额按市场分配 + 收盘退订；`pytest MarketView/tests -q` → 103 passed） | 100/218/2026-12-02 |
