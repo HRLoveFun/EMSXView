@@ -26,6 +26,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from CostView.api.config import parse_thresholds_query
 from CostView.src.monitoring import (
     DEFAULT_GRANULARITY,
     GRANULARITIES,
@@ -320,7 +321,7 @@ async def get_report_summary(
 
     # 008: 阈值规则随查询解析（None/空 → 默认阈值），页面异常明细与用户配置对齐
     try:
-        rules = ThresholdRules.from_payload(_parse_thresholds(thresholds))
+        rules = ThresholdRules.from_payload(parse_thresholds_query(thresholds))
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=f"thresholds 非法: {exc}")
 
@@ -421,7 +422,7 @@ async def export_tca_html(
     selected = _parse_metrics(metrics)
 
     try:
-        rules = ThresholdRules.from_payload(_parse_thresholds(thresholds))
+        rules = ThresholdRules.from_payload(parse_thresholds_query(thresholds))
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=f"thresholds 非法: {exc}")
 
@@ -505,20 +506,6 @@ def _export_anomaly_csv_for_html(report: dict) -> Optional[Path]:
     csv_path = exports_dir / f"anomaly_{digest}.csv"
     export_anomaly_rows_csv(rows, csv_path)
     return csv_path
-
-
-def _parse_thresholds(raw: Optional[str]) -> Optional[dict]:
-    """解析 thresholds JSON 查询参数；None/空 → None（默认阈值）。"""
-    if not raw:
-        return None
-    import json
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"JSON 解析失败: {exc}")
-    if not isinstance(parsed, dict):
-        raise ValueError("thresholds 必须是 JSON 对象")
-    return parsed
 
 
 def _load_health_appendix(

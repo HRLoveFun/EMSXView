@@ -12,6 +12,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useAsyncData } from '@shared/hooks/use-async-data';
+import { CHART_TOOLTIP_STYLE } from '@shared/lib/format-utils';
 
 import * as R from 'recharts';
 
@@ -106,14 +107,7 @@ function CumulativeChart({
           />
           {/* 右侧留白与量价图的右轴等宽，保证三图绘图区一致 */}
           <R.YAxis yAxisId="right" orientation="right" width={AXIS_RIGHT} tick={false} axisLine={false} tickLine={false} />
-          <R.Tooltip
-            contentStyle={{
-              backgroundColor: 'var(--card)',
-              border: '1px solid var(--border)',
-              borderRadius: 8,
-              fontSize: 11,
-            }}
-          />
+          <R.Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
           <R.Legend wrapperStyle={{ fontSize: 11 }} />
           <R.Line
             yAxisId="left"

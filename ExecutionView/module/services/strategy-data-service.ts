@@ -9,6 +9,7 @@
  */
 
 import type { BrokerStrategyField, BrokerStrategiesResponse, BrokerStrategyInfoResponse } from '@execution/types'
+import { downloadBlob } from '@shared/lib/download'
 
 // File paths (relative to public directory)
 const STRATEGIES_FILE = '/strategy-data/default-strategies.json';
@@ -231,14 +232,7 @@ export function exportConfiguration(): void {
   const blob = new Blob([JSON.stringify(exportData, null, 2)], {
     type: 'application/json',
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `emsx-strategy-export-${new Date().toISOString().split('T')[0]}.json`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, `emsx-strategy-export-${new Date().toISOString().split('T')[0]}.json`);
 
   console.log('[StrategyDataService] Exported configuration:', { brokers: Object.keys(brokers).length, strategies: Object.keys(params).length });
 }
