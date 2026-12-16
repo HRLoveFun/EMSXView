@@ -320,6 +320,23 @@ describe('报告双渲染器 parity（统一 ReportDocument）', () => {
     expect(mockFetchReportSummary).toHaveBeenCalledTimes(1);
   });
 
+  it('health 前台 timeout skipped 的响应不写入页面缓存', async () => {
+    mockFetchReportSummary.mockResolvedValue({
+      ...report,
+      document,
+      health: { status: 'skipped', reason: 'timeout' },
+    } as unknown as TcaReportSummary);
+    const first = render(
+      <ReportView config={createDefaultCostViewConfig()} filters={DEFAULT_UNIFIED_FILTERS} />,
+    );
+    await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
+    expect(mockFetchReportSummary).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    render(<ReportView config={createDefaultCostViewConfig()} filters={DEFAULT_UNIFIED_FILTERS} />);
+    await waitFor(() => expect(mockFetchReportSummary).toHaveBeenCalledTimes(2));
+  });
+
   it('异常明细下载按钮调用同参数 CSV 端点', async () => {
     mockFetchExportAnomalyCsv.mockResolvedValue('anomaly_20260803_20260803.csv');
     const user = userEvent.setup();

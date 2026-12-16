@@ -6,13 +6,17 @@ import {
   readReportCache,
   writeReportCache,
 } from './report-cache';
+import { TOKEN_KEY } from '@shared/services/token-service';
 import type { TcaReportSummary } from '../types';
 
 const payload = (marker: string): TcaReportSummary =>
   ({ marker } as unknown as TcaReportSummary);
 
 describe('report-cache', () => {
-  beforeEach(() => clearReportCache());
+  beforeEach(() => {
+    localStorage.clear();
+    clearReportCache();
+  });
 
   it('命中返回缓存数据，新鲜期内视为 fresh', () => {
     writeReportCache('k1', payload('a'), 1000);
@@ -30,5 +34,14 @@ describe('report-cache', () => {
     expect(readReportCache('k1')).toBeNull();
     expect(readReportCache('k0')?.data).toEqual({ marker: '0' });
     expect(readReportCache('k8')?.data).toEqual({ marker: '8' });
+  });
+
+  it('登录 token 变化后不再复用旧身份缓存', () => {
+    localStorage.setItem(TOKEN_KEY, 'token-a');
+    writeReportCache('k1', payload('a'), 1000);
+    expect(readReportCache('k1')?.data).toEqual({ marker: 'a' });
+
+    localStorage.setItem(TOKEN_KEY, 'token-b');
+    expect(readReportCache('k1')).toBeNull();
   });
 });

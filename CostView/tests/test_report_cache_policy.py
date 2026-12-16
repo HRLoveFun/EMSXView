@@ -11,6 +11,7 @@ from CostView.src.monitoring import resolve_scope
 from CostView.src.tca_cache import (
     CacheConfig,
     TcaCacheManager,
+    db_set_signature,
     sqlite_db_signature,
 )
 
@@ -21,8 +22,8 @@ def _no_redis_cache() -> TcaCacheManager:
 
 def test_cache_set_accepts_explicit_ttl_override() -> None:
     cache = _no_redis_cache()
+    asyncio.run(cache.set("short", {"v": 0}, ttl=60))
     asyncio.run(cache.set("short", {"v": 1}, ttl=0))
-    time.sleep(0.002)
     assert asyncio.run(cache.get("short")) is None
 
     before = time.monotonic()
@@ -43,6 +44,23 @@ def test_sqlite_db_signature_tracks_main_and_wal(tmp_path: Path) -> None:
 
     wal.write_bytes(b"wal-2-longer")
     assert sqlite_db_signature(db) != sig_wal
+
+
+def test_report_signature_tracks_all_evaluation_sources(tmp_path: Path, monkeypatch) -> None:
+    fill = tmp_path / "fill_bdib.db"
+    processed = tmp_path / "processed_fills.db"
+    raw = tmp_path / "raw_bdib.db"
+    for path in (fill, processed, raw):
+        path.write_bytes(b"db")
+    monkeypatch.setattr(monitoring.Config, "FILL_BDIB_DB", fill)
+    monkeypatch.setattr(monitoring.Config, "PROCESSED_FILLS_DB", processed)
+    monkeypatch.setattr(monitoring.Config, "RAW_BDIB_DB", raw)
+
+    before = monitoring._report_data_signature()
+    Path(f"{raw}-wal").write_bytes(b"wal")
+    after = monitoring._report_data_signature()
+    assert after != before
+    assert db_set_signature((fill, processed, raw)) == after
 
 
 def test_report_cache_key_tracks_data_signature(monkeypatch) -> None:

@@ -33,7 +33,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Iterable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +72,11 @@ def sqlite_db_signature(db_path: Path) -> str:
     return f"{path}:{file_fingerprint(path)}:{file_fingerprint(wal_path)}"
 
 
+def db_set_signature(paths: Iterable[Path]) -> str:
+    """多个 SQLite 源库的组合数据版本签名（按给定顺序拼接）。"""
+    return "|".join(sqlite_db_signature(Path(path)) for path in paths)
+
+
 @dataclass
 class CacheConfig:
     redis_url: str = "redis://localhost:6379/1"
@@ -107,6 +112,10 @@ class LRUCache:
             self._cache[key] = (value, time.monotonic() + ttl)
             while len(self._cache) > self._max_size:
                 self._cache.popitem(last=False)
+
+    def delete(self, key: str) -> bool:
+        with self._lock:
+            return self._cache.pop(key, None) is not None
 
     def invalidate(self, key_prefix: Optional[str] = None) -> int:
         with self._lock:
@@ -244,8 +253,21 @@ class TcaCacheManager:
     async def set(
         self, key: str, value: Any, ttl: Optional[int] = None,
     ) -> None:
-        """写入缓存；``ttl`` 显式给定时覆盖市场时段自适应 TTL（秒）。"""
+        """写入缓存；``ttl`` 显式给定时覆盖市场时段自适应 TTL（秒）。
+
+        ``ttl <= 0`` 视为立即失效：删除已有键且不写入（Redis SETEX 不接受非正 TTL）。
+        """
         effective_ttl = ttl if ttl is not None else self._get_ttl()
+        if effective_ttl <= 0:
+            if self._lru:
+                self._lru.delete(key)
+            redis = await self._get_redis()
+            if redis:
+                try:
+                    await redis.delete(key)
+                except Exception:
+                    logger.debug("Redis delete failed for key %s", key, exc_info=True)
+            return
         if self._lru:
             self._lru.set(key, value, ttl=effective_ttl)
         redis = await self._get_redis()

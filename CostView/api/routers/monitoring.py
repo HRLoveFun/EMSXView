@@ -58,8 +58,8 @@ from CostView.src.monitoring.time_range import parse_as_of_date
 from CostView.src.tca_cache import (
     SingleFlight,
     TcaCacheManager,
+    db_set_signature,
     file_fingerprint,
-    sqlite_db_signature,
 )
 # 027：报告内嵌评估章节的编排入口（与 /api/tca/evaluation/report 同一实现）
 from CostView.src.tca_query_service import TcaFilters, TcaQueryService
@@ -84,7 +84,9 @@ _HEALTH_BACKGROUND_TIMEOUT_SECONDS = 120.0
 # 前台等待健康扫描结果的预算（秒）；超时不是取消任务，只是先返回 skipped。
 _HEALTH_WAIT_TIMEOUT_SECONDS = 12.0
 # 健康扫描在途任务：cache_key → (task, 起始 monotonic 秒)，避免超时后重复起扫描
-_health_scan_tasks: dict[str, tuple[asyncio.Task, float]] = {}
+_health_scan_tasks: dict[
+    str, tuple[asyncio.Task, float, asyncio.AbstractEventLoop]
+] = {}
 
 _DATE_PATTERN = r"^\d{8}$"
 
@@ -186,23 +188,26 @@ def _build_report_sync(params: dict) -> dict:
 
 
 def _report_data_signature() -> str:
-    """TCA 报告数据版本签名（fill_bdib 主库 + WAL 指纹）。
+    """TCA 报告数据版本签名（fill_bdib + processed_fills + raw_bdib 主库/WAL）。
 
-    报告聚合 / 评估 / 异常 / 覆盖率全部读 fill_bdib；管道更新数据后签名变化，
-    缓存 key 自动切换，无需等待 TTL 到期也不会读到旧数据。
+    报告主体 / 异常 / 覆盖率读 fill_bdib，内嵌评估的环境分层还读
+    processed_fills 与 raw_bdib；任一源库更新后签名变化，缓存 key 自动切换。
     """
-    return sqlite_db_signature(Path(Config.FILL_BDIB_DB))
+    return db_set_signature((
+        Path(Config.FILL_BDIB_DB),
+        Path(Config.PROCESSED_FILLS_DB),
+        Path(Config.RAW_BDIB_DB),
+    ))
 
 
 def _health_data_signature() -> str:
     """BDIB 健康扫描数据版本签名（三源 SQLite + parquet 分区文件指纹）。"""
     parts = [
-        sqlite_db_signature(path)
-        for path in (
+        db_set_signature((
             Path(Config.PROCESSED_FILLS_DB),
             Path(Config.RAW_BDIB_DB),
             Path(Config.FILL_BDIB_DB),
-        )
+        )),
     ]
     parquet_dir = Path(Config.BDIB_PARQUET_DIR)
     try:
@@ -303,11 +308,12 @@ async def _load_health_cached(
     返回 ``{status: skipped, reason: timeout}`` 让报告主体先出，任务继续跑完后写回
     缓存供后续请求命中；同 key 并发 / 重试复用同一在途任务，不重复启动扫描。
     """
+    data_signature = await asyncio.to_thread(_health_data_signature)
     params = {
         "start": start_date, "end": end_date,
         "today": today.isoformat() if today else None,
         "scope": scope.to_payload(),
-        "data_signature": _health_data_signature(),
+        "data_signature": data_signature,
     }
     cache_key = TcaCacheManager.make_key("monitoring:report-health", params)
     cached = await _cache.get(cache_key)
@@ -317,21 +323,30 @@ async def _load_health_cached(
     loop = asyncio.get_running_loop()
     now = loop.time()
     entry = _health_scan_tasks.get(cache_key)
-    if entry is None or entry[0].done():
+    stale = (
+        entry is None
+        or entry[0].done()
+        or entry[2] is not loop
+    )
+    if stale:
+        # 任务完成回调与本次查询之间可能已回填缓存；再查一次避免重复扫描
+        cached = await _cache.get(cache_key)
+        if cached is not None:
+            return cached
         task = asyncio.create_task(
             _health_scan_and_store(cache_key, start_date, end_date, today, scope)
         )
-        _health_scan_tasks[cache_key] = (task, now)
+        _health_scan_tasks[cache_key] = (task, now, loop)
         wait_for = _HEALTH_WAIT_TIMEOUT_SECONDS
 
         def _cleanup(done_task: asyncio.Task) -> None:
             current = _health_scan_tasks.get(cache_key)
-            if current is not None and current[0] is done_task:
+            if current is not None and current[0] is done_task and current[2] is loop:
                 _health_scan_tasks.pop(cache_key, None)
 
         task.add_done_callback(_cleanup)
     else:
-        task, started_at = entry
+        task, started_at, _ = entry
         remaining = _HEALTH_WAIT_TIMEOUT_SECONDS - (now - started_at)
         if remaining <= 0:
             # 该扫描已超过前台等待预算：不再重复阻塞，后台完成后写入缓存
