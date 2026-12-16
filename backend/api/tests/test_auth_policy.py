@@ -1,7 +1,7 @@
 """Tests for auth_service — auth mode matrix and policy checks."""
 
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from services.auth_service import authenticate, check_trader_ownership, is_admin
 

@@ -181,16 +181,6 @@ function Get-ProcessUsingPortListening {
     return $null
 }
 
-function Test-BackendHealth {
-    try {
-        $response = Invoke-WebRequest -Uri $Config.Backend.HealthUrl -Method GET -TimeoutSec $Config.Backend.RequestTimeoutSec -ErrorAction SilentlyContinue
-        return $response.StatusCode -eq 200
-    }
-    catch {
-        return $false
-    }
-}
-
 function Get-BackendStartupSnapshot {
     param(
         [int]$MaxWaitSeconds = 0,

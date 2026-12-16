@@ -11,7 +11,6 @@
 - "block":  红色阻断（检测到违规时测试失败，CI 生效）
 """
 import json
-import sys
 from pathlib import Path
 
 import pytest

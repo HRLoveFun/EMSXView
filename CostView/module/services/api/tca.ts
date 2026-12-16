@@ -188,20 +188,6 @@ interface ReportSummaryQuery extends MonitoringQuery {
 
 /** 将单值/数组筛选参数序列化为逗号分隔串 */
 
-/** 报告筛选选项（时间无关、不受当前 exchange 过滤）；替代首屏二次 report-summary。 */
-interface ReportFilterOptions {
-  brokers: string[];
-  algos: string[];
-  symbols: string[];
-  exchanges?: string[];
-}
-
-export async function fetchReportFilterOptions(): Promise<ReportFilterOptions> {
-  return fetchMonitoringJson<ReportFilterOptions>(
-    `${API_BASE_URL}/api/tca/monitoring/report-filter-options`,
-  );
-}
-
 export async function fetchTcaReportSummary(query: ReportSummaryQuery): Promise<TcaReportSummary> {
   const extra: Record<string, string> = {};
   const broker = joinFilter(query.broker);

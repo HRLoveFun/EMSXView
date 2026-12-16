@@ -13,14 +13,14 @@ from pathlib import Path
 from scripts.quality_gate import config as qg_config
 from scripts.quality_gate.ast_utils import (
     dir_of,
-    make_fingerprint,
     normalize_path,
     rel_posix,
 )
 from scripts.quality_gate.context import ScanContext
-from scripts.quality_gate.models import Finding, RuleSet, Severity
+from scripts.quality_gate.models import Finding, Severity
 
 from .. import config
+from ..names import make_finding
 
 # 说明符提取：`from 'x'` 覆盖多行 import；裸 import 与动态 import 单列
 _RE_FROM = re.compile(r"""from\s+['"]([^'"]+)['"]""")
@@ -43,7 +43,7 @@ def detect_cleanup(ctx: ScanContext) -> list[Finding]:
         if src in reachable or _is_skipped(path):
             continue
         rel = rel_posix(path, ctx.root)
-        findings.append(_mk(
+        findings.append(make_finding(
             "CL-10", rel, 1, path.stem, rel,
             "前端不可达文件：从 4 个构建入口 BFS 均未触达（零引用）",
             "确认无运行时动态 import / HTML 直接引用后删除；"
@@ -150,7 +150,7 @@ def _index_key(rel: str, text: str) -> list[Finding]:
     lines = text.splitlines()
     for index, line in enumerate(lines, start=1):
         if config.RE_KEY_BY_INDEX.search(line):
-            return [_mk(
+            return [make_finding(
                 "PF-07", rel, index, "<jsx>", "index-key",
                 "渲染热点：以数组下标作 React key，列表重排/删除会导致整段重渲染与状态错位",
                 "改用稳定业务 id（如 `key={order.id}`）；无 id 时用内容哈希或自增唯一键",
@@ -167,7 +167,7 @@ def _inline_props(rel: str, text: str) -> list[Finding]:
                 if config.RE_INLINE_PROP.search(line)), None)
     if hit is None:
         return []
-    return [_mk(
+    return [make_finding(
         "PF-07", rel, hit, "<jsx>", "inline-prop",
         "渲染热点：列表渲染中使用内联对象/函数字面量（每次渲染新建引用，memo 失效）",
         "把对象/回调提到组件外用 `useMemo`/`useCallback` 稳定引用，或直接传原始值",
@@ -179,27 +179,10 @@ def _provider_value(rel: str, text: str) -> list[Finding]:
     findings: list[Finding] = []
     for match in config.RE_PROVIDER_INLINE_VALUE.finditer(text):
         line = text.count("\n", 0, match.start()) + 1
-        findings.append(_mk(
+        findings.append(make_finding(
             "PF-08", rel, line, "<context>", f"provider@{line}",
             "渲染热点：Context Provider 的 value 为对象字面量，父组件每次渲染都会触发全部消费者重渲染",
             "用 `useMemo` 包装 value（依赖项收敛到真正变化的字段），"
             "或按关注点拆分为多个 Context",
             Severity.MEDIUM, 1.0))
     return findings
-
-
-def _mk(rule_id: str, rel: str, line: int, symbol: str, key: str, message: str,
-        fix_hint: str, severity: Severity, effort: float) -> Finding:
-    """构造 Finding。"""
-    return Finding(
-        rule_id=rule_id,
-        ruleset=RuleSet.OE,
-        severity=severity,
-        file=rel,
-        line=line,
-        symbol=symbol,
-        message=message,
-        fix_hint=fix_hint,
-        fingerprint=make_fingerprint(rule_id, rel, key),
-        est_effort_h=effort,
-    )

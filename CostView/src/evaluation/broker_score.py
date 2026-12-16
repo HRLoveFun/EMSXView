@@ -13,6 +13,7 @@ import math
 from collections import defaultdict
 from dataclasses import asdict
 from typing import Any, Optional, Sequence
+from ..tca_utils import finite_float
 
 from platform_data.contracts import (
     BROKER_SCORE_VERSION,
@@ -25,16 +26,6 @@ from .governance import assert_governance_complete, evaluation_metadata
 from .ranking import MIN_UNIT_SAMPLE, is_formal_route
 
 CUSUM_THRESHOLD = 5.0
-
-
-def _finite(value: Any) -> Optional[float]:
-    if value is None:
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
 
 
 def _day_of(route: Any) -> str:
@@ -72,26 +63,26 @@ def _cvar(z_values: Sequence[float], alpha: float = 0.95) -> Optional[float]:
 
 
 def _completion(route: Any) -> Optional[float]:
-    fill = _finite(getattr(route, "fill", None))
-    denominator = _finite(getattr(route, "RouteShares", None))
+    fill = finite_float(getattr(route, "fill", None))
+    denominator = finite_float(getattr(route, "RouteShares", None))
     if denominator is None or denominator <= 0:
-        denominator = _finite(getattr(route, "Amount", None))
+        denominator = finite_float(getattr(route, "Amount", None))
     if fill is None or denominator is None or denominator <= 0:
         return None
     return fill / denominator
 
 
 def _operational(route: Any) -> Optional[bool]:
-    fill_count = _finite(getattr(route, "fill_count", None))
+    fill_count = finite_float(getattr(route, "fill_count", None))
     if fill_count is not None:
         return fill_count > 0
-    fill = _finite(getattr(route, "fill", None))
+    fill = finite_float(getattr(route, "fill", None))
     return None if fill is None else fill > 0
 
 
 def _cusum(daily_means: Sequence[float]) -> dict[str, Any]:
     """上/下 CUSUM（目标 = 均值，σ = 标准差）；阈值 5σ。"""
-    values = [float(value) for value in daily_means if _finite(value) is not None]
+    values = [float(value) for value in daily_means if finite_float(value) is not None]
     if len(values) < 3:
         return {"up_peak": 0.0, "down_peak": 0.0, "alert": False, "direction": "none", "days": len(values)}
     target = sum(values) / len(values)
@@ -222,7 +213,7 @@ def _broker_snapshot(
     ]
     opportunities = [
         cost for route in aligned
-        if (cost := _finite(getattr(route, "opportunity_cost", None))) is not None
+        if (cost := finite_float(getattr(route, "opportunity_cost", None))) is not None
     ]
     operational = [
         flag for route in aligned
@@ -265,7 +256,7 @@ def build_broker_scores(
     formal = [route for route in routes if is_formal_route(route)]
     grouped: dict[str, list[Any]] = defaultdict(list)
     for route in formal:
-        if _finite(getattr(route, "arrival_cost_bps", None)) is not None:
+        if finite_float(getattr(route, "arrival_cost_bps", None)) is not None:
             grouped[_broker_of(route)].append(route)
 
     ranking_units = {

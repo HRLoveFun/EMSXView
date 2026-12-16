@@ -661,3 +661,13 @@ def asset_class_from_ticker(equ_ticker: Optional[str]) -> tuple[str, str]:
         "GOVT": ("fixed_income", "Fixed Income"),
     }
     return mapping.get(token, ("other", token.title() or "Other"))
+
+def finite_float(value: Any) -> Optional[float]:
+    """Convert to finite float; None/non-numeric/NaN/Inf -> None."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None

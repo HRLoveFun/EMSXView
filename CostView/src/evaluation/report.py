@@ -33,11 +33,11 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 from platform_data.contracts import SCORECARD_COHORTS
 
-from ..monitoring.env_context import env_coverage, env_route_key
+from ..monitoring.env_context import env_coverage
 from ..tca_utils import cohort_key_and_label
 from .comparability import (
-    DEFAULT_MIN_GROUP_SAMPLE,
     STRATA_DIMENSIONS,
+    env_of_route,
     describe_strata,
     dimension_label,
     strata_key_of,
@@ -82,19 +82,6 @@ def _metric_getter(metric: str) -> Callable[[Any], Optional[float]]:
         return None if value is None else float(value)
 
     return _get
-
-
-def _env_of_route(
-    route: Any, env_by_route: Optional[Mapping[tuple[str, str, str], Any]],
-) -> Any:
-    """路由 → 环境上下文（键与 `env_context.env_route_key` 同源）。"""
-    if not env_by_route:
-        return None
-    return env_by_route.get(env_route_key(
-        getattr(route, "OrderId", None),
-        getattr(route, "RouteId", None),
-        getattr(route, "order_as_of_date", None),
-    ))
 
 
 def _finite(values: Sequence[Optional[float]]) -> list[float]:
@@ -159,7 +146,7 @@ def _group_by_dimension(
     """按维度分组（分组口径复用 `tca_utils.cohort_key_and_label` 单点）。"""
     grouped: dict[str, list[Any]] = {}
     for route in routes:
-        env = _env_of_route(route, env_by_route)
+        env = env_of_route(route, env_by_route)
         _, label = cohort_key_and_label(route, dimension, env)
         grouped.setdefault(label, []).append(route)
     return grouped
@@ -335,7 +322,7 @@ def _market_section(
     grouped: dict[str, list[Any]] = {}
     for route in routes:
         grouped.setdefault(
-            dimension_label(route, "Exchange", _env_of_route(route, env_by_route)), [],
+            dimension_label(route, "Exchange", env_of_route(route, env_by_route)), [],
         ).append(route)
     metric = BENCHMARK_METRICS[PRIMARY_BENCHMARK]
     rows = [

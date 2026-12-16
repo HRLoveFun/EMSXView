@@ -16,7 +16,6 @@ from deps import verify_token
 from schemas import ApiResponse
 from services.interval_series import (
     BUCKET_OPTIONS,
-    IntervalPoint,
     IntervalSeries,
     load_interval_series,
 )

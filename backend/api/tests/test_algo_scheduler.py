@@ -10,7 +10,7 @@ import asyncio
 import os
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +24,6 @@ os.environ.setdefault("BYPASS_AUTH", "true")
 from models.parent_child_orders import ExecutionStatus, SliceStatus
 from services.benchmark_engine import PlannedSlice
 from services.algo_scheduler import (
-    SchedulerState,
     start_execution,
     pause_execution,
     resume_execution,

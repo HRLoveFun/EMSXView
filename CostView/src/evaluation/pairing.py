@@ -19,6 +19,7 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional, Sequence
+from ..tca_utils import finite_float
 
 import numpy as np
 from scipy import stats as _stats
@@ -37,16 +38,6 @@ DEFAULT_COST_KEY = "arrival_cost_bps"
 
 #: 相对成本权重（与 report_spec.weight_expression 同源）
 COST_WEIGHT_EXPRESSION = "fill * p_avg"
-
-
-def _finite(value: Any) -> Optional[float]:
-    if value is None:
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
 
 
 def _parse_minutes(value: Any) -> Optional[float]:
@@ -83,12 +74,12 @@ def _broker(route: Any) -> str:
 
 
 def _cost(route: Any, cost_key: str) -> Optional[float]:
-    return _finite(getattr(route, cost_key, None))
+    return finite_float(getattr(route, cost_key, None))
 
 
 def _weight(route: Any) -> Optional[float]:
-    fill = _finite(getattr(route, "fill", None))
-    price = _finite(getattr(route, "p_avg", None))
+    fill = finite_float(getattr(route, "fill", None))
+    price = finite_float(getattr(route, "p_avg", None))
     if fill is None or price is None:
         return None
     weight = fill * price
@@ -96,7 +87,7 @@ def _weight(route: Any) -> Optional[float]:
 
 
 def _share(route: Any) -> Optional[float]:
-    return _finite(getattr(route, "RouteShares", None))
+    return finite_float(getattr(route, "RouteShares", None))
 
 
 @dataclass
@@ -225,7 +216,7 @@ def relative_costs(
 def _clean_diffs(values: Sequence[Optional[float]]) -> list[float]:
     cleaned: list[float] = []
     for value in values:
-        number = _finite(value)
+        number = finite_float(value)
         if number is not None:
             cleaned.append(number)
     return cleaned
@@ -285,7 +276,7 @@ def broker_pair_tests(
     for row in rows:
         broker = str(row.get("broker") or "")
         group_id = str(row.get("pair_group_id") or "")
-        value = _finite(row.get("relative_cost_bps"))
+        value = finite_float(row.get("relative_cost_bps"))
         if broker and group_id and value is not None:
             by_group[group_id][broker].append(value)
 
@@ -325,8 +316,8 @@ def fixed_effects_broker_effects(
     """订单固定效应回归：组内去均值 + 券商哑变量 + 份额协变量（numpy OLS）。"""
     usable = [
         row for row in rows
-        if _finite(row.get("relative_cost_bps")) is not None
-        and _finite(row.get("share")) is not None
+        if finite_float(row.get("relative_cost_bps")) is not None
+        and finite_float(row.get("share")) is not None
     ]
     groups: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for row in usable:

@@ -20,7 +20,6 @@ import pytest
 
 from CostView.src.monitoring.route_arrival import (
     RECONCILE_MIN_PCT,
-    RECONCILE_TOLERANCE_BPS,
     arrival_coverage,
     arrival_price_from_bars,
     build_route_arrival_context,

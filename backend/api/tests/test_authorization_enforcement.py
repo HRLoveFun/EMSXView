@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import logging
 import os
 import sys
 import threading
@@ -85,7 +83,6 @@ async def test_enforce_skipped_without_provider():
 async def test_route_order_blocked_on_exceeded(monkeypatch):
     """端点集成：route_order 超授权 403 且不调用下单适配器。"""
     import importlib
-    import config as config_mod
 
     provider = _fake_provider(_INTENT, _PARENTS, _PAYLOADS)
 

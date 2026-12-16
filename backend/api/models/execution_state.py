@@ -19,6 +19,16 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def to_datetime(value):
+    """内存 dict 的 ISO 字符串 -> datetime（失败返回 None）。"""
+    if value is None or isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(value)
+    except (ValueError, TypeError):
+        return None
+
+
 class Base(DeclarativeBase):
     pass
 

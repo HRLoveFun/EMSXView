@@ -1,5 +1,5 @@
 import type { BriefPeriodPreset, ExecutionBriefPayload } from '../../types';
-import { buildMonitoringUrl, fetchMonitoringJson, joinFilter } from './client';
+import { buildMonitoringUrl, fetchMonitoringJson, sharedFilterParams } from './client';
 import type { ExportHtmlThresholdPayload } from './client';
 
 // -- Execution brief（230）-----------------------------------------------------
@@ -28,18 +28,7 @@ export interface ExecutionBriefQuery {
 export async function fetchExecutionBrief(
   query: ExecutionBriefQuery,
 ): Promise<ExecutionBriefPayload> {
-  const extra: Record<string, string> = {};
-  for (const [key, value] of Object.entries({
-    trader: joinFilter(query.trader),
-    ticker: joinFilter(query.ticker),
-    exchange: joinFilter(query.exchange),
-    side: joinFilter(query.side),
-    strategy_type: joinFilter(query.strategyType),
-    algo: joinFilter(query.algo),
-    broker: joinFilter(query.broker),
-  })) {
-    if (value) extra[key] = value;
-  }
+  const extra = sharedFilterParams(query);
   if (query.topN != null) extra.top_n = String(query.topN);
   if (query.source) extra.source = query.source;
   if (query.thresholds && Object.keys(query.thresholds).length) {

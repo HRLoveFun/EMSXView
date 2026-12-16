@@ -7,7 +7,6 @@ SubOrderProposal 数据库主键、重启后从 DB 恢复且已 SUBMITTED 的建
 
 from __future__ import annotations
 
-import asyncio
 import os
 import sys
 import threading

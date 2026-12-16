@@ -48,6 +48,7 @@ from CostView.src.monitoring import (
     resolve_time_range,
 )
 from CostView.src.monitoring import report_measure as rm
+from CostView.src.monitoring.time_range import parse_as_of_date
 from CostView.src.tca_cache import SingleFlight, TcaCacheManager
 # 027：报告内嵌评估章节的编排入口（与 /api/tca/evaluation/report 同一实现）
 from CostView.src.tca_query_service import TcaFilters, TcaQueryService
@@ -438,7 +439,7 @@ async def export_tca_html(
         health = await asyncio.to_thread(
             _load_health_appendix,
             tr.start_date, tr.end_date,
-            today=_parse_as_of(tr.as_of_date),
+            today=parse_as_of_date(tr.as_of_date),
             scope=resolve_scope(exchange),
         )
     except ValueError as exc:
@@ -518,16 +519,6 @@ def _parse_thresholds(raw: Optional[str]) -> Optional[dict]:
     if not isinstance(parsed, dict):
         raise ValueError("thresholds 必须是 JSON 对象")
     return parsed
-
-
-def _parse_as_of(value: Optional[str]) -> Optional[date]:
-    """as_of_date（YYYYMMDD 字符串）→ date，供健康扫描对齐「今天」。"""
-    if not value:
-        return None
-    try:
-        return datetime.strptime(value, "%Y%m%d").date()
-    except ValueError:
-        return None
 
 
 def _load_health_appendix(

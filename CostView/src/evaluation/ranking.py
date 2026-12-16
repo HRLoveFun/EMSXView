@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import math
 import random
-from collections import Counter, defaultdict
+from collections import defaultdict
 from typing import Any, Optional, Sequence
+from ..tca_utils import finite_float
 
 import numpy as np
 
@@ -30,16 +31,6 @@ DEFAULT_SEED = 20261125
 
 #: 正式数据来源（空串 = 未标注，TCA 日汇总默认正式）
 FORMAL_SOURCES = {"", "formal", "daily", "tca"}
-
-
-def _finite(value: Any) -> Optional[float]:
-    if value is None:
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
 
 
 def is_formal_route(route: Any) -> bool:
@@ -59,7 +50,7 @@ def _broker_of(route: Any) -> str:
 
 
 def _metric_of(route: Any, metric: str) -> Optional[float]:
-    return _finite(getattr(route, metric, None))
+    return finite_float(getattr(route, metric, None))
 
 
 def cluster_robust_mean(
@@ -72,7 +63,7 @@ def cluster_robust_mean(
     pairs = [
         (float(value), str(cluster))
         for value, cluster in zip(values, clusters)
-        if _finite(value) is not None
+        if finite_float(value) is not None
     ]
     n = len(pairs)
     if n == 0:
@@ -106,7 +97,7 @@ def block_bootstrap_ci(
     """按交易日整块有放回重采样的均值百分位区间（固定 seed）。"""
     groups: dict[str, list[float]] = defaultdict(list)
     for value, cluster in zip(values, clusters):
-        number = _finite(value)
+        number = finite_float(value)
         if number is not None:
             groups[str(cluster)].append(number)
     blocks = list(groups.values())
@@ -135,7 +126,7 @@ def dersimonian_laird(
     pairs = [
         (float(y), float(v))
         for y, v in zip(estimates, variances)
-        if _finite(y) is not None and _finite(v) is not None and float(v) > 0
+        if finite_float(y) is not None and finite_float(v) is not None and float(v) > 0
     ]
     if not pairs:
         return {"mu": None, "var": None, "tau2": None, "k": 0}

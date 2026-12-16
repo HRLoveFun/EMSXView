@@ -11,7 +11,7 @@ import {
   formatTradeDate,
 } from '../../lib/report-format';
 import { TRADER_PAGE_SIZE } from '../../lib/trader-filters';
-import { traderRowKey } from '../../lib/trader-rows';
+import { TRADER_FLAG_LABELS, traderRowKey } from '../../lib/trader-rows';
 import type { TraderOrderRow, TraderQuality } from '../../types';
 
 const QUALITY_VARIANT: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
@@ -23,16 +23,7 @@ const QUALITY_VARIANT: Record<string, 'default' | 'secondary' | 'destructive' | 
 const QUALITY_LABELS: Record<string, string> = {
   bad: '严重', warn: '警告', info: '提示', clean: '正常',
 };
-const FLAG_LABELS: Record<string, string> = {
-  overfill: '超成交',
-  amount_qty_mismatch: '委托股数矛盾',
-  cost_missing: '成本缺失',
-  par_suspect: '参与率失真',
-  single_fill: '单笔成交',
-  liquidity_unknown: '流动性未识别',
-  latency_anomaly: '延迟异常',
-  scheduled_close: '收盘竞价',
-};
+
 
 interface TraderOrderListProps {
   orders: TraderOrderRow[];
@@ -189,7 +180,7 @@ function QualityBadge({ quality }: { quality: TraderQuality }) {
   if (quality.level === 'clean' && quality.flags.length === 0) {
     return <span className="text-muted-foreground">正常</span>;
   }
-  const title = quality.flags.map((flag) => FLAG_LABELS[flag] ?? flag).join('、');
+  const title = quality.flags.map((flag) => TRADER_FLAG_LABELS[flag] ?? flag).join('、');
   return (
     <Badge variant={QUALITY_VARIANT[quality.level] ?? 'default'} title={title}>
       {QUALITY_LABELS[quality.level] ?? quality.level}

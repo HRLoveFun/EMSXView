@@ -10,7 +10,7 @@ import {
   downloadResponse,
   fetchMonitoringJson,
   getAuthHeaders,
-  joinFilter,
+  sharedFilterParams,
 } from './client';
 import type { ExportHtmlThresholdPayload } from './client';
 
@@ -47,16 +47,8 @@ function buildTraderUrl(
   const params = new URLSearchParams();
   if (query.startDate) params.set('start_date', query.startDate);
   if (query.endDate) params.set('end_date', query.endDate);
-  for (const [key, value] of Object.entries({
-    trader: joinFilter(query.trader),
-    ticker: joinFilter(query.ticker),
-    exchange: joinFilter(query.exchange),
-    side: joinFilter(query.side),
-    strategy_type: joinFilter(query.strategyType),
-    algo: joinFilter(query.algo),
-    broker: joinFilter(query.broker),
-  })) {
-    if (value) params.set(key, value);
+  for (const [key, value] of Object.entries(sharedFilterParams(query))) {
+    params.set(key, value);
   }
   if (query.completionBucket) params.set('completion_bucket', query.completionBucket);
   if (query.quality && query.quality !== 'all') params.set('quality', query.quality);

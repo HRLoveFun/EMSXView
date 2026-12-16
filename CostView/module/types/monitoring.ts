@@ -1,4 +1,4 @@
-import type { Granularity, LastPreset } from './common';
+import type { Granularity } from './common';
 import type { EvaluationReport } from './evaluation';
 
 export type BdibHealthStatus = 'ok' | 'partial' | 'missing' | 'unrecoverable';
@@ -378,14 +378,6 @@ export interface TcaReportSummary {
   pwp_curve: TcaPwpPoint[];
   metric_coverage: MetricCoverageReport | null;
   data_source_warning?: string;
-}
-
-/** 监控页持久化状态（时间范围预设 + 指标勾选 + 聚合粒度） */
-export interface MonitoringViewState {
-  lastPreset: LastPreset;
-  selectedMetrics: string[];
-  /** 026: 覆盖率聚合粒度（缺省视为 day；历史 localStorage 无该字段时由加载层回退） */
-  granularity: Granularity;
 }
 
 // ── 210：交易员复盘台（PR-1/2/3；与 CostView/src/trader_models.py 一一对应）──

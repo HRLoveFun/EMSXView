@@ -11,8 +11,6 @@ by allowing DataPipeline modules to resolve config through this bridge.
 
 from __future__ import annotations
 
-from typing import Any
-
 from platform_data.contracts.protocols import ConfigProtocol
 
 _config_registry: dict[str, type] = {}

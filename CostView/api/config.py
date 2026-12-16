@@ -1,7 +1,11 @@
 """CostView standalone service configuration."""
 from __future__ import annotations
 
+import json
 import os
+from typing import Any, Optional
+
+from fastapi import HTTPException
 
 # Handoff backend: "redis" (cross-process) or "memory" (single-process).
 os.environ.setdefault("EMSXVIEW_HANDOFF_BACKEND", "redis")
@@ -19,3 +23,16 @@ PORT: int = int(os.getenv("COSTVIEW_PORT", "8002"))
 from data_access.config import Config as _PipelineConfig  # noqa: E402
 
 DATA_DIR: str = str(_PipelineConfig.DATA_DIR)
+
+
+def parse_thresholds_query(raw: Optional[str]) -> Optional[dict[str, Any]]:
+    """解析前端 Configure 下发的阈值 JSON；None/空 → 后端默认阈值。"""
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=422, detail=f"thresholds 非法: {exc}")
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=422, detail="thresholds 必须是 JSON 对象")
+    return parsed

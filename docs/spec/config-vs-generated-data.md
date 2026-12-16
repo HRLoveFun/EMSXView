@@ -1,5 +1,7 @@
 # 配置真相源 vs 生成/运行时数据（backend/api）
 
+> L2 | 权威：backend/api 配置真相源与运行时生成数据的边界规则 | 不权威：数据层总体架构（见 docs/spec/data-domain.md）、具体数据访问实现（见 data_access/）
+
 > 状态: Accepted
 > 日期: 2026-12-02
 > 相关: [ADR-0012](adr/0012-config-isolation-rule.md)（配置单一来源）、

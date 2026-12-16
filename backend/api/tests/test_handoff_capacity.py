@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from platform_data.adapters.handoff import (
     HandoffExchangeAdapter,

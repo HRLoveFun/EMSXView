@@ -23,11 +23,10 @@ if str(REPO_ROOT) not in sys.path:
 
 import pytest  # noqa: E402
 
-from platform_data.contracts import (  # noqa: E402
+from platform_data.contracts import (
     CONSTRAINT_MATRIX_VERSION,
     DECISION_SCHEMA_VERSION,
     MODE_SHADOW,
-    RoutingDecision,
 )
 from services import decision_log_service  # noqa: E402
 

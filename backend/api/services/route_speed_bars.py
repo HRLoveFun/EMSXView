@@ -16,12 +16,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 import math
 from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
 from data_access import IntradayStoreReader, J3_BAR_SOURCES
+from data_access.common import parse_iso_datetime
 from data_access.common.exchange_tz import get_exchange_timezone
 from services import route_speed_calc as calc
 
@@ -43,26 +44,6 @@ class BarBaseline:
     end_hms: str
 
 
-def _to_float(value: Any) -> Optional[float]:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    if number != number or number in (float("inf"), float("-inf")):
-        return None
-    return number
-
-
-def _parse_iso_utc(value: Any) -> Optional[datetime]:
-    if not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
-
 def _manifest_fresh(reader: Any, now_utc: datetime, max_age_seconds: float) -> bool:
     """bars_10s_t0 数据集状态 ok 且 manifest as_of 足够新（防管道停写后回填）。"""
     if max_age_seconds <= 0:
@@ -78,7 +59,7 @@ def _manifest_fresh(reader: Any, now_utc: datetime, max_age_seconds: float) -> b
             continue
         if getattr(entry, "status", "") != "ok":
             return False
-        as_of = _parse_iso_utc(getattr(entry, "as_of", ""))
+        as_of = parse_iso_datetime(getattr(entry, "as_of", ""))
         if as_of is None:
             return False
         age = (now_utc - as_of).total_seconds()
@@ -96,16 +77,16 @@ def _aggregate_bars(bars: list[dict[str, Any]]) -> tuple[float, Optional[float]]
     weighted_value = 0.0
     priced_volume = 0.0
     for bar in bars:
-        vol = max(0.0, _to_float(bar.get("volume")) or 0.0)
+        vol = max(0.0, calc.to_number(bar.get("volume")) or 0.0)
         if vol <= 0:
             continue
         volume += vol
-        val = _to_float(bar.get("value"))
+        val = calc.to_number(bar.get("value"))
         if val is not None and val > 0:
             weighted_value += val
             priced_volume += vol
             continue
-        close = _to_float(bar.get("close"))
+        close = calc.to_number(bar.get("close"))
         if close is not None and close > 0:
             weighted_value += close * vol
             priced_volume += vol

@@ -6,8 +6,6 @@ import json
 import sys
 import threading
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest

@@ -76,12 +76,6 @@ export interface ScorecardReport {
   data_source_warning: string | null;
 }
 
-export interface ScorecardFormState {
-  cohort: ScorecardCohort;
-  minSampleSize: number;
-  maxOrders: number;
-}
-
 // ── 027：综合评估报告契约（POST /api/tca/evaluation/report）──────────────────
 
 /** 请求：**只有时间范围与作用域**（维度 / 基准 / 方法均不由调用方选择） */

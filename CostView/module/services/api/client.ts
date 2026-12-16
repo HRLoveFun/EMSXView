@@ -109,3 +109,29 @@ export async function downloadResponse(response: Response, fallbackName: string)
   downloadBlob(blob, fileName);
   return fileName;
 }
+
+interface SharedFilterQuery {
+  trader?: string[];
+  ticker?: string[];
+  exchange?: string[];
+  side?: string[];
+  strategyType?: string[];
+  algo?: string[];
+  broker?: string[];
+}
+
+export function sharedFilterParams(query: SharedFilterQuery): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries({
+    trader: joinFilter(query.trader),
+    ticker: joinFilter(query.ticker),
+    exchange: joinFilter(query.exchange),
+    side: joinFilter(query.side),
+    strategy_type: joinFilter(query.strategyType),
+    algo: joinFilter(query.algo),
+    broker: joinFilter(query.broker),
+  })) {
+    if (value) out[key] = value;
+  }
+  return out;
+}

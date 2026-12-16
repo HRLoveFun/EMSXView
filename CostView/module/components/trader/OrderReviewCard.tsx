@@ -13,6 +13,7 @@ import {
   formatTradeDate,
 } from '../../lib/report-format';
 import { costToneClass, formatSignedBps } from '../../lib/cost-sign';
+import { TRADER_FLAG_LABELS } from '../../lib/trader-rows';
 import type { TraderOrderDetail, TraderPeerStats, TraderQualityEntry } from '../../types';
 import { CostBreakdownBar } from './CostBreakdownBar';
 import { CompletionTrajectory } from './CompletionTrajectory';
@@ -32,16 +33,7 @@ const SEVERITY_VARIANT: Record<string, 'default' | 'secondary' | 'destructive' |
   warn: 'secondary',
   info: 'outline',
 };
-const FLAG_LABELS: Record<string, string> = {
-  overfill: '超成交',
-  amount_qty_mismatch: '委托股数矛盾',
-  cost_missing: '成本缺失',
-  par_suspect: '参与率失真',
-  single_fill: '单笔成交',
-  liquidity_unknown: '流动性未识别',
-  latency_anomaly: '延迟异常',
-  scheduled_close: '收盘竞价',
-};
+
 
 interface OrderReviewCardProps {
   detail: TraderOrderDetail | null;
@@ -64,7 +56,7 @@ function QualityBadges({ entry }: { entry: TraderQualityEntry }) {
       variant={SEVERITY_VARIANT[entry.severity] ?? 'outline'}
       title={entry.detail ?? undefined}
     >
-      {FLAG_LABELS[entry.id] ?? entry.id}
+      {TRADER_FLAG_LABELS[entry.id] ?? entry.id}
     </Badge>
   );
 }

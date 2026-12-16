@@ -34,6 +34,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from statistics import mean, stdev
 from typing import Any, Mapping, Optional, Sequence
+from ..tca_utils import finite_float
 
 from ..monitoring.anomaly_query import (
     ANOMALY_RULE_META,
@@ -67,25 +68,15 @@ ANY_ACTIONABLE_SIGNAL = "any_actionable_signal"
 
 # ── 清洗与派生 ──────────────────────────────────────────────────────────────
 
-def _finite(value: Any) -> Optional[float]:
-    if value is None:
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
-
-
 def _notional_usd(row: Mapping[str, Any]) -> Optional[float]:
     """路由名义额（USD）：股数 × 价格 × 汇率；汇率缺失且币种未知 → None（不猜 1.0）。"""
-    shares = _finite(row.get("RouteShares"))
+    shares = finite_float(row.get("RouteShares"))
     if shares is None or shares <= 0:
-        shares = _finite(row.get("Amount"))
-    price = _finite(row.get("p_avg"))
+        shares = finite_float(row.get("Amount"))
+    price = finite_float(row.get("p_avg"))
     if price is None or price <= 0:
-        price = _finite(row.get("p_avg_continuous"))
-    fx = _finite(row.get("fx_rate"))
+        price = finite_float(row.get("p_avg_continuous"))
+    fx = finite_float(row.get("fx_rate"))
     if fx is None:
         currency = str(row.get("Currency") or "").strip().upper()
         if currency == "USD":
@@ -96,8 +87,8 @@ def _notional_usd(row: Mapping[str, Any]) -> Optional[float]:
 
 
 def _completion_rate(row: Mapping[str, Any]) -> Optional[float]:
-    fill = _finite(row.get("fill"))
-    denominator = _finite(row.get("RouteShares"))
+    fill = finite_float(row.get("fill"))
+    denominator = finite_float(row.get("RouteShares"))
     if fill is None or denominator is None or denominator <= 0:
         return None
     return fill / denominator
@@ -254,7 +245,7 @@ def prepare_routes(
             row["rpm"] = row.get("RPM")
         if row.get("completion_rate") is None:
             row["completion_rate"] = _completion_rate(row)
-        cost = _finite(row.get(cost_field))
+        cost = finite_float(row.get(cost_field))
         size = _notional_usd(row)
         if cost is None:
             cost_missing += 1

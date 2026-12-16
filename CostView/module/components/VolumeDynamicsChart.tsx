@@ -8,6 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { CHART_TOOLTIP_STYLE, chartNumericValue } from '@shared/lib/format-utils';
 import type { TcaRouteSummary } from '../types';
 
 interface VolumeDynamicsChartProps {
@@ -82,18 +83,9 @@ export function VolumeDynamicsChart({ orderId, routes }: VolumeDynamicsChartProp
           <YAxis yAxisId="market" domain={[0, 100]} tickFormatter={(value: number) => `${value.toFixed(0)}%`} tick={{ fontSize: 10 }} width={45} />
           <YAxis yAxisId="fill" orientation="right" domain={[0, 100]} tickFormatter={(value: number) => `${value.toFixed(0)}%`} tick={{ fontSize: 10 }} width={45} />
           <Tooltip
-            contentStyle={{
-              backgroundColor: 'var(--card)',
-              border: '1px solid var(--border)',
-              borderRadius: 8,
-              fontSize: 11,
-            }}
+            contentStyle={CHART_TOOLTIP_STYLE}
             formatter={(value, name) => {
-              const numericValue = typeof value === 'number'
-                ? value
-                : Array.isArray(value)
-                  ? Number(value[0])
-                  : Number(value);
+              const numericValue = chartNumericValue(value);
               if (!Number.isFinite(numericValue)) return ['—', String(name)];
               return [`${numericValue.toFixed(1)}%`, String(name)];
             }}

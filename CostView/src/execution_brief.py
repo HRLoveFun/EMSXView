@@ -34,11 +34,6 @@ from . import trader_query as tq
 from .monitoring import _common
 from .monitoring import report_measure as rm
 from .monitoring import time_range
-from .monitoring.anomaly_query import (
-    ThresholdRules,
-    evaluate_metrics,
-    order_rule_values,
-)
 from . import trader_metrics as tm
 
 #: 简报口径版本（与报告/交易员视图同步演进）
@@ -908,17 +903,6 @@ def _top_orders(rows: list[dict[str, Any]], top_n: int) -> dict[str, list[dict[s
     }
 
 
-def _anomaly(
-    rows: list[dict[str, Any]],
-    thresholds: Optional[dict[str, Any]] = None,
-) -> dict[str, Any]:
-    """订单级异常摘要（复用交易员视图同一套阈值引擎，不复制常量）。"""
-    rules = ThresholdRules.from_payload(thresholds)
-    return tm.compute_anomaly_summary(
-        rows, lambda row: evaluate_metrics(order_rule_values(row), rules),
-    )
-
-
 def _coverage(rows: list[dict[str, Any]]) -> dict[str, Any]:
     fill_notional = [_float(r.get("fill_notional_usd")) for r in rows]
     order_notional = [_float(r.get("order_notional_usd")) for r in rows]
@@ -1087,7 +1071,7 @@ def build_brief(
         "broker_mix": _dimension_rows(rows, "broker", 20),
         "top_traders": _dimension_rows(rows, "trader_name", 20),
         "top_orders": _top_orders(rows, max(1, top_n)),
-        "anomaly": _anomaly(rows, thresholds),
+        "anomaly": tm.anomaly_summary(rows, thresholds),
         "data_availability": [dict(item) for item in DATA_AVAILABILITY],
         "notes": list(BRIEF_NOTES),
         "available_range": available,
@@ -1262,7 +1246,7 @@ def build_intraday_brief(
         "broker_mix": _dimension_rows(rows, "broker", 20),
         "top_traders": _dimension_rows(rows, "trader_name", 20),
         "top_orders": _top_orders(rows, max(1, top_n)),
-        "anomaly": _anomaly(rows, thresholds),
+        "anomaly": tm.anomaly_summary(rows, thresholds),
         "data_availability": _merge_availability({
             **{
                 key: {"key": key, "label": label, "status": "unavailable", "reason": reason}

@@ -10,15 +10,15 @@ token（backend 侧 _bridge_guard 统一施加）。只读：不写任何数据�
 
 from __future__ import annotations
 
-import json
 import logging
-from typing import Any, Optional
+from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from CostView.api.concurrency import QueryTimeoutError, run_bounded
+from CostView.api.config import parse_thresholds_query
 from CostView.src import trader_service
 from CostView.src.trader_service import DataNotReadyError, OrderNotFound
 
@@ -26,19 +26,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["CostView Trader"])
 
 _DATE_PATTERN = r"^\d{8}$"
-
-
-def _parse_thresholds(raw: Optional[str]) -> Optional[dict[str, Any]]:
-    """解析前端 Configure 下发的阈值 JSON；None/空 → 后端默认阈值。"""
-    if not raw:
-        return None
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=422, detail=f"thresholds 非法: {exc}")
-    if not isinstance(parsed, dict):
-        raise HTTPException(status_code=422, detail="thresholds 必须是 JSON 对象")
-    return parsed
 
 
 class TraderResponse(BaseModel):
@@ -80,7 +67,7 @@ async def list_trader_orders(
     默认窗口内无任何 TCA 汇总时返回 503 data_not_ready（沿用既有约定）。
     """
     # 在通用异常兜底之前完成解析，确保非法 JSON 仍返回 422（而非被转成 500）
-    rules = _parse_thresholds(thresholds)
+    rules = parse_thresholds_query(thresholds)
     try:
         data = trader_service.build_order_page_from_query(
             thresholds=rules,

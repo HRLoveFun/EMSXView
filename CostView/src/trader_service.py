@@ -21,12 +21,6 @@ from data_access.storage.connection import AccessTier, ConnectionManager
 from . import trader_metrics as tm
 from . import trader_models as tmod
 from . import trader_query as tq
-# 210 §4.11：订单级异常摘要复用路由级同一套阈值引擎（禁止第二套常量）
-from .monitoring.anomaly_query import (
-    ThresholdRules,
-    evaluate_metrics,
-    order_rule_values,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -170,7 +164,7 @@ def _page_payload(
     ) if manager else {}
     for model in page:
         _apply_fill_context(model, ctx.get(model.order_id))
-    anomaly = _anomaly_summary(rows, thresholds)
+    anomaly = tm.anomaly_summary(rows, thresholds)
     kpi = tm.compute_kpi(rows, anomaly)
     kpi["passive_ratio"] = _passive_kpi(ctx)
     kpi["release_delay_p90"] = _delay_kpi(ctx, len(page))
@@ -188,20 +182,6 @@ def _page_payload(
         "anomaly_summary": anomaly,
         "orders": [m.to_payload() for m in page],
     }
-
-
-def _anomaly_summary(
-    rows: list[dict[str, Any]],
-    thresholds: Optional[dict[str, Any]] = None,
-) -> dict[str, Any]:
-    """订单级异常摘要（§4.11）：阈值 + 订单级取值 → 聚合。
-
-    阈值由前端 Configure 配置下发（与 Report 同源）；未传时回退后端默认阈值。
-    """
-    rules = ThresholdRules.from_payload(thresholds)
-    return tm.compute_anomaly_summary(
-        rows, lambda row: evaluate_metrics(order_rule_values(row), rules),
-    )
 
 
 def build_order_page(

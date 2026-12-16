@@ -13,12 +13,12 @@ import ast
 import re
 from pathlib import Path
 
-from scripts.quality_gate.ast_utils import iter_functions, make_fingerprint, rel_posix
+from scripts.quality_gate.ast_utils import iter_functions, rel_posix
 from scripts.quality_gate.context import ScanContext
-from scripts.quality_gate.models import Finding, RuleSet, Severity
+from scripts.quality_gate.models import Finding, Severity
 
 from .. import config
-from ..names import decorator_tokens, is_framework_decorated
+from ..names import decorator_tokens, is_framework_decorated, make_finding
 
 # CL-03：同层语句体中的终结语句
 _TERMINATORS = (ast.Return, ast.Raise, ast.Continue, ast.Break)
@@ -64,7 +64,7 @@ def _unreachable(tree: ast.Module, rel: str) -> list[Finding]:
                     continue
                 nxt = body[index + 1]
                 seen.add(nxt.lineno)
-                findings.append(_mk("CL-03", rel, nxt.lineno, _owner(node),
+                findings.append(make_finding("CL-03", rel, nxt.lineno, _owner(node),
                                     f"unreachable@{nxt.lineno}",
                                     f"不可达代码：`{type(stmt).__name__.lower()}` 之后仍有同层语句",
                                     "删除不可达语句；若为调试残留请清理，若为防御性兜底请调整控制流",
@@ -100,20 +100,20 @@ def _const_conditions(tree: ast.Module, rel: str) -> list[Finding]:
 def _judge_condition(node: ast.AST, rel: str) -> list[Finding]:
     """单个条件节点的判定。"""
     if isinstance(node, (ast.If, ast.IfExp)) and isinstance(node.test, ast.Constant):
-        return [_mk("CL-04", rel, node.lineno, "<condition>",
+        return [make_finding("CL-04", rel, node.lineno, "<condition>",
                     f"const-if@{node.lineno}",
                     f"恒定条件：`{type(node).__name__}` 判定值为常量 "
                     f"`{node.test.value!r}`，其中一个分支永不执行",
                     "删除死分支或改为显式开关（配置项/特性标志）",
                     Severity.MEDIUM, 0.25)]
     if isinstance(node, ast.While) and isinstance(node.test, ast.Constant) and not node.test.value:
-        return [_mk("CL-04", rel, node.lineno, "<condition>",
+        return [make_finding("CL-04", rel, node.lineno, "<condition>",
                     f"const-while@{node.lineno}",
                     "恒定条件：`while False/0` 循环体永不执行",
                     "删除该死循环；若为临时开关请移除",
                     Severity.MEDIUM, 0.25)]
     if isinstance(node, ast.If) and _same_body(node.body, node.orelse):
-        return [_mk("CL-04", rel, node.lineno, "<condition>",
+        return [make_finding("CL-04", rel, node.lineno, "<condition>",
                     f"same-branch@{node.lineno}",
                     "等价分支：`if` 与 `else` 语句体完全相同，条件判定无效果",
                     "删除条件与冗余分支，仅保留一份逻辑",
@@ -142,7 +142,7 @@ def _empty_stubs(tree: ast.Module, rel: str, path: Path) -> list[Finding]:
             continue
         if _skip_stub(func):
             continue
-        findings.append(_mk("CL-05", rel, func.lineno, func.name, func.name,
+        findings.append(make_finding("CL-05", rel, func.lineno, func.name, func.name,
                             f"空实现存根：`{func.name}` 仅含占位语句，无实际行为",
                             "确认无调用方后删除；若为接口占位请补实现或标注 `# TODO(负责人, 日期)`",
                             Severity.LOW, 0.25))
@@ -222,7 +222,7 @@ def _unused_locals(tree: ast.Module, rel: str) -> list[Finding]:
         for name, node in assigned.items():
             if name in used or name in config.UNUSED_LOCAL_EXEMPT or name.startswith("_"):
                 continue
-            findings.append(_mk("CL-06", rel, node.lineno, getattr(func, "name", ""),
+            findings.append(make_finding("CL-06", rel, node.lineno, getattr(func, "name", ""),
                                 f"{getattr(func, 'name', '')}.{name}",
                                 f"未使用赋值：局部变量 `{name}` 赋值后从未被读取",
                                 "删除该赋值（可能顺带删除只为其计算的调用）；"
@@ -289,7 +289,7 @@ def _commented_code(text: str, rel: str, path: Path) -> list[Finding]:
         block = lines[index:end]
         if len(block) >= config.COMMENTED_CODE_MIN_LINES \
                 and _code_hits(block) >= config.COMMENTED_CODE_MIN_HITS:
-            findings.append(_mk("CL-09", rel, index + 1, "<comment>",
+            findings.append(make_finding("CL-09", rel, index + 1, "<comment>",
                                 f"comment@{index + 1}",
                                 f"注释代码块：{len(block)} 行被注释的代码（疑似废弃实现）",
                                 "确认已被替代后删除（git 历史即备份层）；保留解释性说明请改写为自然语言注释",
@@ -301,24 +301,3 @@ def _commented_code(text: str, rel: str, path: Path) -> list[Finding]:
 def _code_hits(block: list[str]) -> int:
     """块内「像代码」的注释行数量。"""
     return sum(1 for line in block if _CODE_HINT.match(line))
-
-
-def _mk(rule_id: str, rel: str, line: int, symbol: str, key: str, message: str,
-        fix_hint: str, severity: Severity, effort: float) -> Finding:
-    """构造 Finding（CL 规则共用）。
-
-    ``key`` 为指纹稳定段的语义标识：符号级规则用符号名（改行不产生新 finding），
-    位置级规则（不可达/条件/注释块）用行号。
-    """
-    return Finding(
-        rule_id=rule_id,
-        ruleset=RuleSet.OE,
-        severity=severity,
-        file=rel,
-        line=line,
-        symbol=symbol,
-        message=message,
-        fix_hint=fix_hint,
-        fingerprint=make_fingerprint(rule_id, rel, key),
-        est_effort_h=effort,
-    )

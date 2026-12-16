@@ -10,7 +10,6 @@ import os
 import sys
 from pathlib import Path
 
-import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 

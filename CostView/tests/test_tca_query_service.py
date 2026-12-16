@@ -300,7 +300,7 @@ def _make_service(tmp_dbs) -> TcaQueryService:
 class TestTcaFilters:
     def test_default_date_resolution(self):
         """Empty filters should resolve to the last weekday."""
-        from datetime import date, timedelta
+        from datetime import date
         filters = TcaFilters()
         resolved = resolve_date_defaults(filters)
         assert resolved.start_date is not None

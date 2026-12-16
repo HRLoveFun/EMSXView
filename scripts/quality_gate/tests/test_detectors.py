@@ -7,9 +7,7 @@ from __future__ import annotations
 
 import ast
 import textwrap
-from pathlib import Path
 
-import pytest
 
 from scripts.quality_gate import config
 from scripts.quality_gate.ast_utils import (
@@ -26,7 +24,6 @@ from scripts.quality_gate.ast_utils import (
 from scripts.quality_gate.context import ScanContext
 from scripts.quality_gate.detectors import complexity, dead_modules, duplication
 from scripts.quality_gate.detectors import frontend_light, needless_patterns, over_abstraction
-from scripts.quality_gate.models import Finding, RuleSet, Severity
 
 
 # ── AST 工具单测 ──────────────────────────────────────────────────

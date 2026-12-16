@@ -1,5 +1,4 @@
 /** MonitorBoardPanel presentational parts (A14/229). */
-/* eslint-disable react-refresh/only-export-components */
 
 import { useMemo, useRef } from 'react';
 

@@ -14,17 +14,8 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from models.execution_state import to_datetime
 from models.route_plan import SubOrderProposal
-
-
-def _to_datetime(value):
-    """内存 dict 中的 ISO 字符串 → datetime（失败返回 None）。"""
-    if value is None or isinstance(value, datetime):
-        return value
-    try:
-        return datetime.fromisoformat(value)
-    except (ValueError, TypeError):
-        return None
 
 
 class SubOrderProposalRepository:
@@ -46,8 +37,8 @@ class SubOrderProposalRepository:
                 tif=p.get("tif"),
                 strategy_params=p.get("strategy_params"),
                 slice_index=p.get("slice_index"),
-                scheduled_start=_to_datetime(p.get("scheduled_start")),
-                scheduled_end=_to_datetime(p.get("scheduled_end")),
+                scheduled_start=to_datetime(p.get("scheduled_start")),
+                scheduled_end=to_datetime(p.get("scheduled_end")),
                 parent_symbol=p.get("parent_symbol"),
                 parent_side=p.get("parent_side"),
                 parent_trader=p.get("parent_trader"),
@@ -76,9 +67,9 @@ class SubOrderProposalRepository:
         event.status = status
         if route_id is not None:
             event.route_id = route_id
-        event.confirmed_at = _to_datetime(confirmed_at)
-        event.submitted_at = _to_datetime(submitted_at)
-        event.updated_at = _to_datetime(updated_at) or datetime.now(timezone.utc)
+        event.confirmed_at = to_datetime(confirmed_at)
+        event.submitted_at = to_datetime(submitted_at)
+        event.updated_at = to_datetime(updated_at) or datetime.now(timezone.utc)
         return True
 
     async def load_all(self, limit: int = 2000) -> list[SubOrderProposal]:

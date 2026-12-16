@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import config
-from .ast_utils import read_text_safe, parse_module
+from .ast_utils import iter_classes, read_text_safe, parse_module
 
 
 def collect_python_files(root: Path, scan_roots: list[str]) -> list[Path]:
@@ -96,3 +96,15 @@ class ScanContext:
     def in_budget(self) -> bool:
         """是否仍在时间预算内（staged 模式 fail-open 保护）。"""
         return self.deadline is None or time.monotonic() < self.deadline
+
+
+def index_classes(ctx: "ScanContext") -> dict[str, list[ast.ClassDef]]:
+    """全库类名 -> ClassDef 列表。"""
+    classes: dict[str, list[ast.ClassDef]] = {}
+    for path in ctx.all_python_files:
+        tree = ctx.tree(path)
+        if tree is None:
+            continue
+        for cls in iter_classes(tree):
+            classes.setdefault(cls.name, []).append(cls)
+    return classes

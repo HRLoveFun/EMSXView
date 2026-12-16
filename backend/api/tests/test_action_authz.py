@@ -7,12 +7,9 @@ bypass 模式全权（本地终端操作者）。
 
 from __future__ import annotations
 
-import asyncio
 import os
 import sys
-import threading
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -24,7 +21,7 @@ os.environ.setdefault("JWT_SECRET", "testsecret")
 os.environ.setdefault("BYPASS_AUTH", "true")
 
 import deps
-from auth import ROLE_PERMISSIONS, user_has_permission
+from auth import user_has_permission
 from services.auth_service import _BYPASS_IDENTITY
 
 
