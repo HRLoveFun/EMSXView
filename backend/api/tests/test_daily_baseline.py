@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import math
 import sqlite3
 import sys
 from pathlib import Path
@@ -35,7 +34,6 @@ from platform_data.adapters.baseline import (  # noqa: E402
     percentile_of,
     spread_proxy,
 )
-from platform_data.contracts import BASELINE_MIN_DAYS, BASELINE_WINDOW_DAYS  # noqa: E402
 from data_access.storage.connection import ConnectionManager  # noqa: E402
 
 

@@ -6,21 +6,11 @@ S8 只持久化了建议侧；建议表的 route_plan_id 外键指向本表，
 
 from __future__ import annotations
 
-from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from models.execution_state import to_datetime
 from models.route_plan import RoutePlan
-
-
-def _to_datetime(value):
-    """内存 dict 的 ISO 字符串 → datetime（DateTime 列不接受字符串）。"""
-    if value is None or isinstance(value, datetime):
-        return value
-    try:
-        return datetime.fromisoformat(value)
-    except (ValueError, TypeError):
-        return None
 
 
 class RoutePlanRepository:
@@ -35,8 +25,8 @@ class RoutePlanRepository:
     async def create_from_dict(self, data: dict) -> RoutePlan:
         """内存 plan dict → 模型（ISO 时间转换；id 剔除交由自增）。"""
         data = {k: v for k, v in data.items() if k != "id"}
-        data["created_at"] = _to_datetime(data.get("created_at"))
-        data["updated_at"] = _to_datetime(data.get("updated_at"))
+        data["created_at"] = to_datetime(data.get("created_at"))
+        data["updated_at"] = to_datetime(data.get("updated_at"))
         return await self.create(RoutePlan(**data))
 
     async def update(self, plan_id: int, values: dict) -> bool:
@@ -47,7 +37,7 @@ class RoutePlanRepository:
             if v is None or not hasattr(plan, k):
                 continue
             if k in ("created_at", "updated_at"):
-                v = _to_datetime(v)
+                v = to_datetime(v)
             setattr(plan, k, v)
         return True
 

@@ -25,7 +25,7 @@ from ..ast_utils import (
     make_fingerprint,
     rel_posix,
 )
-from ..context import ScanContext
+from ..context import ScanContext, index_classes
 from ..models import Finding, RuleSet, Severity
 
 _EXEMPT_PARTS = config.OE_EXEMPT_DIR_PARTS
@@ -37,7 +37,7 @@ _ABSTRACT_DECORATOR = "abstractmethod"
 
 def detect(ctx: ScanContext) -> list[Finding]:
     """全库索引类图与调用计数后，对判定对象文件输出 Finding。"""
-    classes = _index_classes(ctx)
+    classes = index_classes(ctx)
     call_counts = _index_call_counts(ctx)
     findings: list[Finding] = []
     findings.extend(_detect_single_impl_abstraction(ctx, classes))
@@ -46,18 +46,6 @@ def detect(ctx: ScanContext) -> list[Finding]:
 
 
 # ── 类索引 ────────────────────────────────────────────────────────
-
-def _index_classes(ctx: ScanContext) -> dict[str, list[ast.ClassDef]]:
-    """全库类名 → ClassDef 列表（同名类按出现顺序收集）。"""
-    classes: dict[str, list[ast.ClassDef]] = {}
-    for path in ctx.all_python_files:
-        tree = ctx.tree(path)
-        if tree is None:
-            continue
-        for cls in iter_classes(tree):
-            classes.setdefault(cls.name, []).append(cls)
-    return classes
-
 
 def _is_abstract_class(cls: ast.ClassDef) -> bool:
     """是否为抽象基类（ABC 风格；Protocol 结构化类型不算）。"""

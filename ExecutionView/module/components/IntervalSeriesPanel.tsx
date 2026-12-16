@@ -23,6 +23,7 @@ import type { IntervalSeriesPayload, Order } from '@execution/types';
 import { apiService } from '@execution/services/execution-api';
 import { resolveEquTicker, resolveInterval, toChartData } from '@execution/lib/interval-series';
 import { useAsyncData } from '@shared/hooks/use-async-data';
+import { CHART_TOOLTIP_STYLE } from '@shared/lib/format-utils';
 
 const BUCKET_OPTIONS = [1, 5, 15, 30] as const;
 
@@ -53,12 +54,7 @@ function IntervalChart({ data, order }: { data: IntervalSeriesPayload; order: Or
           tickFormatter={(value: number) => `${Math.round(value / 1_000_000)}M`}
         />
         <Tooltip
-          contentStyle={{
-            backgroundColor: 'var(--card)',
-            border: '1px solid var(--border)',
-            borderRadius: 8,
-            fontSize: 11,
-          }}
+          contentStyle={CHART_TOOLTIP_STYLE}
           formatter={(value, name) => {
             const numeric = typeof value === 'number' ? value : Number(value);
             if (!Number.isFinite(numeric)) return ['gap', String(name)];

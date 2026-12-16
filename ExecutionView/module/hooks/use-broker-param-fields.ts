@@ -38,12 +38,6 @@ export async function loadBrokerParamFields(): Promise<BrokerParamFields | null>
   return inflight;
 }
 
-/** 测试/登出用：清空模块级缓存。 */
-export function resetBrokerParamFieldsCache(): void {
-  cached = null;
-  inflight = null;
-}
-
 export interface BrokerParamFieldsState {
   registry: BrokerParamFields | null;
   error: string;

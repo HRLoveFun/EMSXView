@@ -15,10 +15,9 @@ from __future__ import annotations
 
 import copy
 import logging
-import statistics
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Optional, Sequence
+from typing import Any, Iterator, Optional
 
 from platform_data.contracts import (
     SCORECARD_COHORTS,

@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from data_access.config import Config
@@ -171,3 +171,13 @@ def _last_quarter(today: date) -> tuple[date, date]:
 def _fmt(d: date) -> str:
     """date → YYYYMMDD。"""
     return d.strftime(Config.DATE_FORMAT)
+
+
+def parse_as_of_date(value: Optional[str]) -> Optional[date]:
+    """as_of_date（YYYYMMDD 字符串）→ date，供健康扫描对齐「今天」。"""
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y%m%d").date()
+    except ValueError:
+        return None

@@ -27,7 +27,6 @@ from platform_data.adapters import DailyBaselineAdapter, EventRegimeAdapter
 from platform_data.adapters.session import ExchangeSessionAdapter
 from platform_data.contracts import (
     HANDOFF_SCHEMA_VERSION,
-    DataFreshness,
     OrderIntent,
     PreTradeBoardItem,
 )

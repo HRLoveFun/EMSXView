@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any, Optional
 
@@ -24,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from CostView.api.concurrency import QueryTimeoutError, run_bounded
+from CostView.api.config import parse_thresholds_query
 from CostView.src import brief_time, execution_brief
 from CostView.src.execution_brief import DataNotReadyError
 from CostView.src.monitoring import time_range
@@ -32,19 +32,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["CostView Brief"])
 
 _DATE_PATTERN = r"^\d{8}$"
-
-
-def _parse_thresholds(raw: Optional[str]) -> Optional[dict[str, Any]]:
-    """解析前端 Configure 下发的阈值 JSON；None/空 → 后端默认阈值。"""
-    if not raw:
-        return None
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=422, detail=f"thresholds 非法: {exc}")
-    if not isinstance(parsed, dict):
-        raise HTTPException(status_code=422, detail="thresholds 必须是 JSON 对象")
-    return parsed
 
 
 def _split_markets(raw: Optional[str]) -> tuple[str, ...]:
@@ -140,7 +127,7 @@ async def get_execution_brief(
 ):
     """执行简报：订单级概览 / 买卖拆分 / 完成分桶 / 成本桥 / 异常 / 数据缺口。"""
     # 在通用异常兜底之前完成解析，确保非法 JSON 仍返回 422（而非被转成 500）
-    rules = _parse_thresholds(thresholds)
+    rules = parse_thresholds_query(thresholds)
     markets = _split_markets(exchange)
     if trade_date and (last or start_date or end_date):
         raise HTTPException(

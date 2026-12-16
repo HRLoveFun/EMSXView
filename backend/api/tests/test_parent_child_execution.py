@@ -3,7 +3,7 @@
 import asyncio
 import sys
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -32,6 +32,21 @@ from fastapi import HTTPException
 
 def _run(coro):
     return asyncio.get_event_loop().run_until_complete(coro)
+
+
+def _normalize_order_type(order_type: str | None) -> str:
+    mapping = {
+        "LIMIT": "LMT",
+        "MARKET": "MKT",
+        "STOP": "STP",
+        "STOP_LIMIT": "STPLMT",
+        "LMT": "LMT",
+        "MKT": "MKT",
+        "STP": "STP",
+        "STPLMT": "STPLMT",
+    }
+    normalized = (order_type or "").upper()
+    return mapping.get(normalized, normalized)
 
 
 # -----------------------------------------------------------------------
@@ -243,20 +258,6 @@ class TestBuildStrategyElements:
 
 
 class TestBuildRouteRequestFields:
-    @staticmethod
-    def _normalize_order_type(order_type: str | None) -> str:
-        mapping = {
-            "LIMIT": "LMT",
-            "MARKET": "MKT",
-            "STOP": "STP",
-            "STOP_LIMIT": "STPLMT",
-            "LMT": "LMT",
-            "MKT": "MKT",
-            "STP": "STP",
-            "STPLMT": "STPLMT",
-        }
-        normalized = (order_type or "").upper()
-        return mapping.get(normalized, normalized)
 
     def test_route_fields_include_normalized_price_and_notes(self):
         request = RouteOrderRequest(
@@ -280,7 +281,7 @@ class TestBuildRouteRequestFields:
             request,
             parent_order,
             terminal_trader="JDOE",
-            normalize_order_type=self._normalize_order_type,
+            normalize_order_type=_normalize_order_type,
             order_type_uses_limit_price=lambda value: value in {"LMT", "STPLMT"},
             order_type_uses_stop_price=lambda value: value in {"STP", "STPLMT"},
         )
@@ -293,20 +294,6 @@ class TestBuildRouteRequestFields:
 
 
 class TestBuildModifyRouteRequestFields:
-    @staticmethod
-    def _normalize_order_type(order_type: str | None) -> str:
-        mapping = {
-            "LIMIT": "LMT",
-            "MARKET": "MKT",
-            "STOP": "STP",
-            "STOP_LIMIT": "STPLMT",
-            "LMT": "LMT",
-            "MKT": "MKT",
-            "STP": "STP",
-            "STPLMT": "STPLMT",
-        }
-        normalized = (order_type or "").upper()
-        return mapping.get(normalized, normalized)
 
     def test_modify_fields_apply_reset_sentinels(self):
         cached_route = MagicMock()
@@ -325,7 +312,7 @@ class TestBuildModifyRouteRequestFields:
         fields = build_modify_route_request_fields(
             request,
             cached_route,
-            normalize_order_type=self._normalize_order_type,
+            normalize_order_type=_normalize_order_type,
             order_type_uses_limit_price=lambda value: value in {"LMT", "STPLMT"},
             order_type_uses_stop_price=lambda value: value in {"STP", "STPLMT"},
         )
@@ -349,7 +336,7 @@ class TestBuildModifyRouteRequestFields:
         fields = build_modify_route_request_fields(
             request,
             cached_route,
-            normalize_order_type=self._normalize_order_type,
+            normalize_order_type=_normalize_order_type,
             order_type_uses_limit_price=lambda value: value in {"LMT", "STPLMT"},
             order_type_uses_stop_price=lambda value: value in {"STP", "STPLMT"},
         )

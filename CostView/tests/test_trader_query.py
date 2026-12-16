@@ -7,7 +7,7 @@ from data_access.storage.connection import AccessTier
 
 from CostView.src import trader_query as tq
 from CostView.src.trader_models import TraderFilters
-from CostView.tests.trader_fixtures import insert_route, make_manager
+from CostView.tests.trader_fixtures import make_manager
 
 # ── 多路由聚合与 dominant 维度 ──────────────────────────────────────────────
 

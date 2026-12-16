@@ -46,7 +46,7 @@ _case_files = sorted(_GOLDEN_DIR.glob("*.json")) if _GOLDEN_DIR.is_dir() else []
 @pytest.mark.parametrize("case_file", _case_files)
 def test_golden_case(case_file: Path, tmp_path: Path):
     """重算 golden case 并以相对容差逐指标比对。"""
-    from data_access.storage.connection import AccessTier, ConnectionManager
+    from data_access.storage.connection import ConnectionManager
     from platform_data.contracts import TcaFilters
     from CostView.src.tca_query_service import TcaQueryService
 

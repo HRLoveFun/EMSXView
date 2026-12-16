@@ -6,16 +6,11 @@
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
 
-import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from mv_test_client import make_test_client
 
-import config  # noqa: F401
 from routers import pretrade
 from platform_data.contracts import (
     BlotterOrderRow,

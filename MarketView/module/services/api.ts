@@ -1,6 +1,5 @@
 import { fetchWithTimeout } from '@shared/services/http-client';
 import type { MarketStateSnapshot } from '../types';
-import type { PoolBoardPayload } from '../types';
 import type { MonitorBoardPayload, MonitorPoolSummary, TickerDetailPayload } from '../types';
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
@@ -108,27 +107,6 @@ export function resolveMarketStateStreamUrl(
 }
 
 // 057 DL-29：固定筛选池池板（量价 / 难度 / 成本同屏，只读）
-export async function fetchPoolBoard(
-  poolId: string,
-  tradeDate?: string,
-  limit = 40,
-): Promise<PoolBoardPayload> {
-  const params = new URLSearchParams({ pool_id: poolId, limit: String(limit) });
-  if (tradeDate) {
-    params.set('trade_date', tradeDate);
-  }
-  const response = await fetchWithTimeout(
-    `${API_BASE_URL}/api/marketview/pool-board?${params.toString()}`,
-    { headers: getAuthHeaders() },
-  );
-
-  if (!response.ok) {
-    throw new Error(await readError(response));
-  }
-
-  const json = await response.json();
-  return json.data as PoolBoardPayload;
-}
 
 // ── 057 节点一：监控台（高亮面板 + 监控表 + 行详情）─────────────────────
 

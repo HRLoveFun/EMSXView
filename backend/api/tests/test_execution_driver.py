@@ -25,7 +25,7 @@ os.environ.setdefault("JWT_SECRET", "testsecret")
 os.environ.setdefault("BYPASS_AUTH", "true")
 
 from models.parent_child_orders import SliceStatus
-from services.algo_scheduler import _registry, register_active_execution
+from services.algo_scheduler import _registry
 from services.execution_driver import ExecutionDriver
 
 

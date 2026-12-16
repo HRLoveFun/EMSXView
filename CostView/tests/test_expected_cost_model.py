@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import sqlite3
 import sys
@@ -27,13 +26,12 @@ REPO_ROOT = API_ROOT.parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from CostView.src.evaluation.expected_cost import (  # noqa: E402
+from CostView.src.evaluation.expected_cost import (
     COST_MODEL_VERSION,
     close_capacity_pct,
     expected_cost_bps,
     fit_expected_cost_models,
     load_expected_cost_model,
-    model_path,
     required_duration_min,
     save_models,
     timing_risk_bps,
@@ -129,7 +127,6 @@ def cost_dbs(tmp_path: Path):
     conn.commit()
     conn.close()
 
-    from unittest.mock import patch
 
     mgr = ConnectionManager(
         path_overrides={"fill_bdib": fb, "raw_bdib": rb}

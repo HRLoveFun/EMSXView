@@ -18,11 +18,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 try:
-    import aiofiles
-except ImportError:
-    aiofiles = None
-
-try:
     from dotenv import load_dotenv
 
     # backend/.env（后端专属）优先；仓库根 .env（跨服务共享，MarketView 也读）补缺
@@ -304,7 +299,6 @@ async def lifespan(app: FastAPI):
     # ExecutionDriver 周期提交到期切片（submit 函数经 facade 接线）
     if settings.EXECUTION_DRIVER_ENABLED:
         from services.execution_driver import ExecutionDriver, ProviderParentChildRepo
-        from routers.orders_execution import _make_repo
         driver = ExecutionDriver(
             repo=ProviderParentChildRepo(repo_provider),
             submit_slice=None,  # 实盘提交函数接线后填入——当前保守不自动下单

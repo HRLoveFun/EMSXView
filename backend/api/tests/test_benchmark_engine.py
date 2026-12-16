@@ -21,7 +21,6 @@ os.environ.setdefault("BYPASS_AUTH", "true")
 
 from models.parent_child_orders import ScheduleType
 from services.benchmark_engine import (
-    PlannedSlice,
     ScheduleRequest,
     VolumeProfile,
     compute_schedule,

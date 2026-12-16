@@ -20,7 +20,6 @@ from typing import Iterable, Sequence
 
 from platform_data.contracts.market_contracts import (
     BASELINE_MIN_DAYS,
-    BASELINE_SCHEMA_VERSION,
     BASELINE_WINDOW_DAYS,
     MarketBaseline,
 )

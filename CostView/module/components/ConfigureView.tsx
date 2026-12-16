@@ -3,6 +3,7 @@ import { Download, RotateCcw, Save, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { createDefaultCostViewConfig, getSeverityTone, mergeBackendThresholds } from '../lib/thresholds';
+import { downloadBlob } from '../lib/export';
 import type { CostViewConfig, ExportDefaults, ThresholdRule } from '../types';
 import { fetchAnomalyThresholds } from '../services/api';
 import { SearchableSelect } from './SearchableSelect';
@@ -14,17 +15,6 @@ interface ConfigureViewProps {
   onSave: (config: CostViewConfig) => void;
 }
 
-function downloadJsonFile(value: unknown, fileName: string) {
-  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
-}
 
 const EXPORT_FORMAT_OPTIONS: Array<SegmentedOption<ExportDefaults['format']>> = [
   { value: 'csv', label: 'CSV' },
@@ -143,7 +133,7 @@ export function ConfigureView({ config, onSave }: ConfigureViewProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <input ref={fileInputRef} type="file" accept="application/json" className="hidden" onChange={handleImport} />
-          <Button variant="outline" onClick={() => downloadJsonFile(draft, `costview-config-${new Date().toISOString().slice(0, 10)}.json`)}><Download className="mr-2 h-4 w-4" />Export Config</Button>
+          <Button variant="outline" onClick={() => downloadBlob(new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' }), `costview-config-${new Date().toISOString().slice(0, 10)}.json`)}><Download className="mr-2 h-4 w-4" />Export Config</Button>
           <Button variant="outline" onClick={() => fileInputRef.current?.click()}><Upload className="mr-2 h-4 w-4" />Import Config</Button>
           <Button variant="outline" onClick={handleResetDefaults}><RotateCcw className="mr-2 h-4 w-4" />Reset Defaults</Button>
           <Button onClick={() => onSave({ ...draft, updatedAt: new Date().toISOString() })} disabled={!isDirty}><Save className="mr-2 h-4 w-4" />Save</Button>

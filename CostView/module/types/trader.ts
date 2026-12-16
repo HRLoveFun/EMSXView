@@ -1,14 +1,3 @@
-export type TraderSortKey =
-  | 'date'
-  | 'completion'
-  | 'arrival_bps'
-  | 'opp_cost'
-  | 'notional'
-  | 'route_count';
-type TraderSortDir = 'asc' | 'desc';
-export type TraderCompletionBucket = 'lt50' | '50to80' | '80to100' | 'eq100' | 'gt100';
-export type TraderQualityFilter =
-  | 'all' | 'clean' | 'overfill' | 'cost_missing' | 'par_suspect' | 'single_fill';
 
 /** 列表行质量徽章：level ∈ clean/info/warn/bad；flags 为徽章 id 列表 */
 export interface TraderQuality {
@@ -128,24 +117,6 @@ export interface TraderFilterOptions {
   brokers?: string[];
   algos?: string[];
   exchanges?: string[];
-}
-
-/** 前端筛选态（提交时序列化为查询参数；页面 0-based） */
-export interface TraderFilterState {
-  startDate: string;
-  endDate: string;
-  /** 市场（Exchange），如 US / LN / HK */
-  exchanges: string[];
-  traders: string[];
-  tickers: string[];
-  sides: string[];
-  algos: string[];
-  brokers: string[];
-  completionBucket: TraderCompletionBucket | '';
-  quality: TraderQualityFilter;
-  sort: TraderSortKey;
-  sortDir: TraderSortDir;
-  page: number;
 }
 
 // ── 210 §3.4.2：订单详情契约（与 CostView/src/trader_service.py 的 _detail_payload 对齐）──

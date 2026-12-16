@@ -50,6 +50,8 @@ from CostView.src.monitoring import (  # noqa: E402
     resolve_time_range,
 )
 
+from CostView.src.monitoring.time_range import parse_as_of_date
+
 logger = logging.getLogger(__name__)
 
 #: 默认输出目录
@@ -83,7 +85,7 @@ def generate_report(
     )
     # 健康扫描以同一「数据截至日」+ 同一作用域为基准，避免保留窗口与报告期口径错位
     health = _load_gap_health(
-        tr.start_date, tr.end_date, today=_parse_as_of(tr.as_of_date),
+        tr.start_date, tr.end_date, today=parse_as_of_date(tr.as_of_date),
         scope=resolve_scope(exchange),
     )
 
@@ -127,15 +129,6 @@ def _needs_latest(start: Optional[str], end: Optional[str], last: Optional[str])
         return False
     return last in (None, "", "day")
 
-
-def _parse_as_of(value: Optional[str]) -> Optional[date]:
-    """as_of_date（YYYYMMDD 字符串）→ date，供健康扫描对齐「今天」。"""
-    if not value:
-        return None
-    try:
-        return datetime.strptime(value, "%Y%m%d").date()
-    except ValueError:
-        return None
 
 
 def _load_gap_health(

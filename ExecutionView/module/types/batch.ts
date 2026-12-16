@@ -39,8 +39,6 @@ export const REWRITE_REASON_OPTIONS = [
   'EXTRA_ROUTE',
 ] as const;
 
-export type RewriteReason = (typeof REWRITE_REASON_OPTIONS)[number];
-
 /** Shadow decision record shape returned by GET /api/routing-decisions */
 export interface ShadowDecisionCandidate {
   broker: string;

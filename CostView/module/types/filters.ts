@@ -3,15 +3,6 @@ import type { Granularity, LastPreset } from './common';
 /** 期间预设：Brief 额外支持 today / prev；custom 表示显式起止日期。 */
 export type FilterPeriodPreset = LastPreset | 'today' | 'prev' | 'custom';
 
-/** Trader 列表排序键（方向并入同一控件，不再单独成字段）。 */
-export type FilterSortKey =
-  | 'date'
-  | 'completion'
-  | 'arrival_bps'
-  | 'opp_cost'
-  | 'notional'
-  | 'route_count';
-
 /**
  * 模块级统一筛选态（整个 CostView 共用一块面板）。
  *

@@ -3,8 +3,6 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SegmentedField } from '../components/SegmentedField';
 import { SearchableSelect } from '../components/SearchableSelect';
-import { SavedViewBar } from '../components/SavedViewBar';
-import { deleteView, loadSavedViews, saveView } from '../lib/saved-views';
 import { loadRecentValues, recordRecentValue } from '../lib/recent-values';
 
 beforeEach(() => {
@@ -213,43 +211,6 @@ describe('SearchableSelect', () => {
     await user.click(screen.getByRole('button', { name: /添加自定义/ }));
 
     expect(onChange).toHaveBeenCalledWith(['ZZZ US Equity']);
-  });
-});
-
-describe('SavedViewBar', () => {
-  it('输入名称后回调 onSave', async () => {
-    const user = userEvent.setup();
-    const onSave = vi.fn();
-    render(
-      <SavedViewBar views={[]} activeId={null} onApply={vi.fn()} onSave={onSave} onDelete={vi.fn()} />,
-    );
-
-    await user.click(screen.getByRole('button', { name: /保存当前筛选/ }));
-    await user.type(screen.getByPlaceholderText('视图名称，如 每日复盘'), '每日复盘');
-    await user.click(screen.getByRole('button', { name: '保存视图' }));
-
-    expect(onSave).toHaveBeenCalledWith('每日复盘');
-  });
-});
-
-describe('saved-views store', () => {
-  it('保存、按名称覆盖、删除', () => {
-    saveView('test', '每日复盘', { traders: ['Alice'] });
-    saveView('test', '算法对比', { traders: ['Bob'] });
-    expect(loadSavedViews<{ traders: string[] }>('test')).toHaveLength(2);
-
-    saveView('test', '每日复盘', { traders: ['Carol'] });
-    const views = loadSavedViews<{ traders: string[] }>('test');
-    expect(views).toHaveLength(2);
-    expect(views.find((view) => view.name === '每日复盘')?.state.traders).toEqual(['Carol']);
-
-    deleteView('test', views[0].id);
-    expect(loadSavedViews('test')).toHaveLength(1);
-  });
-
-  it('损坏数据回退为空列表', () => {
-    window.localStorage.setItem('emsx_costview_saved_views_v1:test', '{not-json');
-    expect(loadSavedViews('test')).toEqual([]);
   });
 });
 

@@ -92,11 +92,6 @@ class SecurityNamesService:
             except Exception:  # noqa: BLE001 - 清理失败不影响后续重建
                 pass
 
-    def _reset_session(self) -> None:
-        """公开的会话重置入口（自持锁）。"""
-        with self._lock:
-            self._reset_session_locked()
-
     def _ensure_session(self):
         if self._session is not None:
             return self._session

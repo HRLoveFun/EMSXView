@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 from mv_test_client import make_test_client
 
 # conftest 已设置 sys.path；import 顺序与 main.py 保持一致
-import config  # noqa: F401
 from routers import baseline
 from platform_data.contracts import MarketBaseline
 

@@ -72,7 +72,6 @@ class Settings:
 
     # Trading
     ALLOWED_TRADERS: List[str] = os.getenv("ALLOWED_TRADERS", "").split(",")
-    MAX_BATCH_SIZE: int = int(os.getenv("MAX_BATCH_SIZE", "100"))
 
     # Batch route / modify-route operations (separate from MAX_BATCH_SIZE which
     # is used by /api/orders/batch-update for legacy reasons).

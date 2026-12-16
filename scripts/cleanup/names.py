@@ -10,6 +10,8 @@ from __future__ import annotations
 import ast
 
 from . import config
+from scripts.quality_gate.ast_utils import make_fingerprint
+from scripts.quality_gate.models import Finding, RuleSet, Severity
 
 
 def decorator_tokens(node: ast.AST) -> set[str]:
@@ -52,3 +54,21 @@ def is_framework_decorated(tokens: set[str]) -> bool:
              | config.ROUTE_DECORATOR_METHODS
              | config.ROUTE_DECORATOR_TOKENS)
     return bool(tokens & known)
+
+def make_finding(
+    rule_id: str, rel: str, line: int, symbol: str, key: str, message: str,
+    fix_hint: str, severity: Severity, effort: float,
+) -> Finding:
+    """构造 cleanup Finding（key 用于 fingerprint，可随规则/位置/符号稳定变化）。"""
+    return Finding(
+        rule_id=rule_id,
+        ruleset=RuleSet.OE,
+        severity=severity,
+        file=rel,
+        line=line,
+        symbol=symbol,
+        message=message,
+        fix_hint=fix_hint,
+        fingerprint=make_fingerprint(rule_id, rel, key),
+        est_effort_h=effort,
+    )

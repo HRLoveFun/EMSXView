@@ -40,6 +40,7 @@ from typing import Any, Awaitable, Callable, Iterable, Optional
 
 from platform_data.contracts.gateway_contracts import HEARTBEAT_SECONDS
 from services.gateway_client import (
+    normalize_values,
     GatewayClient,
     GatewayContractMismatch,
     GatewayError,
@@ -69,16 +70,6 @@ QuotesCallback = Callable[[dict, str, str], None]
 StatusCallback = Callable[[dict], None]
 HeartbeatCallback = Callable[[str], None]
 HousekeepingCallback = Callable[[], Optional[Awaitable[None]]]
-
-
-def _normalize(values: Iterable[str]) -> list[str]:
-    """去空白、保序去重（Bloomberg 代码区分大小写）。"""
-    seen: dict[str, None] = {}
-    for item in values or ():
-        cleaned = str(item or "").strip()
-        if cleaned:
-            seen.setdefault(cleaned, None)
-    return list(seen)
 
 
 def _chunk(items: list[str], size: int) -> list[list[str]]:
@@ -255,8 +246,8 @@ class GatewayMktdataFeed:
         try:
             while not self._stop.is_set():
                 # set 迭代顺序不稳定，先排序再构造 key，避免标的集合未变却重开全部 WS。
-                tickers = sorted(_normalize(self._targets()))
-                fields = _normalize(self._fields())
+                tickers = sorted(normalize_values(self._targets()))
+                fields = normalize_values(self._fields())
                 chunks = _chunk(tickers, self._max_tickers_per_stream)
                 key = (tuple(tickers), tuple(fields))
                 if key != current_key:

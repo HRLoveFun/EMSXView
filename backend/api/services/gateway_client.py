@@ -461,13 +461,13 @@ class GatewayClient:
         self, tickers: Iterable[str], fields: Optional[Iterable[str]] = None
     ) -> dict[str, TickerQuote]:
         """读订阅缓存快照（不回源）。"""
-        ticker_list = _normalize(tickers)
+        ticker_list = normalize_values(tickers)
         if not ticker_list:
             return {}
         params: dict[str, str] = {"tickers": ",".join(ticker_list)}
         if fields:
             _validate_mktdata_fields(fields)
-            params["fields"] = ",".join(_normalize(fields))
+            params["fields"] = ",".join(normalize_values(fields))
         payload = await self._call("GET", "/quote", params=params)
         return decode_quote(payload.get("data") or {})
 
@@ -475,13 +475,13 @@ class GatewayClient:
         self, tickers: Iterable[str], fields: Optional[Iterable[str]] = None
     ) -> SubscribeResult:
         """增加订阅（引用计数由网关维护）。"""
-        ticker_list = _normalize(tickers)
+        ticker_list = normalize_values(tickers)
         if not ticker_list:
             return SubscribeResult((), 0, 0)
         body: dict[str, Any] = {"tickers": ticker_list}
         if fields:
             _validate_mktdata_fields(fields)
-            body["fields"] = _normalize(fields)
+            body["fields"] = normalize_values(fields)
         payload = await self._call("POST", "/subscriptions", json=body)
         data = payload.get("data") or {}
         return SubscribeResult(
@@ -494,7 +494,7 @@ class GatewayClient:
         self, tickers: Optional[Iterable[str]] = None, *, all: bool = False
     ) -> UnsubscribeResult:
         """减少订阅；`all=True` 清空本客户端全部订阅。"""
-        body: dict[str, Any] = {"all": True} if all else {"tickers": _normalize(tickers or ())}
+        body: dict[str, Any] = {"all": True} if all else {"tickers": normalize_values(tickers or ())}
         payload = await self._call("DELETE", "/subscriptions", json=body)
         data = payload.get("data") or {}
         return UnsubscribeResult(
@@ -515,8 +515,8 @@ class GatewayClient:
         `on` 模式必须用本方法：`source=stale` / `degraded=true` 表示 TTL
         过期且回源失败，写缓存前要显式标注（015 §3.3）。
         """
-        security_list = _normalize(securities)
-        field_list = _normalize(fields)
+        security_list = normalize_values(securities)
+        field_list = normalize_values(fields)
         if not security_list or not field_list:
             return RefdataResult({}, SOURCE_NONE, False, "")
         _validate_refdata_fields(field_list)
@@ -538,10 +538,10 @@ class GatewayClient:
         recv_timeout: float = HEARTBEAT_SECONDS * 3,
     ) -> "GatewayStream":
         """打开 WS 订阅流（返回异步迭代器，需 `async with`）。"""
-        ticker_list = _normalize(tickers)
+        ticker_list = normalize_values(tickers)
         if fields:
             _validate_mktdata_fields(fields)
-            field_list = _normalize(fields)
+            field_list = normalize_values(fields)
         else:
             field_list = list(MKTDATA_FIELDS)
         # 必须编码：Bloomberg 复合代码含空格，未编码的 URI 会被 websockets 拒绝（InvalidURI）
@@ -630,7 +630,7 @@ def _derive_ws_base(http_base_url: str) -> str:
 # ── 工具 ──────────────────────────────────────────────────────────────────────
 
 
-def _normalize(values: Iterable[str]) -> list[str]:
+def normalize_values(values: Iterable[str]) -> list[str]:
     """去空白、保序去重。Bloomberg 代码区分大小写，故不做大小写归一。"""
     seen: dict[str, None] = {}
     for item in values or ():

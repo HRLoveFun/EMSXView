@@ -24,7 +24,6 @@ from CostView.src.evaluation import (
     compare_groups,
     describe_strata,
     dimension_label,
-    evaluate_dimension,
     evaluation_metadata,
     fit_impact_model,
     minimum_detectable_effect,

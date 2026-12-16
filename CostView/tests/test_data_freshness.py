@@ -12,7 +12,6 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-import pytest
 
 from CostView.src.tca_query_service import TcaQueryService
 from CostView.src.tca_utils import business_days_lag

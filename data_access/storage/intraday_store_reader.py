@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.request import pathname2url
 
+from data_access.common import parse_iso_datetime
 from data_access.config import Config, intraday_db_path
 from platform_data.contracts import (
     BAR_STATE_FINAL,
@@ -66,17 +67,6 @@ def _dataset_status(entry: dict[str, Any]) -> IntradayDatasetStatus:
         market=str(entry.get("market") or ""),
         trade_date=str(entry.get("trade_date") or ""),
     )
-
-
-def _parse_iso(value: str | None) -> datetime | None:
-    """解析 ISO 时间；无时区按 UTC，损坏返回 None（不猜）。"""
-    if not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _number(value: Any) -> float:
@@ -408,7 +398,7 @@ class IntradayStoreReader:
         reference = now or _utcnow()
         out: list[DataFreshness] = []
         for entry in manifest.datasets:
-            as_of = _parse_iso(entry.as_of)
+            as_of = parse_iso_datetime(entry.as_of)
             lag = round((reference - as_of).total_seconds() / 60.0, 1) if as_of else -1.0
             out.append(DataFreshness(
                 dataset=entry.dataset, as_of=entry.as_of, lag_minutes=lag,

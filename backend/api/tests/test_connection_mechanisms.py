@@ -41,7 +41,6 @@ from platform_data.contracts.handoff_contracts import (  # noqa: E402
     ExecutionPostTradeHandoff,
     HandoffMetadata,
 )
-from services import gateway_client as gc  # noqa: E402
 from services import realtime_gateway as rg_mod  # noqa: E402
 from services.bloomberg.connection import BloombergConnectionManager  # noqa: E402
 from services.bloomberg.enrichment import MarketDataEnrichmentService  # noqa: E402

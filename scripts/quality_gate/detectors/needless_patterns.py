@@ -18,7 +18,7 @@ from ..ast_utils import (
     make_fingerprint,
     rel_posix,
 )
-from ..context import ScanContext
+from ..context import ScanContext, index_classes
 from ..models import Finding, RuleSet, Severity
 
 _EXEMPT_PARTS = config.OE_EXEMPT_DIR_PARTS
@@ -26,7 +26,7 @@ _EXEMPT_PARTS = config.OE_EXEMPT_DIR_PARTS
 
 def detect(ctx: ScanContext) -> list[Finding]:
     """全库索引类图后，对判定对象文件输出 Finding。"""
-    classes = _index_classes(ctx)
+    classes = index_classes(ctx)
     findings: list[Finding] = []
     for path in ctx.python_files:
         rel = rel_posix(path, ctx.root)
@@ -38,18 +38,6 @@ def detect(ctx: ScanContext) -> list[Finding]:
         for cls in iter_classes(tree):
             findings.extend(_check_class(rel, cls, classes))
     return findings
-
-
-def _index_classes(ctx: ScanContext) -> dict[str, list[ast.ClassDef]]:
-    """全库类名 → ClassDef 列表。"""
-    classes: dict[str, list[ast.ClassDef]] = {}
-    for path in ctx.all_python_files:
-        tree = ctx.tree(path)
-        if tree is None:
-            continue
-        for cls in iter_classes(tree):
-            classes.setdefault(cls.name, []).append(cls)
-    return classes
 
 
 def _check_class(rel: str, cls: ast.ClassDef,

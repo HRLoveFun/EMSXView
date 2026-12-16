@@ -21,13 +21,12 @@ from CostView.src.monitoring import (
     MetricCoverageService,
     TcaReportAggregator,
     fetch_latest_tca_date,
-    get_filter_options,
     resolve_time_range,
     validate_metrics,
 )
 from CostView.src.monitoring import report_measure as rm
 from CostView.src.monitoring.metric_coverage import COMPUTED_METRICS
-from data_access.storage.connection import AccessTier, ConnectionManager
+from data_access.storage.connection import ConnectionManager
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────
@@ -1094,7 +1093,6 @@ class TestExportHtmlZipClosure:
         import zipfile
 
         from CostView.api.routers import monitoring as monitoring_router
-        from fastapi.responses import Response  # noqa: F401  （类型提示用途）
 
         monkeypatch.setattr(
             monitoring_router.tempfile, "gettempdir", lambda: str(tmp_path),

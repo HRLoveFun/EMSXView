@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 
+from services.decision_log_service import finite_float
+
 from platform_data.contracts import (
     REWRITE_BROKER_CHANGED,
     REWRITE_EXTRA_ROUTE,
@@ -30,16 +32,6 @@ from platform_data.contracts import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _finite(value: Any) -> float | None:
-    if value is None:
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if number == number and abs(number) != float("inf") else None
 
 
 def route_payload(route: Any) -> dict:
@@ -54,7 +46,7 @@ def route_payload(route: Any) -> dict:
         "strategy_type": str(getattr(route, "strategyType", "") or ""),
         "status": str(getattr(route, "status", "") or ""),
         "filled_quantity": int(getattr(route, "filledQuantity", 0) or 0),
-        "limit_price": _finite(getattr(route, "limitPrice", None)),
+        "limit_price": finite_float(getattr(route, "limitPrice", None)),
     }
 
 
@@ -88,8 +80,8 @@ def _strategy_changed(item: dict, expected: dict) -> bool:
 
 
 def _limit_changed(item: dict, expected: dict) -> bool:
-    actual_limit = _finite(item.get("limit_price"))
-    expected_limit = _finite(expected.get("limit_price"))
+    actual_limit = finite_float(item.get("limit_price"))
+    expected_limit = finite_float(expected.get("limit_price"))
     return (
         expected_limit is not None
         and actual_limit is not None
@@ -142,9 +134,9 @@ async def quote_spread_bps(bloomberg: Any, symbol: str) -> float | None:
     if quote is None:
         return None
     if isinstance(quote, dict):
-        bid, ask = _finite(quote.get("bid")), _finite(quote.get("ask"))
+        bid, ask = finite_float(quote.get("bid")), finite_float(quote.get("ask"))
     else:
-        bid, ask = _finite(getattr(quote, "bid", None)), _finite(getattr(quote, "ask", None))
+        bid, ask = finite_float(getattr(quote, "bid", None)), finite_float(getattr(quote, "ask", None))
     if bid is None or ask is None or bid <= 0 or ask <= 0 or ask < bid:
         return None
     mid = (bid + ask) / 2.0

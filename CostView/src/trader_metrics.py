@@ -12,6 +12,12 @@ import math
 import statistics
 from typing import Any, Callable, NamedTuple, Optional
 
+from .monitoring.anomaly_query import (
+    ThresholdRules,
+    evaluate_metrics,
+    order_rule_values,
+)
+
 #: 完成率分桶（§3.4.1 completion_bucket 枚举）
 COMPLETION_BUCKETS: tuple[str, ...] = ("lt50", "50to80", "80to100", "eq100", "gt100")
 
@@ -975,3 +981,12 @@ def evaluate_hints(current: dict[str, Any], peer: dict[str, Any]) -> list[dict[s
     ]
     return [hint for hint in candidates if hint is not None]
 
+def anomaly_summary(
+    rows: list[dict[str, Any]],
+    thresholds: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """订单级异常摘要：阈值 + 订单级取值 -> 聚合（与 Report 同源）。"""
+    rules = ThresholdRules.from_payload(thresholds)
+    return compute_anomaly_summary(
+        rows, lambda row: evaluate_metrics(order_rule_values(row), rules),
+    )

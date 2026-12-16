@@ -25,10 +25,8 @@ os.environ.setdefault("JWT_SECRET", "testsecret")
 os.environ.setdefault("BYPASS_AUTH", "true")
 
 from config import settings  # noqa: E402
-from deps import get_bloomberg_service  # noqa: E402
 from platform_data.contracts import MARKET_STATE_SCHEMA_VERSION  # noqa: E402
 from routers import market_state  # noqa: E402
-from services import market_state_service as mss  # noqa: E402
 
 
 def _bloomberg() -> SimpleNamespace:

@@ -43,3 +43,17 @@ export function formatInt(v: number | null | undefined): string {
 export function getSideClass(side: string): string {
   return side === 'BUY' ? 'side-buy' : side === 'SELL' ? 'side-sell' : '';
 }
+
+export const CHART_TOOLTIP_STYLE = {
+  backgroundColor: 'var(--card)',
+  border: '1px solid var(--border)',
+  borderRadius: 8,
+  fontSize: 11,
+};
+
+/** Convert Recharts tooltip value to number (array values take first element). */
+export function chartNumericValue(value: unknown): number {
+  if (typeof value === 'number') return value;
+  if (Array.isArray(value)) return Number(value[0]);
+  return Number(value);
+}

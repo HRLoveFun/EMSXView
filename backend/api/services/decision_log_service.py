@@ -40,7 +40,7 @@ def shadow_run_enabled() -> bool:
     return os.getenv("EMSXVIEW_SHADOW_RUN_ENABLED", "").strip().lower() in {"1", "true", "yes"}
 
 
-def _float_or_none(value: Any) -> float | None:
+def finite_float(value: Any) -> float | None:
     if value is None:
         return None
     try:
@@ -73,8 +73,8 @@ def build_shadow_decision(
             ),
             strategy_params=dict(props.get("strategy_params") or {}),
             rationale=f"slice_index={props.get('slice_index')}",
-            quote_spread_bps=_float_or_none(props.get("quote_spread_bps")),
-            estimated_cost_bps=_float_or_none(props.get("estimated_cost_bps")),
+            quote_spread_bps=finite_float(props.get("quote_spread_bps")),
+            estimated_cost_bps=finite_float(props.get("estimated_cost_bps")),
         )
         for props in proposals
     )
@@ -99,7 +99,7 @@ def build_shadow_decision(
         intent=str(ctx.get("intent") or ""),
         intent_source=str(ctx.get("intent_source") or ""),
         source=str(ctx.get("source") or SOURCE_ENGINE),
-        quote_spread_bps=_float_or_none(ctx.get("quote_spread_bps")),
+        quote_spread_bps=finite_float(ctx.get("quote_spread_bps")),
         market_state=dict(ctx.get("market_state") or {}),
         constraint_violations=tuple(ctx.get("constraint_violations") or ()),
         actual_routes=tuple(ctx.get("actual_routes") or ()),

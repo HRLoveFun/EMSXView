@@ -12,7 +12,6 @@
 # FastAPI Framework
 fastapi==0.109.0
 uvicorn[standard]==0.27.0
-python-multipart==0.0.6
 
 # Bloomberg API
 # 注意：blpapi 不在公共 PyPI，直接安装会报 "No matching distribution found"，
@@ -34,22 +33,16 @@ python-dotenv==1.0.0
 
 # Data Validation
 pydantic==2.5.3
-pydantic-settings==2.1.0
 
 # Async Support
-asyncio-mqtt==0.16.1
 websockets==12.0
 # 013 网关客户端运行时依赖（原在 dev 段；客户端接线后为运行必需）
 httpx==0.26.0
 
 # Logging & Monitoring
-structlog==24.1.0
-prometheus-client==0.19.0
 
 # Utilities
 python-dateutil==2.8.2
-pytz==2024.1
-orjson==3.9.10
 
 # Persistence (Sprint 1)
 # 2.0.39 起 aiosqlite 文件库默认池为 AsyncAdaptedQueuePool；2.0.37 返回 NullPool，
@@ -59,7 +52,6 @@ sqlalchemy==2.0.39
 # 057 A11：SQLAlchemy async 桥的必需运行时依赖，显式声明避免传递安装缺失
 greenlet>=3.0.0
 asyncpg==0.30.0
-alembic==1.14.1
 psycopg[binary]==3.2.3
 # 057 DL-16：算法白名单读取（Algo Checklist xlsx 样板格式）
 openpyxl>=3.1

@@ -6,7 +6,6 @@ BATCH_ROUTE 审计永远 PENDING、只读 GET 端点刷审计噪音。
 
 from __future__ import annotations
 
-import asyncio
 import os
 import sys
 import threading
@@ -68,7 +67,6 @@ def batch_env(monkeypatch):
     deps_mod = importlib.reload(deps)
     from routers import orders_crud
     orders_crud_mod = importlib.reload(orders_crud)
-    from schemas import ApiResponse  # noqa: F401
 
     bloomberg = MagicMock()
     bloomberg._orders = {"5019350": _parent("5019350", "HLMA LN Equity")}

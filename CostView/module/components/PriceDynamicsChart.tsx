@@ -9,6 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { CHART_TOOLTIP_STYLE, chartNumericValue } from '@shared/lib/format-utils';
 import type { TcaRouteSummary } from '../types';
 
 interface PriceDynamicsChartProps {
@@ -96,18 +97,9 @@ export function PriceDynamicsChart({ orderId, routes }: PriceDynamicsChartProps)
             width={65}
           />
           <Tooltip
-            contentStyle={{
-              backgroundColor: 'var(--card)',
-              border: '1px solid var(--border)',
-              borderRadius: 8,
-              fontSize: 11,
-            }}
+            contentStyle={CHART_TOOLTIP_STYLE}
             formatter={(value, name) => {
-              const numericValue = typeof value === 'number'
-                ? value
-                : Array.isArray(value)
-                  ? Number(value[0])
-                  : Number(value);
+              const numericValue = chartNumericValue(value);
               if (!Number.isFinite(numericValue)) return ['—', String(name)];
               if (name === 'Tracking Error') return [`${numericValue.toFixed(1)} bps`, String(name)];
               return [numericValue.toFixed(4), String(name)];

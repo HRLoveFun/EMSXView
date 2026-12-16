@@ -18,7 +18,6 @@ from datetime import datetime
 from typing import Optional, Dict, Any
 
 import blpapi
-from blpapi import Session
 
 from schemas import Order, Route
 

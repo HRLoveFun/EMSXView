@@ -12,14 +12,14 @@ from scripts.quality_gate.ast_utils import (
     cyclomatic_complexity,
     func_line_count,
     iter_functions,
-    make_fingerprint,
     nesting_depth,
     rel_posix,
 )
 from scripts.quality_gate.context import ScanContext
-from scripts.quality_gate.models import Finding, RuleSet, Severity
+from scripts.quality_gate.models import Finding, Severity
 
 from .. import config
+from ..names import make_finding
 
 _LOOP_TYPES = (ast.For, ast.AsyncFor, ast.While)
 _GROW_METHODS = {"append", "add", "update", "setdefault", "extend", "insert"}
@@ -62,7 +62,7 @@ def _loop_io(tree: ast.Module, rel: str) -> list[Finding]:
         if not names:
             continue
         severity = Severity.HIGH if depth > config.MAX_LOOP_NESTING else Severity.MEDIUM
-        findings.append(_mk(
+        findings.append(make_finding(
             "PF-01", rel, loop.lineno, "<loop>", f"loop-io@{loop.lineno}",
             f"循环内 IO/查询（N+1 风险，嵌套层 {depth}）：{', '.join(sorted(names))}",
             "批量化为单次查询/单次请求（SQL `IN (...)`、executemany、批量 API）；"
@@ -127,7 +127,7 @@ def _nested_loops(tree: ast.Module, rel: str) -> list[Finding]:
         if depth > config.MAX_LOOP_NESTING:
             # 2 层极常见（小集合遍历），判 low；≥3 层复杂度陡增，判 medium
             severity = Severity.LOW if depth == 2 else Severity.MEDIUM
-            findings.append(_mk(
+            findings.append(make_finding(
                 "PF-02", rel, loop.lineno, "<loop>", f"nested-loop@{loop.lineno}",
                 f"嵌套循环 O(n²) 风险：循环嵌套 {depth} 层",
                 "用 Set/Dict 建索引把内层查找降为 O(1)，或用 numpy/pandas 向量化；"
@@ -135,7 +135,7 @@ def _nested_loops(tree: ast.Module, rel: str) -> list[Finding]:
                 severity, 1.0 if severity is Severity.MEDIUM else 0.5))
         scan = _linear_scan_in(loop)
         if scan:
-            findings.append(_mk(
+            findings.append(make_finding(
                 "PF-02", rel, loop.lineno, "<loop>", f"linear-scan@{loop.lineno}",
                 f"循环内线性扫描：`{scan}` 每轮遍历一次序列",
                 "循环外预建 `set`/`dict` 索引后做 O(1) 判定，避免 list.index/count 的 O(n) 扫描",
@@ -243,14 +243,14 @@ def _judge_select(lineno: int, sql: str, assembled: bool, rel: str) -> Finding |
     unbounded = not config.RE_HAS_WHERE.search(sql)
     bounded = bool(table) and bool(config.RE_BOUNDED_TABLE_NAME.search(table))
     if unbounded and not bounded and not assembled:
-        return _mk("PF-03", rel, lineno, table or "<sql>", f"select-star@{lineno}",
+        return make_finding("PF-03", rel, lineno, table or "<sql>", f"select-star@{lineno}",
                    f"全量加载：`SELECT *` 无 WHERE / LIMIT 约束（表 `{table or '?'}`），结果集大小不可控",
                    "只 SELECT 需要的列并显式 `LIMIT` / 分页（keyset 分页优先）；"
                    "用 `EXPLAIN QUERY PLAN` 确认索引命中（大表全扫是主要耗时来源）",
                    Severity.MEDIUM, 1.0)
     reason = "SQL 由 f-string 拼装，LIMIT/WHERE 可能由调用方补足，需人工确认" if assembled \
         else ("注册表/标签类小表，行数有界" if bounded else "结果集受 WHERE 约束")
-    return _mk("PF-03", rel, lineno, table or "<sql>", f"select-star@{lineno}",
+    return make_finding("PF-03", rel, lineno, table or "<sql>", f"select-star@{lineno}",
                f"列未裁剪：`SELECT *`（表 `{table or '?'}`；{reason}）",
                "显式列出真正需要的列，让覆盖索引可生效；确认列确实可裁剪后豁免",
                Severity.LOW, 0.5)
@@ -276,7 +276,7 @@ def _non_sargable(tree: ast.Module, rel: str) -> list[Finding]:
         if match is None or config.RE_LAZY_DDL.search(sql):
             continue
         table = _first_table(sql)
-        findings.append(_mk(
+        findings.append(make_finding(
             "PF-09", rel, lineno, table or "<sql>", f"non-sargable@{lineno}",
             f"索引失效：WHERE 中对列使用函数 `{match.group(1)}()`（表 `{table or '?'}`），"
             "该条件无法走列索引",
@@ -292,14 +292,14 @@ def _judge_full_call(call: ast.Call, rel: str) -> list[Finding]:
     """全量读取调用与 pandas 无上限读取。"""
     _, last = _callee_chain(call)
     if last in config.FULL_READ_CALL_NAMES:
-        return [_mk(
+        return [make_finding(
             "PF-03", rel, call.lineno, last, f"full-read@{call.lineno}",
             f"全量读取：`{last}()` 一次性载入全部结果（内存风险）",
             "按需分页（LIMIT/OFFSET 或游标逐行）；确为小表则 --suppress 注明",
             Severity.LOW, 0.5)]
     if last in {"read_csv", "read_parquet", "read_sql", "read_sql_query"} \
             and not _has_any_kwarg(call, {"nrows", "chunksize", "iterator"}):
-        return [_mk(
+        return [make_finding(
             "PF-03", rel, call.lineno, last, f"pandas-full@{call.lineno}",
             f"全量加载：`{last}()` 未指定 nrows/chunksize，整表进内存",
             "加 `chunksize=` 分块处理，或先下推过滤条件到 SQL 层减少数据量",
@@ -322,7 +322,7 @@ def _unbounded_containers(tree: ast.Module, text: str, rel: str) -> list[Finding
             continue                                  # 注册表类：条目数有界
         if not _grows_in_function(tree, name) or config.evict_pattern(name).search(text):
             continue
-        findings.append(_mk(
+        findings.append(make_finding(
             "PF-04", rel, node.lineno, name, name,
             f"累积容器无淘汰证据：`{name}` 在函数中增长，模块内未见 pop/clear/上限判定",
             "确认是否长生命周期（进程级缓存/长连接会话）：加 maxsize + LRU/FIFO 淘汰，"
@@ -396,7 +396,7 @@ def _loop_str_concat(tree: ast.Module, rel: str) -> list[Finding]:
         str_names = _str_assigned_names(func)
         for loop, _ in _iter_loops(func):
             if _has_str_concat(loop, str_names):
-                findings.append(_mk(
+                findings.append(make_finding(
                     "PF-05", rel, loop.lineno, "<loop>", f"str-concat@{loop.lineno}",
                     "循环内字符串拼接 `+=`：每轮重新分配整串（O(n²) 内存拷贝）",
                     "改为累积 `list` 后 `''.join(parts)`；大文本改用 io.StringIO",
@@ -437,7 +437,7 @@ def _hotspots(tree: ast.Module, text: str, rel: str) -> list[tuple[float, Findin
         if score < config.HOTSPOT_MIN_SCORE:
             continue
         loops = sum(1 for _ in _iter_loops(func))
-        out.append((score, _mk(
+        out.append((score, make_finding(
             "PF-06", rel, func.lineno, func.name, func.name,
             f"热点候选：`{func.name}` 行数 {func_line_count(func)} / 嵌套 "
             f"{nesting_depth(func.body)} / CC {cyclomatic_complexity(func)} / 循环 {loops}"
@@ -447,7 +447,7 @@ def _hotspots(tree: ast.Module, text: str, rel: str) -> list[tuple[float, Findin
             Severity.LOW, 0.5)))
     line_count = len(text.splitlines())
     if line_count > config.MAX_FILE_LINES:
-        out.append((float(line_count), _mk(
+        out.append((float(line_count), make_finding(
             "PF-06", rel, 1, "<file>", "file-hot",
             f"超长文件：{line_count} 行 > {config.MAX_FILE_LINES} 行（维护与冷启动成本高）",
             "按职责拆分为子模块；若同时是热点，优先对象（改一处编译/加载成本都更低）",
@@ -475,20 +475,3 @@ def _iter_loops(node: ast.AST, depth: int = 0):
             yield from _iter_loops(child, depth + 1)
         else:
             yield from _iter_loops(child, depth)
-
-
-def _mk(rule_id: str, rel: str, line: int, symbol: str, key: str, message: str,
-        fix_hint: str, severity: Severity, effort: float) -> Finding:
-    """构造 PF Finding（key 为指纹稳定段）。"""
-    return Finding(
-        rule_id=rule_id,
-        ruleset=RuleSet.OE,
-        severity=severity,
-        file=rel,
-        line=line,
-        symbol=symbol,
-        message=message,
-        fix_hint=fix_hint,
-        fingerprint=make_fingerprint(rule_id, rel, key),
-        est_effort_h=effort,
-    )

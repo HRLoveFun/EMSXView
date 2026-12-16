@@ -11,7 +11,6 @@ import os
 import sys
 from pathlib import Path
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -32,7 +31,6 @@ def test_facade_exposes_status_attrs():
 
 def test_orders_status_endpoint_returns_200(monkeypatch):
     """端点级：status 端点在 mock 适配器下返回 200 与真实计数字段。"""
-    import threading
     from unittest.mock import MagicMock
 
     monkeypatch.setenv("BYPASS_AUTH", "true")

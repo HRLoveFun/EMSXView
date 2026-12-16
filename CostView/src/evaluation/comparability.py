@@ -75,7 +75,7 @@ def dimension_label(route: Any, dimension: str, env: Optional[Any] = None) -> st
     return UNKNOWN_LABEL
 
 
-def _env_of(route: Any, env_by_route: Optional[Mapping[StrataKey, Any]]) -> Optional[Any]:
+def env_of_route(route: Any, env_by_route: Optional[Mapping[StrataKey, Any]]) -> Optional[Any]:
     if not env_by_route:
         return None
     return env_by_route.get(env_route_key(
@@ -96,7 +96,7 @@ def strata_key_of(
     dims = tuple(dimensions)
 
     def _key(route: Any) -> StrataKey:
-        env = _env_of(route, env_by_route)
+        env = env_of_route(route, env_by_route)
         return tuple(dimension_label(route, dim, env) for dim in dims)
 
     return _key
@@ -153,7 +153,7 @@ def describe_strata(
     labeled: dict[str, list[dict[str, str]]] = {}
     for name, routes in groups.items():
         labeled[name] = [
-            {dim: dimension_label(route, dim, _env_of(route, env_by_route)) for dim in dims}
+            {dim: dimension_label(route, dim, env_of_route(route, env_by_route)) for dim in dims}
             for route in routes
         ]
 

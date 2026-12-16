@@ -11,3 +11,14 @@ interface RowKeySource {
  */
 export const traderRowKey = (row: RowKeySource): string =>
   `${row.order_id}|${row.order_as_of_date}`;
+
+export const TRADER_FLAG_LABELS: Record<string, string> = {
+  overfill: '超成交',
+  amount_qty_mismatch: '委托股数矛盾',
+  cost_missing: '成本缺失',
+  par_suspect: '参与率失真',
+  single_fill: '单笔成交',
+  liquidity_unknown: '流动性未识别',
+  latency_anomaly: '延迟异常',
+  scheduled_close: '收盘竞价',
+};
