@@ -164,6 +164,24 @@ def test_bars_merge_both_files_and_filter_trade_date(tmp_path):
     assert all(row["order_as_of_date"] == TRADE_DATE for row in next_day)
 
 
+def test_bars_prefer_j3_over_j2_at_same_timestamp_only(tmp_path):
+    d = _make_file(tmp_path, TRADE_DATE)
+    # J2 覆盖更早时段；同一时间戳 J2 与 J3 共存时保留 J3，但不得删除 J3 未覆盖的 J2 行。
+    _insert_bar(d, "AAPL US Equity", TRADE_DATE, "09:30:00",
+                "2026-12-10T01:00:00+00:00", source="intraday-j2")
+    _insert_bar(d, "AAPL US Equity", TRADE_DATE, "09:30:10",
+                "2026-12-10T01:00:00+00:00", source="intraday-bar-request-v1")
+    _insert_bar(d, "AAPL US Equity", TRADE_DATE, "09:30:10",
+                "2026-12-10T02:00:00+00:00", source="intraday-j2")
+    rows = IntradayStoreReader(TRADE_DATE, data_dir=tmp_path).read_bars_window(
+        "AAPL US Equity", "09:30:00", "09:31:00",
+    )
+    assert [(row["source"], row["mkt_timestamp"]) for row in rows] == [
+        ("intraday-j2", "09:30:00"),
+        ("intraday-bar-request-v1", "09:30:10"),
+    ]
+
+
 def test_fills_deduped_across_files(tmp_path):
     _seed(tmp_path)
     rows = IntradayStoreReader(TRADE_DATE, data_dir=tmp_path).read_intraday_fills()

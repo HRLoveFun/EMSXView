@@ -20,7 +20,7 @@ from data_access.storage.connection import (
     ConnectionManager,
     resolve_access_tier,
 )
-from data_access.storage.intraday_store_reader import IntradayStoreReader
+from data_access.storage.intraday_store_reader import J3_BAR_SOURCES, IntradayStoreReader
 from data_access.storage.market_store import MarketStoreReader
 from data_access.storage.repositories import (
     SqliteFillReadRepository,
@@ -34,6 +34,7 @@ __all__ = [
     "resolve_access_tier",
     "MarketStoreReader",
     "IntradayStoreReader",
+    "J3_BAR_SOURCES",
     "SqliteFillReadRepository",
     "SqliteRawFillReadRepository",
 ]

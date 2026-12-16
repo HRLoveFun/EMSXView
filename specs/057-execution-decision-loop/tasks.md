@@ -51,7 +51,7 @@
 | DL-12 | 路由到达价与延迟拆分（本侧自给 + 上游请求） | 1c | 低 | 1 | 无 | 已完成 | 063 |
 | DL-13 | 预期成本与 timing risk 模型 | 1c | 低 | 1.5 | DL-04、DL-10、DL-12 | 已完成 | 068 |
 | DL-14 | 盘前单与 handoff v2 | 1c | 低 | 1 | DL-01、DL-10、DL-11、DL-13 | 已完成 | 069 |
-| DL-15 | 盘中市场状态 | 1d | 中低 | 1.5 | DL-10 | 已完成（079 后端契约/订阅扩字段/快照服务/REST+WS + 080 MonitorBoard 阈值下发与前端消费；2026-12-15 订单 `adv5d` 改取日度 `bdib_daily_summary.adv_5d`、`pctChange` 补充实时回落，修复 Qty/ADV 与 %Chg 告警不触发） | 079/080 |
+| DL-15 | 盘中市场状态 | 1d | 中低 | 1.5 | DL-10 | 已完成（079 后端契约/订阅扩字段/快照服务/REST+WS + 080 MonitorBoard 阈值下发与前端消费；2026-12-15 订单 `adv5d` 改取日度 `bdib_daily_summary.adv_5d`、`pctChange` 补充实时回落，修复 Qty/ADV 与 %Chg 告警不触发；2026-12-16 MonitorBoard 新增 `%Chg > 4.5% (Sell)` 与 `%Chg < −4.5% (Buy)` 两个默认启用条件，服务端阈值升 `monitor-thresholds-v2`，并修复首次挂载即写 localStorage 导致服务端阈值未拉取） | 079/080 |
 | DL-29 | MarketView 固定筛选池汇集与检查（量价/难度/成本同屏） | 1e | 低 | 1.5 | DL-13、DL-14、DL-15 | 已完成（097：`pool-board` 端点 + `PoolBoardPanel`）；**前端池板于 2026-10-28 退役，取数层与额外订阅机制由 DL-32 复用** | 097 |
 | DL-30 | ExecutionView 执行区间量价视图（区间曲线 + 对照） | 1e | 中低 | 1.5 | DL-12、DL-13、DL-15 | 已完成（098）；**2026-10-28 移出节点一**，按执行侧需要另排 | 098 |
 | DL-31 | 指数成分股池与订阅范围（池 → 订阅） | 1e | 低 | 1.5 | DL-03、DL-15、DL-29 | 已完成（100 + 218 + 2026-12-02：管道 `index_constituent.db` 7 池 2125 只；MarketView 表优先/缺表回落；会话窗口 + 850 配额按市场分配 + 收盘退订；`pytest MarketView/tests -q` → 103 passed） | 100/218/2026-12-02 |
@@ -114,6 +114,8 @@
 > **Speed 面板口径与路由范围（2026-12-15，报告 §15）**：`Ivl Vol` 起点优先对齐路由开始时间（已有 `since_route_start` 锚点也升级为 `since_route_start_bar`，bar 不可用才保留样本基线）；Speed 面板默认改为全部活跃且 `filled > 0` 路由（不再限 VWAP 族，`family` 可选过滤），行情采样覆盖所有活跃 ticker；面板列移除 `Plan` / `Speed×` / `Ahead pp`，`Speed` 改为 `Δfilled ÷ Qty ÷ observed_min × 100`（%/min），`Remaining` 改为距交易所收市时刻（`market_close_at`，含半日市）的倒计时。后端 `test_route_speed.py` + `test_route_speed_bar_baseline.py` 93 passed；前端 `route-speed` 相关 vitest 10 passed。
 >
 > **Speed 面板默认折叠与 Dev 列（2026-12-15）**：exchange 分组默认全部折叠（点击组头展开/收起），组间固定按 exchange 字母顺序（不再按严重度重排）；新增 `Dev` 列放在 `Dev bps` 左侧，`vwap_dev = (Avg Px − Ivl VWAP) × sign × Filled`、`vwap_dev_bps = (Avg Px − Ivl VWAP) × sign ÷ Ivl VWAP × 1e4`，sign：BUY=-1、SELL=+1（正=有利、负=不利）；`VWAP_DEVIATION` 仅按不利幅度 `-Dev bps` 告警。
+>
+> **bars_10s_t0 多来源去重口径（2026-12-16）**：`read_bars_window` 按 `(equ_ticker, order_as_of_date, mkt_timestamp)` 去重，仅在同一时间戳多来源时 J3 优先于 J2，不再删除 J3 未覆盖时段的 J2 行；混合来源仍由 `route_speed_bars` 的单一 J3 source 校验拒绝（fail-closed），避免局部 J3 覆盖被误判为完整覆盖。
 
 ## 审计整改（2026-10-25 全项目审计）
 

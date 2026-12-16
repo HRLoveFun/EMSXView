@@ -17,12 +17,14 @@ export interface BoolConditionConfig {
 }
 
 export interface MonitorConditions {
-  dollarValueLow:  ConditionConfig;
-  dollarValueHigh: ConditionConfig;
-  pctChangeBuy:    ConditionConfig;
-  pctChangeSell:   ConditionConfig;
-  qtyAdvRatio:     ConditionConfig;
+  dollarValueHigh:  ConditionConfig;
+  qtyAdvRatio:      ConditionConfig;
   oddLot:          BoolConditionConfig;  // Odd lot orders (quantity < 100)
+  pctChangeBuy:     ConditionConfig;
+  pctChangeSell:    ConditionConfig;
+  pctChangeSellUp:  ConditionConfig;  // %Chg > t% (Sell)
+  pctChangeBuyDown: ConditionConfig;  // %Chg < -t% (Buy)
+  dollarValueLow:   ConditionConfig;
   /**
    * Lazy order surfacing (evaluated in MonitorBoard with LazyContext — not part
    * of CONDITION_DEFS because it needs runtime context). When enabled, lazy
@@ -37,12 +39,14 @@ export type ConditionId = keyof MonitorConditions;
 // ─── Defaults ────────────────────────────────────────────────────────────────
 
 export const DEFAULT_CONDITIONS: MonitorConditions = {
-  dollarValueLow:  { enabled: true, threshold: 10_000 },
-  dollarValueHigh: { enabled: true, threshold: 49_000_000 },
-  pctChangeBuy:    { enabled: true, threshold: 4.5 },
-  pctChangeSell:   { enabled: true, threshold: 4.5 },
-  qtyAdvRatio:     { enabled: true, threshold: 5 },
+  dollarValueHigh:  { enabled: true, threshold: 49_000_000 },
+  qtyAdvRatio:      { enabled: true, threshold: 5 },
   oddLot:          { enabled: true, value: true },  // Default: show odd lot orders
+  pctChangeBuy:     { enabled: true, threshold: 4.5 },
+  pctChangeSell:    { enabled: true, threshold: 4.5 },
+  pctChangeSellUp:  { enabled: true, threshold: 4.5 },
+  pctChangeBuyDown: { enabled: true, threshold: 4.5 },
+  dollarValueLow:   { enabled: true, threshold: 10_000 },
   lazy:            { enabled: true, value: true },  // Default: show lazy orders
 };
 
@@ -78,13 +82,15 @@ export function applyServerThresholds(
     return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
   };
   return {
-    dollarValueLow:  { ...conditions.dollarValueLow,  threshold: num('dollarValueLow',  conditions.dollarValueLow.threshold) },
-    dollarValueHigh: { ...conditions.dollarValueHigh, threshold: num('dollarValueHigh', conditions.dollarValueHigh.threshold) },
-    pctChangeBuy:    { ...conditions.pctChangeBuy,    threshold: num('pctChangeBuy',    conditions.pctChangeBuy.threshold) },
-    pctChangeSell:   { ...conditions.pctChangeSell,   threshold: num('pctChangeSell',   conditions.pctChangeSell.threshold) },
-    qtyAdvRatio:     { ...conditions.qtyAdvRatio,     threshold: num('qtyAdvRatio',     conditions.qtyAdvRatio.threshold) },
-    oddLot:          { ...conditions.oddLot },
-    lazy:            { ...conditions.lazy },
+    dollarValueHigh:  { ...conditions.dollarValueHigh,  threshold: num('dollarValueHigh',  conditions.dollarValueHigh.threshold) },
+    qtyAdvRatio:      { ...conditions.qtyAdvRatio,      threshold: num('qtyAdvRatio',      conditions.qtyAdvRatio.threshold) },
+    oddLot:           { ...conditions.oddLot },
+    pctChangeBuy:     { ...conditions.pctChangeBuy,     threshold: num('pctChangeBuy',     conditions.pctChangeBuy.threshold) },
+    pctChangeSell:    { ...conditions.pctChangeSell,    threshold: num('pctChangeSell',    conditions.pctChangeSell.threshold) },
+    pctChangeSellUp:  { ...conditions.pctChangeSellUp,  threshold: num('pctChangeSellUp',  conditions.pctChangeSellUp.threshold) },
+    pctChangeBuyDown: { ...conditions.pctChangeBuyDown, threshold: num('pctChangeBuyDown', conditions.pctChangeBuyDown.threshold) },
+    dollarValueLow:   { ...conditions.dollarValueLow,   threshold: num('dollarValueLow',   conditions.dollarValueLow.threshold) },
+    lazy:             { ...conditions.lazy },
   };
 }
 
@@ -94,13 +100,15 @@ export function loadConditions(): MonitorConditions {
     if (raw) {
       const p = JSON.parse(raw) as Partial<MonitorConditions>;
       return {
-        dollarValueLow:  { ...DEFAULT_CONDITIONS.dollarValueLow,  ...p.dollarValueLow },
-        dollarValueHigh: { ...DEFAULT_CONDITIONS.dollarValueHigh, ...p.dollarValueHigh },
-        pctChangeBuy:    { ...DEFAULT_CONDITIONS.pctChangeBuy,    ...p.pctChangeBuy },
-        pctChangeSell:   { ...DEFAULT_CONDITIONS.pctChangeSell,   ...p.pctChangeSell },
-        qtyAdvRatio:     { ...DEFAULT_CONDITIONS.qtyAdvRatio,     ...p.qtyAdvRatio },
-        oddLot:          { ...DEFAULT_CONDITIONS.oddLot,          ...p.oddLot },
-        lazy:            { ...DEFAULT_CONDITIONS.lazy,            ...p.lazy },
+        dollarValueHigh:  { ...DEFAULT_CONDITIONS.dollarValueHigh,  ...p.dollarValueHigh },
+        qtyAdvRatio:      { ...DEFAULT_CONDITIONS.qtyAdvRatio,      ...p.qtyAdvRatio },
+        oddLot:           { ...DEFAULT_CONDITIONS.oddLot,           ...p.oddLot },
+        pctChangeBuy:     { ...DEFAULT_CONDITIONS.pctChangeBuy,     ...p.pctChangeBuy },
+        pctChangeSell:    { ...DEFAULT_CONDITIONS.pctChangeSell,    ...p.pctChangeSell },
+        pctChangeSellUp:  { ...DEFAULT_CONDITIONS.pctChangeSellUp,  ...p.pctChangeSellUp },
+        pctChangeBuyDown: { ...DEFAULT_CONDITIONS.pctChangeBuyDown, ...p.pctChangeBuyDown },
+        dollarValueLow:   { ...DEFAULT_CONDITIONS.dollarValueLow,   ...p.dollarValueLow },
+        lazy:             { ...DEFAULT_CONDITIONS.lazy,             ...p.lazy },
       };
     }
   } catch { /* corrupted — use defaults */ }
@@ -139,15 +147,6 @@ interface ConditionDef {
 
 export const CONDITION_DEFS: ConditionDef[] = [
   {
-    id: 'dollarValueLow',
-    label: '$Value <',
-    unit: '',
-    groupLabel: t => `$Value < ${fmtThreshold(t)}`,
-    color: 'text-amber-700',
-    bgColor: 'bg-amber-100',
-    test: (o, t) => { const dv = o.dollarValueUsd; return dv != null && dv < t; },
-  },
-  {
     id: 'dollarValueHigh',
     label: '$Value >',
     unit: '',
@@ -155,24 +154,6 @@ export const CONDITION_DEFS: ConditionDef[] = [
     color: 'text-red-700',
     bgColor: 'bg-red-100',
     test: (o, t) => { const dv = o.dollarValueUsd; return dv != null && dv > t; },
-  },
-  {
-    id: 'pctChangeBuy',
-    label: '%Chg >',
-    unit: '% (Buy)',
-    groupLabel: t => `%Chg > ${t}% (Buy)`,
-    color: 'text-rose-700',
-    bgColor: 'bg-rose-100',
-    test: (o, t) => o.pctChange != null && o.side === 'BUY' && o.pctChange > t,
-  },
-  {
-    id: 'pctChangeSell',
-    label: '%Chg < \u2212',
-    unit: '% (Sell)',
-    groupLabel: t => `%Chg < \u2212${t}% (Sell)`,
-    color: 'text-rose-700',
-    bgColor: 'bg-rose-100',
-    test: (o, t) => o.pctChange != null && o.side === 'SELL' && o.pctChange < -t,
   },
   {
     id: 'qtyAdvRatio',
@@ -198,6 +179,51 @@ export const CONDITION_DEFS: ConditionDef[] = [
     },
     isBool: true,
     boolValue: true,
+  },
+  {
+    id: 'pctChangeBuy',
+    label: '%Chg >',
+    unit: '% (Buy)',
+    groupLabel: t => `%Chg > ${t}% (Buy)`,
+    color: 'text-rose-700',
+    bgColor: 'bg-rose-100',
+    test: (o, t) => o.pctChange != null && o.side === 'BUY' && o.pctChange > t,
+  },
+  {
+    id: 'pctChangeSell',
+    label: '%Chg < \u2212',
+    unit: '% (Sell)',
+    groupLabel: t => `%Chg < \u2212${t}% (Sell)`,
+    color: 'text-rose-700',
+    bgColor: 'bg-rose-100',
+    test: (o, t) => o.pctChange != null && o.side === 'SELL' && o.pctChange < -t,
+  },
+  {
+    id: 'pctChangeSellUp',
+    label: '%Chg >',
+    unit: '% (Sell)',
+    groupLabel: t => `%Chg > ${t}% (Sell)`,
+    color: 'text-emerald-700',
+    bgColor: 'bg-emerald-100',
+    test: (o, t) => o.pctChange != null && o.side === 'SELL' && o.pctChange > t,
+  },
+  {
+    id: 'pctChangeBuyDown',
+    label: '%Chg < \u2212',
+    unit: '% (Buy)',
+    groupLabel: t => `%Chg < \u2212${t}% (Buy)`,
+    color: 'text-emerald-700',
+    bgColor: 'bg-emerald-100',
+    test: (o, t) => o.pctChange != null && o.side === 'BUY' && o.pctChange < -t,
+  },
+  {
+    id: 'dollarValueLow',
+    label: '$Value <',
+    unit: '',
+    groupLabel: t => `$Value < ${fmtThreshold(t)}`,
+    color: 'text-amber-700',
+    bgColor: 'bg-amber-100',
+    test: (o, t) => { const dv = o.dollarValueUsd; return dv != null && dv < t; },
   },
 ];
 
@@ -237,7 +263,12 @@ export function getOrderFlags(order: Order, conditions: MonitorConditions): Moni
     } else {
       if (!def.test(order, (cfg as ConditionConfig).threshold)) continue;
       let label: string;
-      if (def.id === 'pctChangeBuy' || def.id === 'pctChangeSell') {
+      if (
+        def.id === 'pctChangeBuy'
+        || def.id === 'pctChangeSell'
+        || def.id === 'pctChangeSellUp'
+        || def.id === 'pctChangeBuyDown'
+      ) {
         label = `%Chg ${order.pctChange!.toFixed(2)}%`;
       } else if (def.id === 'qtyAdvRatio') {
         const ratio = (order.quantity / order.adv5d!) * 100;

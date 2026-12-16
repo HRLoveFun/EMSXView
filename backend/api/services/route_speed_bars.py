@@ -21,12 +21,10 @@ import math
 from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
-from data_access import IntradayStoreReader
+from data_access import IntradayStoreReader, J3_BAR_SOURCES
 from data_access.common.exchange_tz import get_exchange_timezone
 from services import route_speed_calc as calc
 
-#: 与 bars_10s_t0 的 source 对齐；多 source 时不合并（241 §6）
-J3_BAR_SOURCES = frozenset({"intraday-bar-request-v1", "intraday-j3"})
 DEFAULT_BAR_MAX_AGE_SECONDS = 300.0
 
 

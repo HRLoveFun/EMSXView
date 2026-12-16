@@ -34,6 +34,9 @@ from platform_data.contracts import (
     IntradayManifest,
 )
 
+#: J3 实时 bar 来源（单一来源；route_speed_bars 复用同一集合）。
+J3_BAR_SOURCES = frozenset({"intraday-bar-request-v1", "intraday-j3"})
+
 #: 各表用于按交易日期过滤的列；没有日期列的表只能整体读取后按键去重。
 _DATE_COLUMNS: dict[str, str] = {
     "intraday_fills": "order_as_of_date",
@@ -350,11 +353,11 @@ class IntradayStoreReader:
                 _text(row.get("equ_ticker")),
                 _text(row.get("order_as_of_date")),
                 _text(row.get("mkt_timestamp")),
-                _text(row.get("source")),
             ),
             prefer=lambda row: (
-                # final 优先于 legacy NULL / forming；同状态取更晚的落盘时刻。
+                # final 优先于 legacy NULL / forming；同时间戳多来源时 J3 实时优先于 J2 全市场。
                 1 if row.get("bar_state") == BAR_STATE_FINAL else 0,
+                1 if _text(row.get("source")) in J3_BAR_SOURCES else 0,
                 _text(row.get("as_of")),
                 _text(row.get("watermark")),
             ),
