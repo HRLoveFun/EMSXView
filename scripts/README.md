@@ -25,6 +25,7 @@ scripts/
 │   ├── export-localstorage-cache.js  Browser storage cache export
 │   ├── self_check.py           本地增量自检统一入口（按改动范围选测；全量以 CI 为准）
 │   ├── metrics.py              轻量流程指标 JSONL（logs/process_metrics.jsonl）
+│   ├── loop_guard.py           PreToolUse 收敛护栏：拒绝同一 Bash 命令 180s 内第 3 次重复
 │   ├── tests/                  上述工具自测（接入 CI 门禁工具自测）
 │   └── wt-*.ps1                Git worktree 多任务并行工具集（ADR-0700；wt-gc 负责残留自动清理）
 │
@@ -58,3 +59,40 @@ scripts/
 | 模块边界审计（CI 同款）            | `python audit_cross_imports.py`              |
 | 影子周报（DL-22）                 | `python qa/shadow_weekly_report.py`          |
 | 信号/规则回检（DL-26，默认月度）   | `python qa/signal_lift_report.py [--week\|--month YYYYMM]` |
+
+### 收敛护栏 `loop_guard.py` 注册（用户级 hook）
+
+`scripts/devtools/loop_guard.py` 通过 stdin 接收 Claude Code hook 事件，按会话+cwd 统计同一 Bash 命令；同一命令 180s 内第 3 次起返回 `permissionDecision: deny`。在 `~/.claude/settings.json` 注册（使用仓库绝对路径，任意 cwd 均可触发）：
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"<repo绝对路径>/scripts/devtools/loop_guard.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"<repo绝对路径>/scripts/devtools/loop_guard.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+说明：`Edit`/`Write` 成功后的 PostToolUse 会重置该会话计数（失败的编辑走 PostToolUseFailure，不重置）；异常与状态损坏一律 fail-open。状态文件默认 `~/.claude/hooks/.loop_guard_state.json`（可用 `LOOP_GUARD_STATE_FILE` 覆盖）。
