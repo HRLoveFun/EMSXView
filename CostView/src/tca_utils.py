@@ -88,6 +88,7 @@ def filters_to_dict(filters: TcaFilters) -> dict:
         "end_date": filters.end_date,
         "broker": filters.broker,
         "symbol": filters.symbol,
+        "exchange": filters.exchange,
         "aggregation": filters.aggregation,
         "limit": filters.limit,
         "offset": filters.offset,
@@ -104,6 +105,7 @@ def scorecard_filters_to_dict(filters: ScorecardFilters) -> dict:
         "end_date": filters.end_date,
         "broker": filters.broker,
         "symbol": filters.symbol,
+        "exchange": filters.exchange,
         "min_sample_size": filters.min_sample_size,
         "max_orders": filters.max_orders,
     }

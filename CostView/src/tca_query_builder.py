@@ -19,7 +19,7 @@ from data_access.storage.connection import AccessTier, ConnectionManager
 from platform_data.contracts import TcaFilters
 
 from .monitoring import _common
-from .monitoring.report_measure import dimension_condition
+from .monitoring.report_measure import dimension_condition, split_values
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +126,12 @@ def get_tca_route_summaries(
         if condition:
             conditions.append(condition)
             params.extend(values)
+    # 市场过滤与 Report 作用域同口径：大小写不敏感（scope_condition 用 UPPER 归一）
+    exchange_values = [v.upper() for v in split_values(filters.exchange)]
+    if exchange_values:
+        placeholders = ", ".join(["?"] * len(exchange_values))
+        conditions.append(f"UPPER(Exchange) IN ({placeholders})")
+        params.extend(exchange_values)
 
     where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 

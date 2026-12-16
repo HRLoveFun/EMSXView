@@ -18,14 +18,24 @@ export const formatMoney = (value: number | null): string => {
   return `$${value.toFixed(0)}`;
 };
 
-/** 紧凑金额（无币种符号、保留正负号），供本币金额展示复用 */
-const formatCompactMoney = (value: number): string => {
+/** 紧凑金额（无币种符号、保留正负号）；USD 用 formatMoney，本币加币种用 formatMoneyWithCcy */
+export const formatAmount = (value: number | null): string => {
+  if (value == null || !Number.isFinite(value)) return '—';
   const prefix = value < 0 ? '-' : '';
   const abs = Math.abs(value);
   if (abs >= 1e9) return `${prefix}${(abs / 1e9).toFixed(2)}B`;
   if (abs >= 1e6) return `${prefix}${(abs / 1e6).toFixed(2)}M`;
   if (abs >= 1e3) return `${prefix}${(abs / 1e3).toFixed(1)}K`;
   return `${prefix}${abs.toFixed(0)}`;
+};
+
+/** 报告数值展示：固定两位小数 + 千分位（与后端 report_document.fmt_num 同规则） */
+export const formatReportNum = (value: number | null, digits = 2): string => {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return value.toLocaleString('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
 };
 
 /**
@@ -39,7 +49,7 @@ export const formatLocalMoney = (
   currency: string | null | undefined,
 ): string => {
   if (value == null || !Number.isFinite(value) || !currency) return '—';
-  return `${currency.toUpperCase()} ${formatCompactMoney(value)}`;
+  return `${currency.toUpperCase()} ${formatAmount(value)}`;
 };
 
 /** 双币展示：``美元 / 本币``；任一侧不可得时保留占位，口径缺口可见 */
@@ -110,12 +120,12 @@ export const formatDuration = (seconds: number | null): string => {
   return `${seconds.toFixed(0)}s`;
 };
 
-/** 成交金额格式化（带币种前缀），None → — */
+/** 成交金额格式化（带币种前缀，不叠加 `$`）；None → — */
 export const formatMoneyWithCcy = (value: number | null, currency: string | null): string => {
   if (value == null || !Number.isFinite(value)) return '—';
   const ccy = (currency ?? '').toUpperCase();
   const prefix = ccy ? `${ccy} ` : '';
-  return `${prefix}${formatMoney(value)}`;
+  return `${prefix}${formatAmount(value)}`;
 };
 
 /** 已是百分数（0-100）的展示，0 位小数；None → —（仅供本模块内覆盖披露复用） */
@@ -171,16 +181,6 @@ export const formatUnfilledSub = (extra?: TcaReportExtraKpis | null): string => 
   const unpriced = extra?.unfilled_notional_unpriced_routes;
   return unpriced ? `${base} · 未计价 ${formatInt(unpriced)} 条（未计入）` : base;
 };
-
-/**
- * 零成交路由卡副标题：委托金额 + 语义说明。
- *
- * 与 HTML 渲染器的**有意偏差**：此处带 `$` 前缀（该字段确为 USD 口径），
- * HTML 侧走 `_fmt_big` 无前缀（金额单位由卡片标题承载）。
- */
-export const formatZeroFillSub = (extra?: TcaReportExtraKpis | null): string =>
-  `委托金额 ${formatMoney(extra?.zero_fill_notional_usd ?? null)} · 完全未执行`;
-
 
 /** 表格内 bps 展示：1 位小数，正值带 +（TcaOrderTable / OrderAggregateTable 共用） */
 export const fmtBps = (value: number | null | undefined): string => {

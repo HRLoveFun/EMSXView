@@ -52,6 +52,7 @@ class TcaFilters:
     end_date: Optional[str] = None     # YYYYMMDD
     broker: Optional[str | list[str]] = None
     symbol: Optional[str | list[str]] = None  # equ_ticker  e.g. "AAPL US Equity"
+    exchange: Optional[str | list[str]] = None  # Report 市场作用域（Exchange IN）
     aggregation: str = "per_order"     # "per_order" | "aggregated"
     limit: int = 50
     offset: int = 0
@@ -285,6 +286,7 @@ class ScorecardFilters:
     broker: Optional[str | list[str]] = None
     algo: Optional[str | list[str]] = None
     symbol: Optional[str | list[str]] = None
+    exchange: Optional[str | list[str]] = None  # Report 市场作用域（与报告主体同口径）
     order_ids: Optional[list[str]] = None
     min_sample_size: int = 10
     max_orders: int = 2000

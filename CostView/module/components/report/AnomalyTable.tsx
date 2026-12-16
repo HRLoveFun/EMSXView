@@ -5,13 +5,12 @@ import { SearchableSelect } from '../SearchableSelect';
 import { SegmentedField } from '../SegmentedField';
 import { SIDE_SHORT_LABELS, SideBadge, sideKeyFromValue } from '../report-view/side';
 import {
-  formatBps,
   formatDuration,
   formatInt,
   formatMoney,
   formatMoneyWithCcy,
-  formatNum,
   formatPct,
+  formatReportNum,
   formatShares,
 } from '../../lib/report-format';
 import type { TcaAnomaly, TcaAnomalyRow } from '../../types';
@@ -82,14 +81,15 @@ function AnomalyRowView({ r }: { r: TcaAnomalyRow }) {
         ) : null}
       </td>
       <td className="py-0.5 pr-2 text-right">{formatInt(r.fill_count)}</td>
+      <td className="py-0.5 pr-2 text-right">{formatShares(r.amount_shares ?? null)}</td>
       <td className="py-0.5 pr-2 text-right">{formatShares(r.route_shares)}</td>
       <td className="py-0.5 pr-2 text-right">{formatShares(r.fill)}</td>
-      <td className="py-0.5 pr-2 text-right">{formatNum(r.pnl_vwap)}</td>
-      <td className="py-0.5 pr-2 text-right">{formatBps(r.arrival_cost_bps)}</td>
-      <td className="py-0.5 pr-2 text-right">{formatBps(r.wagner_is_bps)}</td>
-      <td className="py-0.5 pr-2 text-right">{formatBps(r.opportunity_cost)}</td>
+      <td className="py-0.5 pr-2 text-right">{formatReportNum(r.pnl_vwap)}</td>
+      <td className="py-0.5 pr-2 text-right">{formatReportNum(r.arrival_cost_bps)}</td>
+      <td className="py-0.5 pr-2 text-right">{formatReportNum(r.wagner_is_bps)}</td>
+      <td className="py-0.5 pr-2 text-right">{formatReportNum(r.opportunity_cost)}</td>
       <td className="py-0.5 pr-2 text-right">{formatShares(r.unfilled)}</td>
-      <td className="py-0.5 pr-2 text-right">{formatBps(r.cost_cvar)}</td>
+      <td className="py-0.5 pr-2 text-right">{formatReportNum(r.cost_cvar)}</td>
       <td className="py-0.5 pr-2 text-right">{formatDuration(r.order_duration_sec)}</td>
       <td className="py-0.5 pr-2 text-right">{r.recovery_truncated ? '1' : ''}</td>
     </tr>
@@ -97,7 +97,17 @@ function AnomalyRowView({ r }: { r: TcaAnomalyRow }) {
 }
 
 /** 异常路由明细表（S6）：触发阈值规则的路由逐单清单 */
-export function AnomalyTable({ anomaly }: { anomaly?: TcaAnomaly | null }) {
+export function AnomalyTable({
+  anomaly,
+  notes,
+  onDownloadCsv,
+  isDownloadingCsv = false,
+}: {
+  anomaly?: TcaAnomaly | null;
+  notes?: Array<{ kind: string; text: string }>;
+  onDownloadCsv?: () => void;
+  isDownloadingCsv?: boolean;
+}) {
   // hooks 必须先于早退执行；无 anomaly 时以空集参与计算
   const rows = useMemo(() => anomaly?.rows ?? [], [anomaly]);
   const [marketFilter, setMarketFilter] = useState<string[]>([]);
@@ -189,13 +199,18 @@ export function AnomalyTable({ anomaly }: { anomaly?: TcaAnomaly | null }) {
     ?? Math.max(0, count - Math.min(rows.length, MAX_ANOMALY_ROWS_RENDERED));
   return (
     <Card>
-      <CardHeader className="pb-2">
+      <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
         <CardTitle className="text-sm">异常路由明细（{count} 条）</CardTitle>
+        {onDownloadCsv ? (
+          <Button variant="outline" size="sm" onClick={onDownloadCsv} disabled={isDownloadingCsv}>
+            {isDownloadingCsv ? '导出中…' : '下载全量明细 CSV'}
+          </Button>
+        ) : null}
       </CardHeader>
       <CardContent>
         {truncated > 0 ? (
           <div className="mb-2 rounded border border-yellow-500/40 bg-yellow-500/10 px-3 py-2 text-xs text-yellow-300">
-            已按严重度降序（critical 优先）渲染最严重的前 {MAX_ANOMALY_ROWS_RENDERED} 条；其余 {truncated} 条已计入上方「异常路由」KPI 计数，
+            已按严重度降序（critical 优先）渲染最严重的前 {MAX_ANOMALY_ROWS_RENDERED} 条；其余 {truncated} 条已计入上方「Route 总数」卡中的异常路由计数，
             可缩小时间范围或收紧阈值查看明细
             {anomaly.export_ref ? (
               <>
@@ -203,6 +218,20 @@ export function AnomalyTable({ anomaly }: { anomaly?: TcaAnomaly | null }) {
                 <a className="underline" href={anomaly.export_ref} download>下载全量明细 CSV</a>
               </>
             ) : null}
+          </div>
+        ) : null}
+        {notes?.length ? (
+          <div className="mb-2 space-y-1">
+            {notes.map((note, index) => (
+              <div
+                key={index}
+                className={note.kind === 'warn'
+                  ? 'rounded border border-yellow-500/40 bg-yellow-500/10 px-3 py-2 text-xs text-yellow-300'
+                  : 'text-xs text-muted-foreground'}
+              >
+                {note.text}
+              </div>
+            ))}
           </div>
         ) : null}
         <div className="mb-2 flex flex-wrap items-end gap-2">
@@ -283,6 +312,7 @@ export function AnomalyTable({ anomaly }: { anomaly?: TcaAnomaly | null }) {
                 <th className="py-1 pr-2 text-right">路由参与率</th>
                 <th className="py-1 pr-2 text-right">订单参与率（多路由为 max）</th>
                 <th className="py-1 pr-2 text-right">填充笔数</th>
+                <th className="py-1 pr-2 text-right">委托股数</th>
                 <th className="py-1 pr-2 text-right">路由股数</th>
                 <th className="py-1 pr-2 text-right">成交股数</th>
                 <th className="py-1 pr-2 text-right">pnl_vwap</th>

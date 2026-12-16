@@ -992,7 +992,7 @@ class TestReportSpec:
         html = render_report_html(report, None, "2026-09-11 10:00:00")
 
         assert "口径 last=day" in html
-        assert "数据截至 20260803" in html
+        assert "数据截至 2026-08-03" in html
         assert f"口径 v{report_spec.SPEC_VERSION}" in html
 
 
@@ -1165,8 +1165,8 @@ class TestZeroFillVisibility:
             for h in report["anomaly"]["rows"][0]["hits"]
         )
 
-    def test_zero_fill_card_rendered(self, tca_mgr_factory):
-        """零成交路由数与委托金额在 KPI 卡片区可见。"""
+    def test_zero_fill_kpi_cards_removed(self, tca_mgr_factory):
+        """KPI 卡片区移除「总委托股数」「零成交路由」；异常路由计数并入「Route 总数」卡副标题。"""
         mgr = tca_mgr_factory([
             {"OrderId": "Z1", "fill": 0.0, "RouteShares": 1000.0, "fill_count": 0,
              "p_avg": None, "p_arrival": 20.0, "Currency": "USD", "fx_rate": 1.0},
@@ -1174,8 +1174,11 @@ class TestZeroFillVisibility:
         report = TcaReportAggregator(mgr).build_report("20260803", "20260803")
         html = render_report_html(report, None, "2026-09-15 10:00:00")
 
-        assert "零成交路由" in html
-        assert "完全未执行" in html
+        assert report["extra_kpis"]["zero_fill_routes"] == 1
+        assert '<div class="label">总委托股数</div>' not in html
+        assert '<div class="label">零成交路由</div>' not in html
+        assert '<div class="label">异常路由</div>' not in html
+        assert f"异常路由 {report['anomaly']['count']:,} · 见下方明细" in html
 
 
 # ── P0-4：过滤条件与订单级聚合的口径一致性 ────────────────────────────────

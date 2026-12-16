@@ -1,5 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { formatMoney } from '../../lib/report-format';
+import { formatAmount, formatMoney } from '../../lib/report-format';
 import type { TcaMarketNotionalRankRow } from '../../types';
 import { SIDE_TEXT_CLASSES, SideSplitBar } from '../report-view/side';
 
@@ -37,7 +37,7 @@ export function MarketOverviewTable({ rows }: { rows?: TcaMarketNotionalRankRow[
                     <td className="py-1 pr-2 text-left text-muted-foreground">{m.exchange}</td>
                     <td className="py-1 pr-2 text-right">{m.route_count.toLocaleString()}</td>
                     <td className="py-1 pr-2 text-right">{(m.order_count ?? 0).toLocaleString()}</td>
-                    <td className="py-1 pr-2 text-right">{formatMoney(m.notional)}</td>
+                    <td className="py-1 pr-2 text-right">{formatAmount(m.notional)}</td>
                     <td className="py-1 pr-2 text-right">{formatMoney(m.notional_usd)}</td>
                     <td className={`py-1 pr-2 text-right ${SIDE_TEXT_CLASSES.buy}`}>
                       {formatMoney(m.buy_notional_usd ?? null)}

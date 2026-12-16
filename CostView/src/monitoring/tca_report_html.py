@@ -22,6 +22,8 @@ from typing import Any, Optional
 from data_access.config import Config
 
 from . import report_measure as rm
+from . import report_document as rd
+from .report_document import MAX_EVALUATION_ALERTS
 from .report_spec import REPORT_SPEC, footer_text
 
 #: 每轴刻度档数（REPORT_SPEC["chart_axis"]["ticks_per_axis"] 的本地镜像；
@@ -46,39 +48,62 @@ def render_report_html(
     health: Optional[dict[str, Any]],
     generated_at: str,
 ) -> str:
-    """渲染完整报告 HTML。"""
+    """渲染完整报告 HTML（按统一 ReportDocument 的小节顺序与存在性）。"""
+    document = rd.build_report_document(report, health, generated_at)
     filters = report.get("filters", {})
+    meta = document.get("meta") or {}
     title_range = f"{filters.get('start_date', '')} ~ {filters.get('end_date', '')}"
-    sections = [
-        _html_head(f"TCA 可视化报告 {title_range}"),
-        _render_header(filters, generated_at),
-        _render_credibility_banner(report, health),
-        # 市场概览用 ranking（含 order_count），与前端 MarketOverviewTable 同源；
-        # `markets` 小节没有订单数，直接用会把 #Order 恒渲染成 0
-        _render_market_tabs(
-            report.get("market_notional_ranking") or report.get("markets"),
-            report.get("kpi"),
+    handlers = {
+        "header": lambda sec: _render_header(
+            filters, generated_at, doc_meta=meta, health=health,
         ),
-        _render_kpi_cards(report.get("kpi"), report.get("extra_kpis"),
-                          report.get("anomaly"), report.get("weight_coverage")),
-        _render_data_quality(report, health),
-        # 210 §3.6.2/§3.6.3：交易员执行摘要紧随 KPI 区，执行方排行随之前移
-        _render_trader_summary(report),
-        _render_rankings(report),
-        _render_market_charts(report),
-        _render_charts(report),
-        _render_impact_breakdown(report.get("impact_breakdown"),
-                                 report.get("weight_coverage")),
-        _render_anomaly_table(report.get("anomaly")),
-        # 027：评估摘要章节置于覆盖率之前（结论在前、数据质量与缺口在后）
-        _render_evaluation_section(report.get("evaluation")),
-        _render_coverage_table(report.get("metric_coverage"), _gap_dates(health),
-                               _tca_gap_dates(health)),
-        _render_health_appendix(health),
-        _render_footer(),
-        "</body></html>",
-    ]
-    return "\n".join(s for s in sections if s)
+        "credibility": lambda sec: _render_credibility_section(sec.get("data") or {}),
+        "market_overview": lambda sec: _render_market_overview_rows(
+            (sec.get("data") or {}).get("rows") or [],
+        ),
+        "kpi": lambda sec: _render_kpi_cards(
+            report.get("kpi"), report.get("extra_kpis"), report.get("anomaly"),
+            report.get("weight_coverage"), side_summary=report.get("side_summary"),
+        ),
+        "data_quality": lambda sec: _render_data_quality_warnings(
+            (sec.get("data") or {}).get("warnings") or [],
+        ),
+        "side_summary": lambda sec: _render_side_summary_rows(
+            (sec.get("data") or {}).get("rows") or [],
+        ),
+        "trader_summary": lambda sec: _render_trader_summary_block(sec.get("data") or {}),
+        "rankings": lambda sec: _render_rankings(
+            report, gate_note=(sec.get("data") or {}).get("gate_note") or "",
+        ),
+        "market_charts": lambda sec: _render_market_charts(report),
+        "charts": lambda sec: _render_charts(report),
+        "impact": lambda sec: _render_impact_breakdown(
+            report.get("impact_breakdown"), report.get("weight_coverage"),
+        ),
+        "anomaly": lambda sec: _render_anomaly_table(report.get("anomaly")),
+        "evaluation": lambda sec: _render_evaluation_block(sec.get("data") or {}),
+        "coverage": lambda sec: _render_coverage_table(
+            report.get("metric_coverage"),
+            set(meta.get("gap_dates") or []),
+            set(meta.get("tca_gap_dates") or []),
+        ),
+        "health_appendix": lambda sec: _render_health_appendix(health),
+        "footer": lambda sec: _render_footer(),
+    }
+    parts = [_html_head(f"TCA 可视化报告 {title_range}")]
+    for sec in document.get("sections") or []:
+        if not sec.get("present"):
+            continue
+        handler = handlers.get(sec["id"])
+        if handler is None:
+            continue
+        content = handler(sec)
+        if content:
+            parts.append(
+                f'<section data-section-id="{_esc(sec["id"])}">{content}</section>'
+            )
+    parts.append("</body></html>")
+    return "\n".join(s for s in parts if s)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -142,43 +167,73 @@ svg text {{ font-family: inherit; }}
 </style></head><body><div class="container">"""
 
 
-def _render_header(filters: dict[str, Any], generated_at: str) -> str:
+def _render_header(
+    filters: dict[str, Any],
+    generated_at: str,
+    doc_meta: Optional[dict[str, Any]] = None,
+    health: Optional[dict[str, Any]] = None,
+) -> str:
     """报告头：标题 + 过滤条件摘要（含作用域 / preset / 数据截至日）+ 口径脚注。"""
-    cond = [f"日期 {filters.get('start_date')} ~ {filters.get('end_date')}"]
+    if doc_meta:
+        cond = list(doc_meta.get("conditions") or [])
+        scope_warning = str(doc_meta.get("scope_warning") or "")
+        source_warning = str(doc_meta.get("data_source_warning") or "")
+    else:
+        cond = _header_conditions(filters)
+        scope_warning = _scope_warning_text(filters)
+        source_warning = str(filters.get("data_source_warning") or "")
+    cond_html = "".join(f"<span>{_esc(c)}</span>" for c in cond)
+    warn_html = ""
+    if source_warning:
+        warn_html += f'<div class="warn">数据源提示：{_esc(source_warning)}</div>'
+    if scope_warning:
+        warn_html += f'<div class="warn">{_esc(scope_warning)}</div>'
+    return f"""
+<h1>TCA 可视化报告 <span style="font-size:14px;color:#7d8fa3">tca_route_summary</span></h1>
+<div class="meta"><span>生成时间 {_esc(generated_at)}</span>{cond_html}</div>
+{warn_html}<div class="disclaimer">{_esc(footer_text())}</div>"""
+
+
+def _header_conditions(filters: dict[str, Any]) -> list[str]:
+    cond = [
+        f"日期 {rd.fmt_trade_date(filters.get('start_date'))} ~ "
+        f"{rd.fmt_trade_date(filters.get('end_date'))}"
+    ]
     scope = filters.get("scope") or {}
     if scope.get("label"):
         cond.append(f"统计范围 {scope['label']}（全报告统一口径）")
     if filters.get("preset"):
         cond.append(f"口径 last={filters['preset']}")
     if filters.get("as_of_date"):
-        cond.append(f"数据截至 {filters['as_of_date']}")
+        cond.append(f"数据截至 {rd.fmt_trade_date(filters['as_of_date'])}")
     for key, label in (("broker", "Broker"), ("algo", "Algo"),
                        ("symbol", "Symbol"), ("exchange", "市场")):
         if filters.get(key):
             cond.append(f"{label}={filters[key]}")
+    if filters.get("granularity"):
+        cond.append(f"聚合粒度={filters['granularity']}")
     metrics = filters.get("metrics") or []
     cond.append(f"覆盖率指标 {len(metrics)} 项")
-    cond_html = "".join(f"<span>{_esc(c)}</span>" for c in cond)
-    return f"""
-<h1>TCA 可视化报告 <span style="font-size:14px;color:#7d8fa3">tca_route_summary</span></h1>
-<div class="meta"><span>生成时间 {_esc(generated_at)}</span>{cond_html}</div>
-{_scope_note(scope)}<div class="disclaimer">{_esc(footer_text())}</div>"""
+    return cond
 
 
-def _scope_note(scope: dict[str, Any]) -> str:
-    """作用域告警：用户把白名单外市场纳入报告时显式提示（不静默混入分母）。
-
-    白名单外市场（CN/BZ 等）本就不拉 BDIB 行情，其 BDIB 依赖指标必然为 NULL；
-    混入后覆盖率与走势会被天然缺数据稀释，读者须知道该情形来自口径而非数据缺陷。
-    """
+def _scope_warning_text(filters: dict[str, Any]) -> str:
+    scope = filters.get("scope") or {}
     outside = scope.get("out_of_scope") or []
     if not outside:
         return ""
     return (
-        '<div class="warn">所选市场 ' + _esc(", ".join(outside))
-        + " 不在 BDIB 白名单内 —— 这些市场不拉取 BDIB 行情，其 BDIB 依赖指标必然为 "
-        "NULL，覆盖率与走势请对照下方覆盖率表解读。</div>"
+        "所选市场 " + ", ".join(outside) + " 不在 BDIB 白名单内 —— 这些市场不拉取 BDIB 行情，"
+        "其 BDIB 依赖指标必然为 NULL，覆盖率与走势请对照下方覆盖率表解读。"
     )
+
+
+def _scope_note(scope: dict[str, Any]) -> str:
+    """作用域告警（兼容入口）：白名单外市场显式提示，不静默混入分母。"""
+    outside = scope.get("out_of_scope") or []
+    if not outside:
+        return ""
+    return f'<div class="warn">{_esc(_scope_warning_text({"scope": scope}))}</div>'
 
 
 #: 可信度卡片数值的语义配色（hit 红 / ok 绿 / unchecked 灰）——颜色只表达状态，
@@ -190,54 +245,27 @@ def _render_credibility_banner(
     report: dict[str, Any],
     health: Optional[dict[str, Any]] = None,
 ) -> str:
-    """全局可信度横幅（210 §4.12）：四类检查**始终**渲染，0 触发也显示。
+    """全局可信度横幅（兼容入口）：渲染统一文档块，四类检查始终渲染。"""
+    return _render_credibility_section(rd.build_credibility_block(report, health) or {})
 
-    数据来自覆盖率服务的 ``metric_coverage.credibility``（四类检查的唯一组装点）；
-    渲染层只做状态映射与文案，不重算任何口径。TCA 整日缺失属成本缺失的可观测
-    后果，在此补进 ``cost_missing`` 卡片说明（与数据质量提示同源数据）。
-    """
-    credibility = (report.get("metric_coverage") or {}).get("credibility")
-    if not credibility:
+
+def _render_credibility_section(data: dict[str, Any]) -> str:
+    if not data:
         return ""
-    checks = credibility.get("checks") or []
-    gap_days = len((health or {}).get("tca_gap_dates") or [])
-    cards = "".join(_credibility_card(c, gap_days) for c in checks)
-    checked = credibility.get("checked_count") or 0
-    headline = (
-        f"已检查 {checked}/{len(checks)} 类 · 触发 "
-        f"{credibility.get('triggered_count') or 0} 类 · 影响 "
-        f"{credibility.get('affected_kpi_count') or 0} 个 KPI"
+    cards = "".join(
+        f'<div class="card"><div class="label">{_esc(c.get("label") or "")}</div>'
+        f'<div class="value" style="color:{_CRED_COLORS.get(c.get("tone") or "unchecked", "#90a4ae")}">'
+        f'{_esc(c.get("value") or "")}</div>'
+        f'<div class="sub">{_esc(c.get("detail") or "")}</div></div>'
+        for c in data.get("cards") or []
     )
     return f"""
 <h2>数据可信度</h2>
 <div class="panel">
-<div class="meta"><span>{_esc(headline)}</span><span>口径 v{_esc(REPORT_SPEC['spec_version'])}</span></div>
+<div class="meta"><span>{_esc(data.get("headline") or "")}</span><span>口径 v{_esc(data.get("spec_version") or REPORT_SPEC['spec_version'])}</span></div>
 <div class="cards">{cards}</div>
-<div class="meta">0 触发不等于数据无缺陷；未检查项不记作通过（见卡片说明）。</div>
+<div class="meta">{_esc(data.get("caption") or "")}</div>
 </div>"""
-
-
-def _credibility_card(check: dict[str, Any], gap_days: int) -> str:
-    """单类检查卡片：状态 + 受影响对象数 + 口径明细。"""
-    status, value = _credibility_status(check)
-    detail = check.get("detail") or check.get("note") or ""
-    if check.get("id") == "cost_missing" and check.get("checked") and gap_days:
-        detail = f"{detail}；区间内 TCA 整日缺失 {gap_days} 天（见数据质量提示）"
-    return (
-        f'<div class="card"><div class="label">{_esc(check.get("label") or "")}</div>'
-        f'<div class="value" style="color:{_CRED_COLORS[status]}">{_esc(value)}</div>'
-        f'<div class="sub">{_esc(detail)}</div></div>'
-    )
-
-
-def _credibility_status(check: dict[str, Any]) -> tuple[str, str]:
-    """检查状态 → (配色键, 数值文案)；未检查时值为「未检查」而不是 0。"""
-    if not check.get("checked"):
-        return "unchecked", "未检查"
-    triggered = int(check.get("triggered") or 0)
-    if triggered > 0:
-        return "hit", f"{triggered:,} {check.get('unit_label') or ''}".strip()
-    return "ok", "通过"
 
 
 def _render_footer() -> str:
@@ -252,47 +280,76 @@ def _render_footer() -> str:
 
 def _render_market_tabs(
     markets: Optional[list[dict[str, Any]]],
-    kpi: Optional[dict[str, Any]],
+    kpi: Optional[dict[str, Any]] = None,
 ) -> str:
-    """市场概览（007）：市场由 Config.MARKET_ORDER 设定顺序。
-
-    始终展示全部市场汇总表（route 数 / 订单数 + 成交金额），不再提供点击市场
-    筛选概览范围的交互（取消点击市场筛选概览范围的功能）。
-    """
+    """市场概览（兼容入口）：未排序输入经统一排序后渲染。"""
+    del kpi
     if not markets:
         return ""
-    # 按 Config.MARKET_ORDER 排序（未配置的市场排后面，中文名缺失用代码）
     order = Config.MARKET_ORDER
-    known = [m for m in markets if m["exchange"] in order]
-    unknown = [m for m in markets if m["exchange"] not in order]
-    known.sort(key=lambda m: list(order.keys()).index(m["exchange"]))
-    unknown.sort(key=lambda m: m["exchange"])
-    ordered = known + unknown
-    if not ordered:
+    known = sorted(
+        [m for m in markets if m.get("exchange") in order],
+        key=lambda m: list(order.keys()).index(m["exchange"]),
+    )
+    unknown = sorted(
+        [m for m in markets if m.get("exchange") not in order],
+        key=lambda m: str(m.get("exchange") or ""),
+    )
+    return _render_market_overview_rows(known + unknown)
+
+
+def _render_market_overview_rows(rows: list[dict[str, Any]]) -> str:
+    if not rows:
         return ""
     return f"""
 <h2>市场概览</h2>
-{_market_summary_table(ordered)}"""
+{_market_summary_table(rows)}"""
 
 
 def _market_summary_table(markets: list[dict[str, Any]]) -> str:
-    """市场汇总表：route 数 / 订单数 + 成交金额（本币 / USD）。"""
+    """市场汇总表：route 数 / 订单数 + 成交金额（本币 / USD）+ 买卖方向。"""
     rows = "".join(
-        f'<tr><td class="l">{_esc(Config.MARKET_ORDER.get(m["exchange"], m["exchange"]))}</td>'
+        f'<tr><td class="l">{_esc(Config.MARKET_ORDER.get(m["exchange"], m.get("name") or m["exchange"]))}</td>'
         f'<td class="l">{_esc(m["exchange"])}</td>'
         f"<td>{m['route_count']:,}</td>"
         f"<td>{int(m.get('order_count') or 0):,}</td>"
         f"<td>{_fmt_big(m.get('notional'))}</td>"
-        f"<td>{_fmt_big(m.get('notional_usd'))}</td></tr>"
+        f"<td>{_fmt_usd(m.get('notional_usd'))}</td>"
+        f"<td>{_fmt_usd(m.get('buy_notional_usd'))}</td>"
+        f"<td>{_fmt_usd(m.get('sell_notional_usd'))}</td></tr>"
         for m in markets
     )
     return f"""
 <div class="panel" style="overflow-x:auto">
 <table><thead><tr><th class="l">市场</th><th class="l">代码</th><th>Route 数</th>
-<th>#Order</th><th>成交金额（本币）</th><th>成交金额（美元）</th></tr></thead>
+<th>#Order</th><th>成交金额（本币）</th><th>成交金额（美元）</th>
+<th>买入（美元）</th><th>卖出（美元）</th></tr></thead>
 <tbody>{rows}</tbody></table>
-<div class="meta" style="margin-top:8px">市场顺序与白名单由 DataPipeline/config.py::Config.MARKET_ORDER 设定。</div>
+<div class="meta" style="margin-top:8px">市场顺序与白名单由 DataPipeline/config.py::Config.MARKET_ORDER 设定；金额 = fill × p_avg × 汇率，买卖按 Side 归并。</div>
 </div>"""
+
+
+def _kpi_side_line(
+    label: str, side_summary: Optional[dict[str, Any]],
+) -> str:
+    if not side_summary:
+        return ""
+    buy = side_summary.get("buy") or {}
+    sell = side_summary.get("sell") or {}
+    specs = {
+        "总成交金额（美元）": ("notional_usd", _fmt_usd),
+        "加权 pnl_vwap": ("weighted_pnl_vwap", _fmt_num),
+        "平均 par_rate": ("avg_par_rate", _fmt_num),
+        "平均 RPM": ("avg_rpm", _fmt_num),
+        "加权 arrival 成本": ("arrival_cost_bps", _fmt_num),
+        "加权 IS (bps)": ("wagner_is_bps", _fmt_num),
+        "组合完成率": ("avg_fill", _fmt_pct),
+    }
+    spec = specs.get(label)
+    if not spec:
+        return ""
+    key, formatter = spec
+    return f"买 {formatter(buy.get(key))} · 卖 {formatter(sell.get(key))}"
 
 
 def _render_kpi_cards(
@@ -300,21 +357,28 @@ def _render_kpi_cards(
     extra: Optional[dict[str, Any]],
     anomaly: Optional[dict[str, Any]],
     weight_coverage: Optional[dict[str, Any]] = None,
+    side_summary: Optional[dict[str, Any]] = None,
 ) -> str:
-    """KPI 卡片区：整体水位（6）+ 基准/短缺/风险/完成率/异常（7）。"""
+    """KPI 卡片区：整体水位（5）+ 基准/短缺/风险/完成率/未成交缺口（5）+ 买卖拆分；
+    异常路由计数并入「Route 总数」卡副标题（与前端 KpiCards 同口径）。"""
     if not kpi:
         return '<div class="warn">tca_route_summary 无数据 — 请先运行管道 S5.5。</div>'
     cards = _kpi_card_specs(kpi, extra, weight_coverage)
     if anomaly is not None:
-        cards.append(
-            ("异常路由", f"{anomaly.get('count', 0):,}", "见下方明细"),
+        label, value, _sub = cards[0]
+        cards[0] = (
+            label, value,
+            f"异常路由 {int(anomaly.get('count', 0)):,} · 见下方明细",
         )
-    inner = "".join(
-        f'<div class="card"><div class="label">{_esc(label)}</div>'
-        f'<div class="value">{_esc(value)}</div>'
-        f'<div class="sub">{_esc(sub)}</div></div>'
-        for label, value, sub in cards
-    )
+    inner = ""
+    for label, value, sub in cards:
+        side = _kpi_side_line(label, side_summary)
+        side_html = f'<div class="sub">{_esc(side)}</div>' if side else ""
+        inner += (
+            f'<div class="card"><div class="label">{_esc(label)}</div>'
+            f'<div class="value">{_esc(value)}</div>'
+            f'<div class="sub">{_esc(sub)}</div>{side_html}</div>'
+        )
     return f'<div class="cards">{inner}</div>'
 
 
@@ -331,9 +395,8 @@ def _kpi_card_specs(
 
     cards = [
         ("Route 总数", f"{kpi['route_count']:,}", ""),
-        ("总委托股数", _fmt_big(kpi["total_route_shares"]), "RouteShares 合计"),
         # 007: 总成交金额（USD 换算，标注 fx_rate 覆盖率）
-        ("总成交金额（美元）", _fmt_big(kpi.get("notional_usd")), _fx_coverage_sub(kpi)),
+        ("总成交金额（美元）", _fmt_usd(kpi.get("notional_usd")), _fx_coverage_sub(kpi)),
         ("加权 pnl_vwap", _fmt_num(kpi.get("weighted_pnl_vwap")),
          "成交额加权 · VWAP 基准" + note("pnl_vwap")),
         ("平均 par_rate", _fmt_num(kpi.get("avg_par_rate")),
@@ -351,12 +414,8 @@ def _kpi_card_specs(
          _fmt_risk(extra.get("cost_stddev"), extra.get("cost_cvar")),
          "尾部风险" + note("cost_cvar")),
         ("组合完成率", _fmt_pct(extra.get("avg_fill")), "Σfill / ΣRouteShares"),
-        ("未成交金额缺口(USD)", _fmt_big(extra.get("unfilled_notional_usd")),
+        ("未成交金额缺口(USD)", _fmt_usd(extra.get("unfilled_notional_usd")),
          _unfilled_sub(extra)),
-        # 完全未执行（零成交）单独成卡：此前仅 avg_fill 分母隐含其存在，
-        # 成本 KPI 与异常清单都看不到这批路由。
-        ("零成交路由", f"{extra.get('zero_fill_routes', 0):,}",
-         f"委托金额 {_fmt_big(extra.get('zero_fill_notional_usd'))} · 完全未执行"),
     ]
 
 
@@ -373,46 +432,48 @@ def _render_data_quality(
     report: dict[str, Any],
     health: Optional[dict[str, Any]] = None,
 ) -> str:
-    """数据质量提示区：overfill / 订单参与率 >100% / TCA 整日缺失。
+    """数据质量提示区（兼容入口）：渲染统一文档块，无信号时返回空串。"""
+    return _render_data_quality_warnings(rd.build_data_quality_warnings(report, health))
 
-    数据质量计数取自覆盖率服务的一致性探针（覆盖全部路由，不受异常明细截断
-    影响）；TCA 整日缺失取自健康扫描的差集检测（有成交但无 TCA 汇总的日期），
-    使 ETL 断档在报告内可见 —— 该日前覆盖率表同样源自 tca_route_summary，
-    无差集检测时对断档全体失明。无任何信号时不渲染该区。
-    """
-    parts: list[str] = []
-    consistency = (report.get("metric_coverage") or {}).get("consistency") or {}
-    overfill = consistency.get("overfill_routes") or 0
-    single_suspect = consistency.get("order_par_single_suspect_orders") or 0
-    multi_suspect = consistency.get("order_par_multi_suspect_orders") or 0
-    suspect = consistency.get("order_par_suspect_orders") or 0
-    extreme = consistency.get("order_par_extreme_orders") or 0
-    if overfill or suspect:
-        completion_pct = _fmt_pct_raw(consistency.get("completion_consistency_pct"))
-        par_pct = _fmt_pct_raw(consistency.get("order_par_consistency_pct"))
-        extreme_note = (
-            f"（其中 &gt;{REPORT_SPEC['order_par_critical_rate'] * 100:.0f}% 的 {extreme} 个"
-            "疑重复记账 / 分母失真）" if extreme else ""
-        )
-        parts.append(
-            f'<div class="warn">成交超过委托（fill &gt; RouteShares）的路由 {overfill} 条'
-            f"（完成率一致性 {completion_pct}）；参与率 &gt;100% 的订单：单路由 "
-            f"{single_suspect} 个 + 多路由（组内最大路由参与率）{multi_suspect} 个 = "
-            f"{suspect} 个{extreme_note}（一致性 {par_pct}）。多路由订单参与率**不可加总**"
-            "（各路由共享同一市场成交量分母），明细列按组内最大路由参与率展示。"
-            "上述为数据矛盾信号，建议核对上游成交/委托数据。</div>"
-        )
-    tca_gap = sorted((health or {}).get("tca_gap_dates") or [])
-    if tca_gap:
-        sample = ", ".join(tca_gap[:10]) + ("…" if len(tca_gap) > 10 else "")
-        parts.append(
-            f'<div class="warn">区间内 {len(tca_gap)} 个交易日有成交记录但无 TCA 汇总'
-            f"（管道 S5.5 未产出）：{_esc(sample)} —— 走势/覆盖率在这些日期的缺失属"
-            "管道缺口，并非非交易日，请先回补 TCA 汇总再解读趋势。</div>"
-        )
-    if not parts:
+
+def _render_data_quality_warnings(warnings: list[str]) -> str:
+    if not warnings:
         return ""
-    return "<h2>数据质量提示</h2>\n" + "\n".join(parts)
+    parts = "".join(f'<div class="warn">{_esc(text)}</div>' for text in warnings)
+    return f"<h2>数据质量提示</h2>\n{parts}"
+
+
+def _render_side_summary_rows(rows: list[dict[str, Any]]) -> str:
+    """买卖方向拆分表（HTML 静态等价：买/卖/其他/合计 全量并列）。"""
+    if not rows:
+        return ""
+    headers = (
+        ("方向", "label"), ("Route 数", "route_count"), ("订单数", "order_count"),
+        ("成交金额（美元）", "notional_usd"), ("加权 pnl_vwap", "weighted_pnl_vwap"),
+        ("平均 par_rate", "avg_par_rate"), ("加权 arrival", "arrival_cost_bps"),
+        ("加权 IS", "wagner_is_bps"), ("完成率", "avg_fill"), ("异常路由", "anomaly_count"),
+    )
+    head = "".join(
+        f'<th class="l">{_esc(label)}</th>' if key == "label" else f"<th>{_esc(label)}</th>"
+        for label, key in headers
+    )
+    body = "".join(
+        "<tr>"
+        f'<td class="l">{_esc(r.get("label") or "")}</td>'
+        + "".join(
+            f'<td>{_esc((r.get("cells") or {}).get(key) or "—")}</td>'
+            for _, key in headers[1:]
+        )
+        + "</tr>"
+        for r in rows
+    )
+    return f"""
+<h2>买卖拆分</h2>
+<div class="panel" style="overflow-x:auto">
+<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>
+<div class="meta" style="margin-top:8px">方向按 Side 归并：B/BUY = 买入，S/SELL = 卖出，其余（含缺失）= 其他；
+均值与 KPI 同口径（成交额加权），完成率为组合级 Σfill / ΣRouteShares，异常数为全量命中路由数。</div>
+</div>"""
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -421,83 +482,43 @@ def _render_data_quality(
 
 
 def _render_trader_summary(report: dict[str, Any]) -> str:
-    """交易员执行摘要（210 §3.6.2）：按订单数 Top N 的静态表，零 JS、不展开。
+    """交易员执行摘要（兼容入口）：渲染统一文档块。"""
+    return _render_trader_summary_block(rd.build_trader_summary_block(report) or {})
 
-    数据由 ``report["trader_summary"]``（聚合器组装，订单口径与 Trader Review
-    列表同源）提供；本函数只做格式化，不重算任何指标。
-    """
-    summary = report.get("trader_summary") or {}
-    rows = summary.get("rows") or []
+
+def _render_trader_summary_block(data: dict[str, Any]) -> str:
+    rows = data.get("rows") or []
     if not rows:
         return ""
-    threshold = (summary.get("low_completion_threshold") or 0.8) * 100
-    body = "".join(_trader_summary_row_html(row) for row in rows)
+    headers = data.get("headers") or []
+    meta_html = "".join(
+        f"<span>{_esc(item)}</span>" for item in (data.get("meta") or [])
+    )
+    head = "".join(
+        f'<th class="l">{_esc(h)}</th>' if i in (0, len(headers) - 1) else f"<th>{_esc(h)}</th>"
+        for i, h in enumerate(headers)
+    )
+    body = "".join(
+        "<tr>"
+        f'<td class="l">{_esc(row.get("trader") or "")}</td>'
+        f'<td>{_esc(row.get("orders") or "")}</td>'
+        f'<td>{_esc(row.get("low_completion") or "")}</td>'
+        f'<td>{_esc(row.get("opp_dominant") or "")}</td>'
+        f'<td>{_esc(row.get("arrival") or "")}</td>'
+        f'<td>{_esc(row.get("anomaly_orders") or "")}</td>'
+        f'<td class="l">{_esc(row.get("quality_flags") or "")}</td>'
+        "</tr>"
+        for row in rows
+    )
+    notes = "".join(
+        f"<span>{_esc(note)}</span>" for note in (data.get("notes") or [])
+    )
     return f"""
 <h2>交易员执行摘要</h2>
 <div class="panel">
-<div class="meta"><span>按订单数取前 {_esc(str(summary.get("limit") or len(rows)))} 名</span>
-<span>交易员归属：成交股数最大路由（dominant route）</span></div>
-<table><thead><tr>
-<th class="l">Trader</th><th>订单数</th><th>完成率&lt;{threshold:.0f}%</th>
-<th>机会成本主导</th><th>加权 arrival</th><th>异常订单</th><th class="l">数据质量标记</th>
-</tr></thead><tbody>{body}</tbody></table>
-{_trader_summary_notes(summary)}</div>"""
-
-
-def _trader_summary_row_html(row: dict[str, Any]) -> str:
-    """单行：订单数 / 两个占比 / 加权 arrival / 异常订单 / 质量标记。"""
-    arrival = row.get("arrival_bps")
-    arrival_text = "—" if arrival is None else f"{arrival:+.2f} bps"
-    return (
-        f'<tr><td class="l">{_esc(str(row.get("trader") or ""))}</td>'
-        f'<td>{int(row.get("orders") or 0):,}</td>'
-        f'<td>{_ratio_cell(row.get("low_completion_orders"), row.get("completion_measured_orders"))}</td>'
-        f'<td>{_ratio_cell(row.get("opp_dominant_orders"), row.get("opp_measured_orders"))}</td>'
-        f'<td>{_esc(arrival_text)}</td>'
-        f'<td>{int(row.get("anomaly_orders") or 0):,}</td>'
-        f'<td class="l">{_esc(_quality_flags_text(row))}</td></tr>'
-    )
-
-
-def _ratio_cell(part: Any, total: Any) -> str:
-    """``part / total`` 单元格：无分母写「—」，不以 0% 冒充「没有」。"""
-    denominator = int(total or 0)
-    if denominator <= 0:
-        return "—"
-    numerator = int(part or 0)
-    return f"{numerator:,}（{numerator / denominator * 100:.1f}%）"
-
-
-def _quality_flags_text(row: dict[str, Any]) -> str:
-    """质量标记订单数（只列非零项；全零写「—」）。"""
-    items = (
-        ("overfill", row.get("overfill_orders")),
-        ("成本缺失", row.get("cost_missing_orders")),
-        ("股数矛盾", row.get("amount_mismatch_orders")),
-        ("单笔成交", row.get("single_fill_orders")),
-    )
-    parts = [f"{label} {int(value):,}" for label, value in items if value]
-    return " · ".join(parts) if parts else "—"
-
-
-def _trader_summary_notes(summary: dict[str, Any]) -> str:
-    """摘要表口径脚注（含未列出交易员数与异常归集方式）。"""
-    notes = ["加权 arrival 为成交额加权（权重 fill × p_avg）；成本符号遵循上游原值"]
-    notes.append(
-        "异常订单 = 命中阈值规则或 overfill / cost_missing 的订单（按路由归属交易员，"
-        "跨交易员订单会分别计入）"
-    )
-    anomaly_total = int(summary.get("anomaly_order_total") or 0)
-    if anomaly_total > 0:
-        notes.append(f"区间内异常订单合计 {anomaly_total:,} 单（按订单去重）")
-    remaining_traders = int(summary.get("remaining_traders") or 0)
-    if remaining_traders > 0:
-        notes.append(
-            f"另有 {remaining_traders} 名交易员、"
-            f"{int(summary.get('remaining_orders') or 0):,} 单未列出"
-        )
-    notes.append("订单级复盘与逐笔明细见 CostView → Trader Review（本报告不随附交易员 CSV）")
-    return '<div class="meta">' + "；".join(_esc(n) for n in notes) + "。</div>"
+<div class="meta">{meta_html}</div>
+<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>
+<div class="meta">{notes}</div></div>"""
 
 
 def _render_charts(report: dict[str, Any]) -> str:
@@ -509,7 +530,7 @@ def _render_charts(report: dict[str, Any]) -> str:
     histogram = _svg_histogram(report.get("pnl_vwap_histogram"))
     daily_series = report.get("daily_series") or []
     daily = _svg_daily_series(daily_series)
-    pwp = _svg_pwp_curve(report.get("pwp_curve") or [])
+    pwp = _svg_pwp_curve(report.get("pwp_curve") or [], show_side=True)
     pwp_small = _render_pwp_small_multiples(report.get("pwp_by_exchange") or [])
     daily_note = _daily_coverage_note(len(daily_series))
     return f"""
@@ -519,21 +540,28 @@ def _render_charts(report: dict[str, Any]) -> str:
   <div class="panel"><h2 style="margin-top:0">按日加权 pnl_vwap / 平均 par_rate</h2>{daily}{daily_note}</div>
 </div>
 <h2>PWP 分档均值</h2>
-<div class="panel">{pwp}{_pwp_coverage_note(report.get("weight_coverage"))}<div class="meta" style="margin-top:8px">PWP 为成交额加权（与总成交金额同源）；跨市场混合的逐档值无物理解释，分市场解释见下方小多图。</div></div>
+<div class="panel">{pwp}{_pwp_coverage_note(report.get("weight_coverage"))}<div class="meta" style="margin-top:8px">PWP 为成交额加权（与总成交金额同源）；全部/买入/卖出为同一加权口径；跨市场混合的逐档值无物理解释，分市场解释见下方小多图。</div></div>
 {pwp_small}"""
 
 
-def _render_rankings(report: dict[str, Any]) -> str:
-    """执行方排行（Broker / Algo 双侧 Top10；210 §3.6.3 前移，内容不变）。"""
+def _render_rankings(report: dict[str, Any], gate_note: str = "") -> str:
+    """执行方排行（Broker / Algo 双侧 + 门槛披露 + 方向拆分表）。"""
     rankings = report.get("rankings") or {}
     broker_best = _svg_hbar(rankings.get("by_broker") or [], _ranking_title("Broker", "最优"))
     broker_worst = _svg_hbar(rankings.get("by_broker_worst") or [], _ranking_title("Broker", "最差"))
     algo_best = _svg_hbar(rankings.get("by_algo") or [], _ranking_title("Algo", "最优"))
     algo_worst = _svg_hbar(rankings.get("by_algo_worst") or [], _ranking_title("Algo", "最差"))
-    ranking_note = _ranking_gate_note(rankings.get("meta") or {})
+    note = gate_note or rd.build_ranking_gate_note(rankings)
+    note_html = f'<div class="meta">{_esc(note)}</div>' if note else ""
+    side_tables = (
+        _render_ranking_side_table("Broker 方向拆分（最优 Top10）", rankings.get("by_broker") or [])
+        + _render_ranking_side_table("Broker 方向拆分（最差 Top10）", rankings.get("by_broker_worst") or [])
+        + _render_ranking_side_table("Algo 方向拆分（最优 Top10）", rankings.get("by_algo") or [])
+        + _render_ranking_side_table("Algo 方向拆分（最差 Top10）", rankings.get("by_algo_worst") or [])
+    )
     return f"""
 <h2>执行方排行</h2>
-{ranking_note}
+{note_html}
 <div class="grid2">
   <div class="panel">{broker_best}</div>
   <div class="panel">{broker_worst}</div>
@@ -541,7 +569,29 @@ def _render_rankings(report: dict[str, Any]) -> str:
 <div class="grid2">
   <div class="panel">{algo_best}</div>
   <div class="panel">{algo_worst}</div>
-</div>"""
+</div>
+{side_tables}"""
+
+
+def _render_ranking_side_table(title: str, rows: list[dict[str, Any]]) -> str:
+    has_side = any(
+        r.get("weighted_pnl_vwap_buy") is not None or r.get("weighted_pnl_vwap_sell") is not None
+        for r in rows[:10]
+    )
+    if not has_side:
+        return ""
+    body = "".join(
+        f'<tr><td class="l">{_esc(str(r.get("name") or ""))}</td>'
+        f'<td>{_fmt_num(r.get("weighted_pnl_vwap"))}</td>'
+        f'<td>{_fmt_num(r.get("weighted_pnl_vwap_buy"))}</td>'
+        f'<td>{_fmt_num(r.get("weighted_pnl_vwap_sell"))}</td>'
+        f'<td>{int(r.get("n_used") or 0)}/{int(r.get("route_count") or 0)}</td></tr>'
+        for r in rows[:10]
+    )
+    return f"""
+<div class="panel"><h2 style="margin-top:0">{_esc(title)}</h2>
+<table><thead><tr><th class="l">名称</th><th>全部</th><th>买入</th><th>卖出</th>
+<th>n_used/route</th></tr></thead><tbody>{body}</tbody></table></div>"""
 
 
 def _ranking_title(dimension: str, side: str) -> str:
@@ -550,17 +600,8 @@ def _ranking_title(dimension: str, side: str) -> str:
 
 
 def _ranking_gate_note(meta: dict[str, Any]) -> str:
-    """排行门槛口径与排除量披露（D4）：噪声组不上榜，但被排除的事实可见。"""
-    if not meta:
-        return ""
-    share = float(meta.get("min_notional_share") or 0.0) * 100.0
-    text = (
-        f'<div class="meta">排行门槛：组样本 n_used ≥ {int(meta.get("min_sample") or 0)}'
-        f" 且组成交额占比 ≥ {share:.1f}%（门槛对象为聚合组）；"
-        f"被排除组：Broker {int(meta.get('excluded_by_broker') or 0)} 个、"
-        f"Algo {int(meta.get('excluded_by_algo') or 0)} 个。</div>"
-    )
-    return text
+    """排行门槛口径与排除量披露（兼容入口）：委托统一文档实现。"""
+    return rd.build_ranking_gate_note({"meta": meta}) if meta else ""
 
 
 def _render_pwp_small_multiples(markets: list[dict[str, Any]]) -> str:
@@ -733,6 +774,11 @@ def _render_impact_breakdown(
     if not impact:
         return ""
     metrics = (weight_coverage or {}).get("metrics") or {}
+    sides = impact.get("sides") or {}
+
+    def side_val(side: str, key: str) -> Any:
+        return (sides.get(side) or {}).get(key)
+
     rows = [
         ("暂时冲击 5min", _fmt_num(impact.get("temp_impact_5min_bps")),
          "成交后 5 分钟价格恢复偏离", "temp_impact_5min_bps"),
@@ -747,8 +793,10 @@ def _render_impact_breakdown(
     ]
     body = "".join(
         f'<tr><td class="l">{_esc(label)}</td><td>{_esc(value)} bps</td>'
+        f'<td>{_esc(_fmt_num(side_val("buy", metric)))}</td>'
+        f'<td>{_esc(_fmt_num(side_val("sell", metric)))}</td>'
         f'<td class="l" style="white-space:normal">'
-        f"{_esc(desc + _weight_note(metrics.get(metric)))}</td></tr>"
+        f"{_esc(desc + rd.fmt_weight_note(metrics.get(metric)))}</td></tr>"
         for label, value, desc, metric in rows
     )
     truncated_count = impact.get("recovery_truncated_count")
@@ -763,7 +811,7 @@ def _render_impact_breakdown(
     return f"""
 <h2>市场冲击分解</h2>
 <div class="panel" style="overflow-x:auto">
-<table><thead><tr><th class="l">冲击维度</th><th>加权值</th><th class="l">说明</th></tr></thead>
+<table><thead><tr><th class="l">冲击维度</th><th>全部 (bps)</th><th>买入 (bps)</th><th>卖出 (bps)</th><th class="l">说明</th></tr></thead>
 <tbody>{body}</tbody></table>
 <div class="meta" style="margin-top:8px">成交额加权（fill × p_avg，与总成交金额同源）；恢复窗口越界时使用次日收盘价作跨日恢复价格。{_esc(truncated_note)}</div>
 </div>"""
@@ -810,7 +858,7 @@ def _render_anomaly_table(anomaly: Optional[dict[str, Any]]) -> str:
             f'<td class="l">{_esc(r.get("exchange") or "")}</td>'
             f'<td class="l">{_esc(r.get("side") or "")}</td>'
             f'<td class="l">{_fmt_money(r.get("notional_local"), r.get("currency"))}</td>'
-            f'<td class="l">{_fmt_money(r.get("notional_usd"), "USD")}</td>'
+            f'<td class="l">{_fmt_usd(r.get("notional_usd"))}</td>'
             f'<td class="l">{_esc(r.get("broker") or "")}</td>'
             f'<td class="l">{_esc(r.get("algo") or "")}</td>'
             f'<td>{_fmt_overfill_cell(r.get("completion_rate"), bool(r.get("overfill")))}</td>'
@@ -830,10 +878,17 @@ def _render_anomaly_table(anomaly: Optional[dict[str, Any]]) -> str:
             f'<td>{_esc("1" if r.get("recovery_truncated") else "")}</td>'
             f'</tr>'
         )
+    anomaly = anomaly or {}
+    notes_html = _anomaly_notes(
+        min(len(anomaly.get("rows") or []), _MAX_ANOMALY_ROWS_RENDERED),
+        truncated,
+        anomaly.get("export_ref"),
+        anomaly.get("throttle"),
+    )
     return f"""
 <h2>异常路由明细（{_esc(str(count))} 条）</h2>
-{_anomaly_notes(len(rendered), truncated, anomaly.get("export_ref"), anomaly.get("throttle"))}
-<div class="scroll-panel">
+    {notes_html}
+    <div class="scroll-panel">
 <table><thead><tr>
 <th class="l">命中规则</th><th class="l">日期</th><th class="l">订单</th><th class="l">路由</th>
 <th class="l">标的</th><th class="l">交易所</th><th class="l">方向</th><th class="l">成交金额(本币)</th><th class="l">成交金额(USD)</th>
@@ -858,30 +913,17 @@ def _anomaly_notes(
     export_ref: Optional[str],
     throttle: Optional[dict[str, Any]] = None,
 ) -> str:
-    """异常明细的截断说明、节流披露（D6）与全量导出链接。"""
-    parts: list[str] = []
-    if truncated > 0:
-        parts.append(
-            f'<div class="warn">已按严重度降序（critical 优先）渲染最严重的前 '
-            f"{rendered} 条异常路由；其余 {truncated} 条未在 HTML 中展开，"
-            f"已计入上方「异常路由」KPI 计数，可缩小时间范围或收紧阈值查看。</div>"
-        )
-    if throttle:
-        bits: list[str] = []
-        if throttle.get("threshold_hits"):
-            bits.append(f"阈值命中 {int(throttle['threshold_hits']):,} 条")
-        if throttle.get("excluded_by_fill_count"):
-            bits.append(f"笔数下限剔除 {int(throttle['excluded_by_fill_count']):,} 条")
-        if throttle.get("excluded_by_notional"):
-            bits.append(f"金额下限剔除 {int(throttle['excluded_by_notional']):,} 条")
-        if throttle.get("floor_exempted"):
-            bits.append(f"严重未完成豁免 {int(throttle['floor_exempted']):,} 条")
-        if bits:
-            parts.append(f'<div class="meta">异常节流：{"；".join(bits)}。</div>')
-        if throttle.get("fill_count_column_missing"):
-            parts.append(
-                '<div class="meta">fill_count 列缺失，笔数下限不生效（fail-open）。</div>'
-            )
+    """异常明细的截断说明、节流披露（D6）与全量导出链接（兼容入口）。"""
+    notes = rd.build_anomaly_notes(
+        {"throttle": throttle or {}},
+        rendered=rendered,
+        truncated=truncated,
+    )
+    parts = [
+        f'<div class="warn">{_esc(n["text"])}</div>' if n["kind"] == "warn"
+        else f'<div class="meta">{_esc(n["text"])}</div>'
+        for n in notes
+    ]
     if export_ref:
         parts.append(
             f'<div class="meta">全量明细导出：<a href="{_esc(export_ref)}" '
@@ -895,24 +937,8 @@ _SAMPLE_COVERAGE_MIN_PCT = rm.SAMPLE_COVERAGE_MIN_PCT
 
 
 def _weight_note(entry: Optional[dict[str, Any]]) -> str:
-    """加权 KPI 的样本量与权重覆盖率后缀（全角空格分隔，内联于卡片副标题）。
-
-    条数覆盖与权重覆盖必须并列披露：BDIB 缺口集中在少数大单时，条数覆盖可以很高
-    而权重覆盖很低 —— 此时均值是子样本口径，量级不足以支撑跨期对比结论。
-    """
-    if not entry:
-        return ""
-    parts: list[str] = []
-    n_used, n_total = entry.get("n_used"), entry.get("n_total")
-    if n_used is not None and n_total:
-        parts.append(
-            f"样本 {n_used:,}/{n_total:,}（{_fmt_pct_raw(entry.get('sample_pct'))}）"
-        )
-    if entry.get("weight_pct") is not None:
-        parts.append(f"权重覆盖 {_fmt_pct_raw(entry.get('weight_pct'))}")
-    if entry.get("insufficient"):
-        parts.append("样本/权重覆盖不足，结论仅供参考")
-    return "".join(f"　{part}" for part in parts)
+    """加权 KPI 的样本量与权重覆盖率后缀（委托共享实现，与前端逐字一致）。"""
+    return rd.fmt_weight_note(entry)
 
 
 def _sample_note(n_used: Optional[int], n_total: Optional[int]) -> str:
@@ -935,16 +961,20 @@ def _ranking_sample(row: dict[str, Any]) -> str:
 
 
 def _svg_histogram(histogram: Optional[dict[str, Any]]) -> str:
-    """pnl_vwap 直方图（纵向柱形）+ 样本量披露。
-
-    分布仅覆盖 pnl_vwap 非 NULL 的路由（BDIB 覆盖子集），图下标注
-    「样本 N/M」以免读者误以为分布覆盖全部路由而低估尾部风险。
-    """
+    """pnl_vwap 直方图（纵向柱形；有方向拆分时按买/卖/其他堆叠）+ 样本量披露。"""
     histogram = histogram or {}
     buckets = histogram.get("buckets") or []
     if not buckets:
         return _empty_hint("无 pnl_vwap 数据")
-    counts = [b["count"] for b in buckets]
+    has_side = any(
+        b.get("buy_count") is not None or b.get("sell_count") is not None
+        or b.get("other_count") is not None
+        for b in buckets
+    )
+    counts = [
+        sum((b.get("buy_count") or 0, b.get("sell_count") or 0, b.get("other_count") or 0))
+        for b in buckets
+    ] if has_side else [b["count"] for b in buckets]
     max_c = max(counts) or 1
     n = len(buckets)
     plot_w = _CHART_W - _PAD_L - _PAD_R
@@ -952,12 +982,29 @@ def _svg_histogram(histogram: Optional[dict[str, Any]]) -> str:
     bar_w = plot_w / n
     parts = [_svg_frame(max_c, "count")]
     for i, b in enumerate(buckets):
-        h = b["count"] / max_c * plot_h
         x = _PAD_L + i * bar_w
+        if has_side:
+            y_base = _PAD_T + plot_h
+            for key, color in (("buy_count", _COLOR_POS), ("sell_count", _COLOR_NEG), ("other_count", "#8d6e63")):
+                seg = (b.get(key) or 0) / max_c * plot_h
+                y_base -= seg
+                parts.append(
+                    f'<rect x="{x + 1:.1f}" y="{y_base:.1f}" width="{max(bar_w - 2, 1):.1f}" '
+                    f'height="{seg:.1f}" fill="{color}" rx="1">'
+                    f"<title>[{b['lower']:.2f}, {b['upper']:.2f}): {b['count']}（{key} {b.get(key) or 0}）</title></rect>"
+                )
+        else:
+            h = b["count"] / max_c * plot_h
+            parts.append(
+                f'<rect x="{x + 1:.1f}" y="{_PAD_T + plot_h - h:.1f}" '
+                f'width="{max(bar_w - 2, 1):.1f}" height="{h:.1f}" fill="{_COLOR_BAR}" rx="1">'
+                f"<title>[{b['lower']:.2f}, {b['upper']:.2f}): {b['count']}</title></rect>"
+            )
+    if has_side:
         parts.append(
-            f'<rect x="{x + 1:.1f}" y="{_PAD_T + plot_h - h:.1f}" '
-            f'width="{max(bar_w - 2, 1):.1f}" height="{h:.1f}" fill="{_COLOR_BAR}" rx="1">'
-            f"<title>[{b['lower']:.2f}, {b['upper']:.2f}): {b['count']}</title></rect>"
+            f'<text x="{_PAD_L + 4}" y="{_PAD_T + 12}" fill="{_COLOR_POS}" font-size="10">买入</text>'
+            f'<text x="{_PAD_L + 44}" y="{_PAD_T + 12}" fill="{_COLOR_NEG}" font-size="10">卖出</text>'
+            f'<text x="{_PAD_L + 84}" y="{_PAD_T + 12}" fill="#8d6e63" font-size="10">其他</text>'
         )
     parts.append(
         f'<text x="{_PAD_L + plot_w / 2:.0f}" y="{_CHART_H - 8}" fill="#7d8fa3" '
@@ -989,12 +1036,23 @@ def _svg_daily_series(series: list[dict[str, Any]]) -> str:
     if not left_valid and not right_valid:
         return _empty_hint("无按日数据")
 
+    # 方向拆分线（买入/卖出）与总走势共用左轴，避免各自归一制造伪交叉
+    side_specs = [
+        ("weighted_pnl_vwap_buy", _COLOR_POS, "加权 pnl_vwap（买入）"),
+        ("weighted_pnl_vwap_sell", _COLOR_NEG, "加权 pnl_vwap（卖出）"),
+    ]
+    side_series = [
+        (key, [s.get(key) for s in series], color, name)
+        for key, color, name in side_specs
+        if any(s.get(key) is not None for s in series)
+    ]
+    side_valid = [v for _, vals, _, _ in side_series for v in vals if v is not None]
     # 双轴刻度需要左右各留标签宽度，局部覆盖全局画布内边距
     pad_l, pad_r, pad_t, pad_b = 52, 48, 16, 32
     plot_w = _CHART_W - pad_l - pad_r
     plot_h = _CHART_H - pad_t - pad_b
     # 左轴：对称含零（max(|min|,|max|) 双向扩展 + 10% 头距）
-    l_span = max((abs(v) for v in left_valid), default=0.0) * 1.1 or 1.0
+    l_span = max((abs(v) for v in left_valid + side_valid), default=0.0) * 1.1 or 1.0
     l_lo, l_hi = -l_span, l_span
     # 右轴：零锚定（参与率非负，[0, max×1.1]）
     r_hi = (max(right_valid) if right_valid else 1.0) * 1.1 or 1.0
@@ -1046,6 +1104,21 @@ def _svg_daily_series(series: list[dict[str, Any]]) -> str:
             f'<text x="{_CHART_W - pad_r - 130}" y="{legend_y}" fill="{color}" '
             f'font-size="11">{name}</text>'
         )
+    for extra_idx, (_, values, color, name) in enumerate(side_series):
+        pts = " ".join(
+            f"{_x(i):.1f},{_map_y(v, l_lo, l_hi):.1f}"
+            for i, v in enumerate(values)
+            if v is not None
+        )
+        if pts:
+            parts.append(
+                f'<polyline points="{pts}" fill="none" stroke="{color}" stroke-width="1.2" '
+                'stroke-dasharray="3 3" opacity="0.8"/>'
+            )
+        parts.append(
+            f'<text x="{_CHART_W - pad_r - 130}" y="{pad_t + 10 + 14 * (2 + extra_idx)}" '
+            f'fill="{color}" font-size="10">{_esc(name)}</text>'
+        )
     parts.append(_x_axis_labels([s["date"][4:] for s in series]))
     return _svg_wrap(parts)
 
@@ -1096,14 +1169,30 @@ def _svg_hbar(rows: list[dict[str, Any]], title: str) -> str:
 def _svg_pwp_curve(
     points: list[dict[str, Any]],
     domain: Optional[tuple[float, float]] = None,
+    show_side: bool = False,
 ) -> str:
-    """PWP 五档位均值曲线；``domain`` 传入 (lo, hi) 时按共享值域映射。
+    """PWP 分档位均值曲线；``domain`` 传入 (lo, hi) 时按共享值域映射。
 
     F-d（第八轮复核）：小多图若各面板独立归一，同一高度在不同面板代表不同
-    bps 值 —— 为其而生的小图恰恰无法做跨市场视觉比较。domain 由调用方
+    bps 值 —— 为此而生的小图恰恰无法做跨市场视觉比较。domain 由调用方
     （小多图）跨面板统一计算后传入；缺省 None 保持独立归一（聚合面板不受影响）。
+    ``show_side=True`` 时并列渲染买入/卖出两条曲线（与前端 PWP 方向拆分对齐）。
     """
-    valid = [p["avg_pwp"] for p in points if p.get("avg_pwp") is not None]
+    side_specs = [
+        ("avg_pwp_buy", _COLOR_POS, "买入"),
+        ("avg_pwp_sell", _COLOR_NEG, "卖出"),
+    ] if show_side else []
+    side_series = [
+        (key, color, name)
+        for key, color, name in side_specs
+        if any(p.get(key) is not None for p in points)
+    ]
+    valid = [
+        p.get(key)
+        for p in points
+        for key in ["avg_pwp", *[s[0] for s in side_series]]
+        if p.get(key) is not None
+    ]
     if not valid:
         return _empty_hint("无 PWP 数据")
     if domain is not None:
@@ -1122,23 +1211,35 @@ def _svg_pwp_curve(
         def _pt(i: int, v: Optional[float]) -> tuple[Optional[float], Optional[float]]:
             return _point_xy(i, v, values, len(points))
     parts = [_svg_frame(1.0, "")]
-    pts = " ".join(
-        f"{x:.1f},{y:.1f}"
-        for x, y in (_pt(i, p.get("avg_pwp")) for i, p in enumerate(points))
-        if x is not None
-    )
-    if pts:
-        parts.append(f'<polyline points="{pts}" fill="none" stroke="{_COLOR_LINE1}" stroke-width="2"/>')
-    for i, p in enumerate(points):
-        x, y = _pt(i, p.get("avg_pwp"))
-        if x is None:
-            continue
+    series = [("avg_pwp", _COLOR_LINE1, "全部"), *side_series]
+    for key, color, name in series:
+        pts = " ".join(
+            f"{x:.1f},{y:.1f}"
+            for x, y in (_pt(i, p.get(key)) for i, p in enumerate(points))
+            if x is not None
+        )
+        if pts:
+            dash = ' stroke-dasharray="4 3"' if key == "avg_pwp" and side_series else ""
+            parts.append(
+                f'<polyline points="{pts}" fill="none" stroke="{color}" stroke-width="2"{dash}/>'
+            )
+        if key == "avg_pwp":
+            for i, p in enumerate(points):
+                x, y = _pt(i, p.get(key))
+                if x is None:
+                    continue
+                parts.append(
+                    f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" fill="{color}"/>'
+                    f'<text x="{x:.1f}" y="{y - 10:.1f}" fill="#9fb3c8" font-size="10" '
+                    f'text-anchor="middle">{_fmt_num(p.get(key))}</text>'
+                    f'<text x="{x:.1f}" y="{_CHART_H - 8}" fill="#7d8fa3" font-size="10" '
+                    f'text-anchor="middle">{p["rate"]}%</text>'
+                )
+    if side_series:
         parts.append(
-            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" fill="{_COLOR_LINE1}"/>'
-            f'<text x="{x:.1f}" y="{y - 10:.1f}" fill="#9fb3c8" font-size="10" text-anchor="middle">'
-            f'{_fmt_num(p.get("avg_pwp"))}</text>'
-            f'<text x="{x:.1f}" y="{_CHART_H - 8}" fill="#7d8fa3" font-size="10" text-anchor="middle">'
-            f'{p["rate"]}%</text>'
+            f'<text x="{_PAD_L + 4}" y="{_PAD_T + 12}" fill="{_COLOR_LINE1}" font-size="10">全部</text>'
+            f'<text x="{_PAD_L + 44}" y="{_PAD_T + 12}" fill="{_COLOR_POS}" font-size="10">买入</text>'
+            f'<text x="{_PAD_L + 84}" y="{_PAD_T + 12}" fill="{_COLOR_NEG}" font-size="10">卖出</text>'
         )
     return _svg_wrap(parts)
 
@@ -1180,106 +1281,67 @@ def _tca_gap_dates(health: Optional[dict[str, Any]]) -> set[str]:
     return set(health.get("tca_gap_dates") or [])
 
 
-#: 评估章节展示的告警上限（报告是归档物，篇幅必须受控）
-_MAX_EVALUATION_ALERTS = 6
+#: 评估章节展示的告警上限（报告是归档物，篇幅必须受控；与 report_document 同源）
+_MAX_EVALUATION_ALERTS = MAX_EVALUATION_ALERTS
 
 
 def _signed(value: Optional[float], digits: int = 2) -> str:
-    """带符号数值（``None`` → ``—``）。"""
-    if value is None:
-        return "—"
-    try:
-        return f"{float(value):+,.{digits}f}"
-    except (TypeError, ValueError):
-        return "—"
+    """带符号数值（``None`` → ``—``）；委托共享格式化。"""
+    return rd.fmt_signed(value, digits)
 
 
 def _render_evaluation_section(evaluation: Optional[dict[str, Any]]) -> str:
-    """算法执行质量综合评估**摘要**（027）。
+    """算法执行质量综合评估摘要（兼容入口）：渲染统一文档块。"""
+    return _render_evaluation_block(rd.build_evaluation_summary(evaluation) or {})
 
-    只渲染摘要（每维度最优 / 最差 + 置信度 + 可检测效应 + 告警）；完整分组与检验
-    明细由 `POST /api/tca/evaluation/report` 提供 —— 报告是归档物，篇幅必须受控。
-    两处消费**同一编排函数**的同一份 payload，不存在第二套口径。
-    """
-    if not evaluation:
+
+def _render_evaluation_block(data: dict[str, Any]) -> str:
+    if not data or not data.get("dimensions"):
         return ""
-    blocks = (evaluation.get("sections") or {}).get("dimensions") or []
-    if not blocks:
-        return ""
-
-    from html import escape as _escape
-
-    primary = evaluation.get("primary_benchmark", "")
-    rows_html: list[str] = []
-    alerts: list[str] = []
-    for block in blocks:
-        highlights = block.get("highlights") or {}
-        best = highlights.get("best") or {}
-        worst = highlights.get("worst") or {}
-        confidence = sorted(
-            {row["vs_others"]["confidence"] for row in (block.get("rows") or [])}
-        )
-        rows_html.append(
-            "<tr>"
-            f"<td>{_escape(str(block.get('dimension', '')))}</td>"
-            f"<td>{block.get('group_count', 0)}</td>"
-            f"<td>{_escape(str(best.get('label', '—')))} "
-            f"({_signed(best.get('difference'))})</td>"
-            f"<td>{_escape(str(worst.get('label', '—')))} "
-            f"({_signed(worst.get('difference'))})</td>"
-            f"<td>{_escape('/'.join(confidence) or '—')}</td>"
-            f"<td>{_signed(highlights.get('minimum_detectable_effect'))}</td>"
-            "</tr>"
-        )
-        alerts.extend(
-            f"{block.get('dimension')}：{item}" for item in (highlights.get("alerts") or [])
-        )
-
-    alerts_html = "".join(
-        f"<li>{_escape(item)}</li>" for item in alerts[:_MAX_EVALUATION_ALERTS]
+    rows_html = "".join(
+        "<tr>"
+        f"<td>{_esc(row.get('dimension') or '')}</td>"
+        f"<td>{_esc(row.get('group_count') or '')}</td>"
+        f"<td>{_esc(row.get('best') or '')}</td>"
+        f"<td>{_esc(row.get('worst') or '')}</td>"
+        f"<td>{_esc(row.get('confidence') or '')}</td>"
+        f"<td>{_esc(row.get('mde') or '')}</td>"
+        "</tr>"
+        for row in data.get("dimensions") or []
     )
-    extra_html = _render_evaluation_extra(evaluation.get("sections") or {})
+    alerts_html = "".join(
+        f"<li>{_esc(item)}</li>" for item in data.get("alerts") or []
+    )
+    extra_html = "\n".join(
+        part for part in (
+            _render_pairing_block(data.get("pairing")),
+            _render_ranking_block(data.get("ranking")),
+            _render_broker_scores_block(data.get("broker_scores")),
+        ) if part
+    )
     return f"""<div class="section">
 <h2>算法执行质量综合评估</h2>
-<p>主基准 {_escape(str(primary))}；组间比较在控制维度（Exchange / 时段 / 流动性 / 波动率）
-的<b>共同层内</b>进行并按层样本量加权合并，层覆盖率与置信度随行披露 —— 构成差异为
-披露项，不阻断结论。完整分组与检验明细见前端 Evaluation 视图。</p>
+<p>主基准 {_esc(str(data.get('primary_benchmark') or ''))}；{_esc(str(data.get('intro') or ''))}</p>
 <table>
 <thead><tr><th>比较维度</th><th>分组数</th><th>相对其余最优（差异 bps）</th>
 <th>相对其余最差（差异 bps）</th><th>置信度</th><th>可检测效应</th></tr></thead>
-<tbody>{''.join(rows_html)}</tbody>
+<tbody>{rows_html}</tbody>
 </table>
 {extra_html}
 <ul>{alerts_html}</ul>
 </div>"""
 
 
-def _render_pairing_section(pairing: dict[str, Any]) -> list[str]:
-    coverage = pairing.get("coverage") or {}
-    if not coverage:
-        return []
-    parts = [
-        "<h3>D1 订单内配对</h3>",
-        (
-            "<p>可配对订单 {c}/{t}（{p}%）；配对组 {g}；组内路由 {r}；券商 {b}。</p>".format(
-                c=coverage.get("candidate_orders", 0),
-                t=coverage.get("total_orders", 0),
-                p=_fmt_num(coverage.get("candidate_pct"), 2),
-                g=coverage.get("groups", 0),
-                r=coverage.get("grouped_routes", 0),
-                b=coverage.get("brokers", 0),
-            )
-        ),
-    ]
-    tests = pairing.get("broker_pair_tests") or []
+def _render_pairing_block(pairing: Optional[dict[str, Any]]) -> str:
+    if not pairing:
+        return ""
+    parts = ["<h3>D1 订单内配对</h3>", f"<p>{_esc(str(pairing.get('coverage_line') or ''))}</p>"]
+    tests = pairing.get("tests") or []
     if tests:
         rows = "".join(
-            f"<tr><td>{_html_escape(str(t.get('broker_a', '')))} vs "
-            f"{_html_escape(str(t.get('broker_b', '')))}</td>"
-            f"<td>{t.get('pairs', 0)}</td>"
-            f"<td>{_fmt_num(t.get('median_diff_bps'), 2)}</td>"
-            f"<td>{_fmt_num((t.get('wilcoxon') or {}).get('p_value'), 4)}</td></tr>"
-            for t in tests[:5]
+            f"<tr><td>{_esc(row.get('pair') or '')}</td><td>{_esc(row.get('pairs') or '')}</td>"
+            f"<td>{_esc(row.get('median') or '')}</td><td>{_esc(row.get('p') or '')}</td></tr>"
+            for row in tests
         )
         parts.append(
             "<table><thead><tr><th>券商对</th><th>对数</th>"
@@ -1287,98 +1349,46 @@ def _render_pairing_section(pairing: dict[str, Any]) -> list[str]:
             + rows + "</tbody></table>"
         )
     else:
-        parts.append("<p>配对组不足，未形成券商对检验。</p>")
-    return parts
+        parts.append(f"<p>{_esc(str(pairing.get('empty_text') or ''))}</p>")
+    return "\n".join(parts)
 
 
-def _render_ranking_section(ranking: dict[str, Any]) -> list[str]:
-    units = sorted(
-        (ranking.get("units") or []),
-        key=lambda u: u.get("posterior_mean") if u.get("posterior_mean") is not None else 0,
-    )[:5]
-    if not (ranking.get("available") and units):
-        return []
-    parts = ["<h3>券商排名 v2（后验均值 + 区间）</h3>"]
+def _render_ranking_block(ranking: Optional[dict[str, Any]]) -> str:
+    if not ranking:
+        return ""
     rows = "".join(
-        f"<tr><td>{_html_escape(str(u.get('broker', '')))}</td>"
-        f"<td>{u.get('n', 0)}</td>"
-        f"<td>{_fmt_num(u.get('posterior_mean'), 2)}</td>"
-        f"<td>[{_fmt_num(u.get('posterior_ci_low'), 2)}, "
-        f"{_fmt_num(u.get('posterior_ci_high'), 2)}]</td>"
-        f"<td>{_fmt_num((u.get('p_top_k') or 0) * 100, 1)}%</td></tr>"
-        for u in units
+        f"<tr><td>{_esc(row.get('broker') or '')}</td><td>{_esc(row.get('n') or '')}</td>"
+        f"<td>{_esc(row.get('mean') or '')}</td><td>{_esc(row.get('ci') or '')}</td>"
+        f"<td>{_esc(row.get('p_top_k') or '')}</td></tr>"
+        for row in ranking.get("rows") or []
     )
-    parts.append(
+    parts = [
+        f"<h3>{_esc(str(ranking.get('title') or ''))}</h3>",
         "<table><thead><tr><th>券商</th><th>样本</th><th>后验均值 bps</th>"
         "<th>95% 区间</th><th>P(top-k)</th></tr></thead><tbody>"
-        + rows + "</tbody></table>"
-    )
-    indist = ranking.get("indistinguishable") or []
-    if indist:
-        parts.append(
-            f"<p>不可区分集合 {len(indist)} 家："
-            f"{_html_escape(' / '.join(indist[:12]))}"
-            f"{' …' if len(indist) > 12 else ''}</p>"
-        )
-    return parts
-
-
-def _snapshot_cost_value(snapshot: dict[str, Any]) -> Any:
-    return next(
-        (
-            component.get("value")
-            for component in (snapshot.get("components") or [])
-            if component.get("name") == "cost" and component.get("value") is not None
-        ),
-        0,
-    )
-
-
-def _score_component(snapshot: dict[str, Any], name: str) -> dict[str, Any]:
-    return next(
-        (c for c in (snapshot.get("components") or []) if c.get("name") == name),
-        {},
-    )
-
-
-def _render_broker_scores_section(scores: dict[str, Any]) -> list[str]:
-    snapshots = sorted(
-        (scores.get("snapshots") or []),
-        key=_snapshot_cost_value,
-    )[:5]
-    if not (scores.get("available") and snapshots):
-        return []
-    rows = "".join(
-        f"<tr><td>{_html_escape(str(s.get('broker', '')))}</td>"
-        f"<td>{_fmt_num(_score_component(s, 'cost').get('value'), 2)}</td>"
-        f"<td>{_fmt_num(_score_component(s, 'tail_risk').get('value'), 2)}</td>"
-        f"<td>{_fmt_num(_score_component(s, 'completion').get('value'), 2)}</td>"
-        f"<td>{_fmt_num(_score_component(s, 'opportunity_cost').get('value'), 2)}</td>"
-        f"<td>{_fmt_num(_score_component(s, 'operational').get('value'), 2)}</td></tr>"
-        for s in snapshots
-    )
-    return [
-        "<h3>券商分项得分（只出分项，不合成）</h3>",
-        (
-            "<table><thead><tr><th>券商</th><th>成本 bps</th><th>尾部 z</th>"
-            "<th>完成率</th><th>机会成本</th><th>运营</th></tr></thead><tbody>"
-            + rows + "</tbody></table>"
-        ),
-        "<p>信息泄露分项当前不可得（S10 未进 CostView 作用域），以 — 披露。</p>",
+        + rows + "</tbody></table>",
     ]
-
-
-def _render_evaluation_extra(sections: dict[str, Any]) -> str:
-    """D1 配对 / 排名 v2 / 券商分项得分的归档摘要（2026-11-27 节点三披露）。
-
-    报告是归档物，仅保留可审计摘要（Top 5）；完整明细仍由评估 API 提供。
-    """
-    parts = [
-        *_render_pairing_section(sections.get("pairing") or {}),
-        *_render_ranking_section(sections.get("ranking") or {}),
-        *_render_broker_scores_section(sections.get("broker_scores") or {}),
-    ]
+    if ranking.get("indistinguishable"):
+        parts.append(f"<p>{_esc(str(ranking['indistinguishable']))}</p>")
     return "\n".join(parts)
+
+
+def _render_broker_scores_block(scores: Optional[dict[str, Any]]) -> str:
+    if not scores:
+        return ""
+    rows = "".join(
+        f"<tr><td>{_esc(row.get('broker') or '')}</td><td>{_esc(row.get('cost') or '')}</td>"
+        f"<td>{_esc(row.get('tail_risk') or '')}</td><td>{_esc(row.get('completion') or '')}</td>"
+        f"<td>{_esc(row.get('opportunity_cost') or '')}</td><td>{_esc(row.get('operational') or '')}</td></tr>"
+        for row in scores.get("rows") or []
+    )
+    return (
+        f"<h3>{_esc(str(scores.get('title') or ''))}</h3>"
+        "<table><thead><tr><th>券商</th><th>成本 bps</th><th>尾部 z</th>"
+        "<th>完成率</th><th>机会成本</th><th>运营</th></tr></thead><tbody>"
+        + rows + "</tbody></table>"
+        f"<p>{_esc(str(scores.get('note') or ''))}</p>"
+    )
 
 
 def _render_coverage_table(
@@ -1559,9 +1569,11 @@ def _coverage_bg(pct: Optional[float]) -> str:
 
 def _coverage_text(pct: Optional[float], sla_pct: Optional[float]) -> str:
     """覆盖率文本：双口径一致时只显示一个值，避免列宽膨胀。"""
+    if sla_pct is None:
+        return rd.NULL_TEXT if pct is None else f"{pct:.1f}"
     if pct is None:
-        return "-" if sla_pct is None else f"{sla_pct:.1f}"
-    if sla_pct is None or abs(sla_pct - pct) < 0.05:
+        return f"{sla_pct:.1f}"
+    if abs(sla_pct - pct) < 0.05:
         return f"{pct:.1f}"
     return f"{pct:.1f} / {sla_pct:.1f}"
 
@@ -1578,7 +1590,7 @@ def _coverage_cell(
     虚线边框区分，避免被误判为数据缺陷。
     """
     if pct is None and sla_pct is None:
-        return '<td style="color:#5f7186">-</td>'
+        return f'<td style="color:#5f7186">{rd.NULL_TEXT}</td>'
     # 底色由 SLA 口径决定：SLA 无值（SLA 分母为 0）时回退原始口径，避免整格失色
     bg_pct = sla_pct if sla_pct is not None else pct
     style = f"background:{_coverage_bg(bg_pct)}"
@@ -1598,42 +1610,28 @@ def _empty_hint(text: str) -> str:
 
 
 def _fmt_num(value: Optional[float], digits: int = 2) -> str:
-    """数值格式化，None → '-'。"""
-    if value is None:
-        return "-"
-    return f"{value:,.{digits}f}"
+    """数值格式化（共享实现：最多 2 位小数、省尾零，空值 → —）。"""
+    return rd.fmt_num(value, digits)
 
 
 def _fmt_hit(hit: dict[str, Any]) -> str:
-    """命中规则展示：标签 + 超限具体数值（含单位）。"""
-    value = hit.get("value")
-    unit = hit.get("unit")
-    suffix = " bps" if unit == "bps" else "%"
-    val = _fmt_num(value, 1) if value is not None else "-"
-    return f"{hit.get('label', '')} {val}{suffix}"
+    """命中规则展示：标签 + 超限具体数值（含单位），委托共享实现。"""
+    return rd.fmt_hit(hit)
 
 
 def _fmt_big(value: Optional[float]) -> str:
-    """大数值缩写（K/M/B）。"""
-    if value is None:
-        return "-"
-    abs_v = abs(value)
-    if abs_v >= 1e9:
-        return f"{value / 1e9:.2f}B"
-    if abs_v >= 1e6:
-        return f"{value / 1e6:.2f}M"
-    if abs_v >= 1e3:
-        return f"{value / 1e3:.1f}K"
-    return f"{value:.0f}"
+    """大数值缩写（K/M/B，无币种前缀），委托共享实现。"""
+    return rd.fmt_big(value)
+
+
+def _fmt_usd(value: Optional[float]) -> str:
+    """USD 金额缩写（带 $ 前缀），与前端 formatMoney 同实现。"""
+    return rd.fmt_usd(value)
 
 
 def _fmt_money(value: Optional[float], currency: Optional[str]) -> str:
-    """成交金额格式化（带币种前缀）；None → '-'。"""
-    if value is None:
-        return "-"
-    ccy = (currency or "").upper()
-    prefix = f"{ccy} " if ccy else ""
-    return f"{prefix}{_fmt_big(value)}"
+    """本币金额格式化（带币种前缀，无 $ 叠加）；空值 → —。"""
+    return rd.fmt_local_money(value, currency)
 
 
 def _fx_coverage_sub(kpi: dict[str, Any]) -> str:
@@ -1654,21 +1652,13 @@ def _fx_coverage_sub(kpi: dict[str, Any]) -> str:
 
 def _fmt_risk(stddev: Optional[float], cvar: Optional[float]) -> str:
     """风险卡片：stddev / CVaR 合并展示。"""
-    if stddev is None and cvar is None:
-        return "-"
-    s = "-" if stddev is None else f"{stddev:.2f}"
-    c = "-" if cvar is None else f"{cvar:.2f}"
-    return f"{s} / {c}"
+    return f"{rd.fmt_num(stddev)} / {rd.fmt_num(cvar)}"
 
 
 def _fmt_order_par_rate(value: Optional[float], flagged: bool = False) -> str:
-    """单路由订单参与率展示（= 该路由 par_rate，可 > 100%）。
-
-    可能 > 100%（语义上即「参与率超过市场成交量」的数据异常信号），故不封顶；
-    命中 order_par_single_gt100 规则时追加标记。
-    """
+    """单路由订单参与率展示（= 该路由 par_rate，可 > 100%）。"""
     if value is None:
-        return "-"
+        return rd.NULL_TEXT
     text = f"{value * 100.0:.2f}%"
     if not flagged:
         return text
@@ -1676,15 +1666,11 @@ def _fmt_order_par_rate(value: Optional[float], flagged: bool = False) -> str:
 
 
 def _fmt_order_par_cell(row: dict[str, Any]) -> str:
-    """订单参与率单元格（F2）：单路由显示自身参与率，多路由显示组内最大路由参与率。
-
-    多路由订单的 ``par_sum`` 不可加总（各路由共享同一市场成交量分母），故不展示
-    求和值，改用 ``max(route par_rate)`` 并标注路由数，使「不可加总」在行内可见。
-    """
+    """订单参与率单元格（F2）：单路由显示自身，多路由显示组内最大。"""
     routes = row.get("order_par_routes")
     if routes is not None and int(routes) > 1:
         max_rate = row.get("order_par_max")
-        text = "-" if max_rate is None else f"max {max_rate * 100.0:.2f}%"
+        text = rd.NULL_TEXT if max_rate is None else f"max {max_rate * 100.0:.2f}%"
         tag = (
             '<span class="tag tag-overfill">&gt;100%</span>'
             if row.get("par_suspect") else ""
@@ -1696,31 +1682,18 @@ def _fmt_order_par_cell(row: dict[str, Any]) -> str:
 
 
 def _fmt_int(value: Optional[float]) -> str:
-    """整数（如填充笔数）格式化，None → '-'；带千分位。"""
-    if value is None:
-        return "-"
-    try:
-        return f"{int(value):,}"
-    except (TypeError, ValueError):
-        return "-"
+    """整数（如填充笔数）格式化，空值 → —；带千分位。"""
+    return rd.fmt_int(value)
 
 
 def _fmt_pct(value: Optional[float]) -> str:
-    """百分比展示（0-1 小数 → %，None → '-'）。
-
-    不做封顶：完成率 > 100%（fill > RouteShares）属数据矛盾，应显式暴露而非
-    被展示层掩盖（由 overfill_pct 规则与 overfill 标记承接）。
-    """
-    if value is None:
-        return "-"
-    return f"{value * 100.0:.2f}%"
+    """百分比展示（0-1 小数 → %，不封顶，空值 → —）。"""
+    return rd.fmt_pct(value)
 
 
 def _fmt_pct_raw(value: Optional[float]) -> str:
-    """已是百分数（0-100）的值展示，None → '-'。"""
-    if value is None:
-        return "-"
-    return f"{value:.2f}%"
+    """已是百分数（0-100）的值展示，空值 → —。"""
+    return rd.fmt_pct_raw(value)
 
 
 def _fmt_overfill_cell(value: Optional[float], flagged: bool) -> str:
@@ -1733,13 +1706,7 @@ def _fmt_overfill_cell(value: Optional[float], flagged: bool) -> str:
 
 def _fmt_duration(seconds: Optional[float]) -> str:
     """历时展示：秒 → 分钟/小时。"""
-    if seconds is None:
-        return "-"
-    if seconds >= 3600:
-        return f"{seconds / 3600:.1f}h"
-    if seconds >= 60:
-        return f"{seconds / 60:.1f}m"
-    return f"{seconds:.0f}s"
+    return rd.fmt_duration(seconds)
 
 
 def _trunc(text: str, max_len: int) -> str:

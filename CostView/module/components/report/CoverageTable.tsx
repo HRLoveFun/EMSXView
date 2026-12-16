@@ -10,10 +10,25 @@ function coverageBg(pct: number | null): string {
   return 'bg-red-900/40';
 }
 
-/** 指标覆盖率表（日期 × 指标，单元格按覆盖率着色，BDIB 依赖指标带 *） */
-export function CoverageTable({ coverage }: { coverage?: MetricCoverageReport | null }) {
+/** 指标覆盖率表（日期 × 指标，单元格按 SLA 着色，BDIB 依赖指标带 *）
+ *
+ *  与 HTML 报告对齐：BDIB 缺口日暗红行、TCA 整日缺失日橙底行高亮；
+ *  结构性必然 NULL 指标加虚线边框；原始为空但 SLA 有值时展示 SLA 值。
+ */
+export function CoverageTable({
+  coverage,
+  gapDates = [],
+  tcaGapDates = [],
+}: {
+  coverage?: MetricCoverageReport | null;
+  gapDates?: string[];
+  tcaGapDates?: string[];
+}) {
   if (!coverage || !coverage.rows.length) return null;
   const dependent = new Set(coverage.bdib_dependent_metrics ?? []);
+  const expectedNull = new Set(coverage.expected_null_metrics ?? []);
+  const gapSet = new Set(gapDates);
+  const tcaGapSet = new Set(tcaGapDates.filter((date) => !gapSet.has(date)));
   const overall = coverage.overall;
   return (
     <Card>
@@ -21,7 +36,8 @@ export function CoverageTable({ coverage }: { coverage?: MetricCoverageReport | 
         <CardTitle className="text-sm">
           指标覆盖率（%）
           <span className="ml-2 text-[10px] text-muted-foreground">
-            * = 依赖 BDIB 行情；单元格＝原始 / SLA（底色按 SLA，悬停查看 NULL 原因）
+            * = 依赖 BDIB 行情；单元格＝原始 / SLA（底色按 SLA，悬停查看 NULL 原因）；
+            暗红行＝BDIB 缺口日；橙底行＝TCA 整日缺失
             {overall?.coverage != null
               ? `；整体 原始 ${overall.coverage.toFixed(2)}% / SLA ${overall.sla_coverage?.toFixed(2) ?? '—'}%`
               : ''}
@@ -42,7 +58,14 @@ export function CoverageTable({ coverage }: { coverage?: MetricCoverageReport | 
             </thead>
             <tbody>
               {coverage.rows.map((row) => (
-                <tr key={row.date} className="border-t border-muted">
+                <tr
+                  key={row.date}
+                  className={`border-t border-muted ${gapSet.has(row.date)
+                    ? 'bg-red-950/40'
+                    : tcaGapSet.has(row.date)
+                      ? 'bg-amber-950/40'
+                      : ''}`}
+                >
                   <td className="py-0.5 pr-2 text-left text-muted-foreground">{row.date}</td>
                   <td className="py-0.5 pr-2 text-right">{row.total_routes}</td>
                   {coverage.metrics.map((m) => {
@@ -50,14 +73,15 @@ export function CoverageTable({ coverage }: { coverage?: MetricCoverageReport | 
                     const sla = row.sla_coverage?.[m];
                     const reason = row.null_reasons?.[m];
                     const text = v == null
-                      ? '—'
+                      ? (sla == null ? '—' : sla.toFixed(1))
                       : sla == null || Math.abs(sla - v) < 0.05
                         ? v.toFixed(1)
                         : `${v.toFixed(1)} / ${sla.toFixed(1)}`;
+                    const expected = expectedNull.has(m);
                     return (
                       <td
                         key={m}
-                        className={`py-0.5 pr-2 text-right ${coverageBg(sla ?? v)}`}
+                        className={`py-0.5 pr-2 text-right ${coverageBg(sla ?? v)} ${expected ? 'border border-dashed border-muted-foreground/60' : ''}`}
                         title={reason ? `NULL 原因：${reason}` : undefined}
                       >
                         {text}

@@ -60,6 +60,7 @@ from .env_context import (
     env_coverage,
 )
 from .report_spec import REPORT_SPEC, SPEC_VERSION, footer_text
+from .report_document import REPORT_SECTIONS, build_report_document
 
 __all__ = [
     "LAST_PRESETS",
@@ -97,4 +98,6 @@ __all__ = [
     "REPORT_SPEC",
     "SPEC_VERSION",
     "footer_text",
+    "REPORT_SECTIONS",
+    "build_report_document",
 ]

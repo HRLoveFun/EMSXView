@@ -4,15 +4,12 @@ import type { ReactNode } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import {
   appendNote,
-  formatInt,
   formatMoney,
-  formatNum,
+  formatReportNum,
   formatPct,
   formatRisk,
-  formatShares,
   formatUnfilledSub,
   formatWeightCoverage,
-  formatZeroFillSub,
 } from '../../lib/report-format';
 import type { TcaReportSummary } from '../../types';
 import { PNL_VWAP_LABELS, PNL_VWAP_TOOLTIPS } from '../../lib/metric-labels';
@@ -36,7 +33,7 @@ const sideSplitLine = (buy: string, sell: string): ReactNode => (
   </div>
 );
 
-/** KPI 卡片区（与 HTML 报告一致：基础 6 + 决策基准/风险/完成率/零成交 + 异常数） */
+/** KPI 卡片区（与 HTML 报告一致：基础 5 + 决策基准/风险/完成率/未成交缺口；异常数并入 Route 总数卡） */
 export const KpiCards = ({
   kpi,
   sideSummary,
@@ -55,9 +52,11 @@ export const KpiCards = ({
     formatWeightCoverage(weightCoverage?.metrics?.[metric]);
   const buy = sideSummary?.buy;
   const sell = sideSummary?.sell;
+  const routeSub = anomaly != null
+    ? `异常路由 ${anomaly.count.toLocaleString()} · 见下方明细`
+    : '';
   const cards: Array<{ label: string; value: string; sub: string; split?: ReactNode }> = [
-    { label: 'Route 总数', value: kpi.route_count.toLocaleString(), sub: '' },
-    { label: '总委托股数', value: formatShares(kpi.total_route_shares), sub: 'RouteShares 合计（委托股数，非成交股数）' },
+    { label: 'Route 总数', value: kpi.route_count.toLocaleString(), sub: routeSub },
     {
       label: '总成交金额（美元）',
       value: formatMoney(kpi.notional_usd),
@@ -68,28 +67,28 @@ export const KpiCards = ({
     },
     {
       label: PNL_VWAP_LABELS.turnoverWeighted,
-      value: formatNum(kpi.weighted_pnl_vwap),
+      value: formatReportNum(kpi.weighted_pnl_vwap),
       sub: appendNote('成交额加权 · VWAP 基准', note('pnl_vwap')),
       split: buy && sell
         ? sideSplitLine(
-            formatNum(buy.weighted_pnl_vwap), formatNum(sell.weighted_pnl_vwap),
+            formatReportNum(buy.weighted_pnl_vwap), formatReportNum(sell.weighted_pnl_vwap),
           )
         : undefined,
     },
     {
       label: '平均 par_rate',
-      value: formatNum(kpi.avg_par_rate),
+      value: formatReportNum(kpi.avg_par_rate),
       sub: appendNote('成交额加权', note('par_rate')),
       split: buy && sell
-        ? sideSplitLine(formatNum(buy.avg_par_rate), formatNum(sell.avg_par_rate))
+        ? sideSplitLine(formatReportNum(buy.avg_par_rate), formatReportNum(sell.avg_par_rate))
         : undefined,
     },
     {
       label: '平均 RPM',
-      value: formatNum(kpi.avg_rpm),
+      value: formatReportNum(kpi.avg_rpm),
       sub: appendNote('成交额加权', note('RPM')),
       split: buy && sell
-        ? sideSplitLine(formatNum(buy.avg_rpm), formatNum(sell.avg_rpm))
+        ? sideSplitLine(formatReportNum(buy.avg_rpm), formatReportNum(sell.avg_rpm))
         : undefined,
     },
   ];
@@ -97,20 +96,20 @@ export const KpiCards = ({
     cards.push(
       {
         label: '加权 arrival 成本',
-        value: formatNum(extra.arrival_cost_bps),
+        value: formatReportNum(extra.arrival_cost_bps),
         sub: appendNote('决策基准 · 成交额加权', note('arrival_cost_bps')),
         split: buy && sell
           ? sideSplitLine(
-              formatNum(buy.arrival_cost_bps), formatNum(sell.arrival_cost_bps),
+              formatReportNum(buy.arrival_cost_bps), formatReportNum(sell.arrival_cost_bps),
             )
           : undefined,
       },
       {
         label: '加权 IS (bps)',
-        value: formatNum(extra.wagner_is_bps),
+        value: formatReportNum(extra.wagner_is_bps),
         sub: appendNote('实现短缺 · 成交额加权', note('wagner_is_bps')),
         split: buy && sell
-          ? sideSplitLine(formatNum(buy.wagner_is_bps), formatNum(sell.wagner_is_bps))
+          ? sideSplitLine(formatReportNum(buy.wagner_is_bps), formatReportNum(sell.wagner_is_bps))
           : undefined,
       },
       {
@@ -127,25 +126,14 @@ export const KpiCards = ({
           : undefined,
       },
       {
-        label: '未成交金额缺口',
+        label: '未成交金额缺口(USD)',
         value: formatMoney(extra.unfilled_notional_usd ?? null),
         sub: formatUnfilledSub(extra),
       },
-      // 完全未执行（零成交）单独成卡：成本 KPI 与异常清单都看不到这批路由
-      {
-        label: '零成交路由',
-        value: formatInt(extra.zero_fill_routes ?? 0),
-        sub: formatZeroFillSub(extra),
-      },
-    );
-  }
-  if (anomaly != null) {
-    cards.push(
-      { label: '异常路由', value: anomaly.count.toLocaleString(), sub: '见下方明细' },
     );
   }
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       {cards.map((card) => (
         <Card key={card.label}>
           <CardContent className="p-4">

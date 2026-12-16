@@ -258,8 +258,8 @@ interface ExportHtmlQuery extends MonitoringQuery {
   granularity?: Granularity;
 }
 
-/** 006: 一键导出 HTML 报告（附件下载）。返回下载文件名。 */
-export async function fetchExportHtml(query: ExportHtmlQuery): Promise<string> {
+/** 报告/导出类端点共用的筛选参数序列化（含阈值/下限/粒度） */
+function buildExportParams(query: ExportHtmlQuery): URLSearchParams {
   const params = new URLSearchParams();
   if (query.startDate && query.endDate) {
     params.set('start_date', query.startDate);
@@ -285,7 +285,12 @@ export async function fetchExportHtml(query: ExportHtmlQuery): Promise<string> {
   if (query.granularity) {
     params.set('granularity', query.granularity);
   }
+  return params;
+}
 
+/** 006: 一键导出 HTML 报告（附件下载）。返回下载文件名。 */
+export async function fetchExportHtml(query: ExportHtmlQuery): Promise<string> {
+  const params = buildExportParams(query);
   const response = await fetchWithTimeout(
     `${API_BASE_URL}/api/tca/monitoring/export-html?${params.toString()}`,
     { timeoutMs: 600_000, headers: getAuthHeaders() },
@@ -293,6 +298,19 @@ export async function fetchExportHtml(query: ExportHtmlQuery): Promise<string> {
   return downloadResponse(
     response,
     `tca_report_${new Date().toISOString().slice(0, 10)}.html`,
+  );
+}
+
+/** 下载当前筛选下的异常路由全量 CSV（与页面/HTML 导出同参数）。 */
+export async function fetchExportAnomalyCsv(query: ExportHtmlQuery): Promise<string> {
+  const params = buildExportParams(query);
+  const response = await fetchWithTimeout(
+    `${API_BASE_URL}/api/tca/monitoring/export-anomaly-csv?${params.toString()}`,
+    { timeoutMs: 600_000, headers: getAuthHeaders() },
+  );
+  return downloadResponse(
+    response,
+    `anomaly_${new Date().toISOString().slice(0, 10)}.csv`,
   );
 }
 

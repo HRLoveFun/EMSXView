@@ -124,9 +124,10 @@
 |---|---|---|
 | `/api/tca/monitoring/bdib-health` | GET | BDIB 数据健康扫描 |
 | `/api/tca/monitoring/metric-coverage` | GET | 计算指标非 NULL 覆盖率 |
-| `/api/tca/monitoring/report-summary` | GET | TCA 报告聚合（KPI/图表/排名） |
+| `/api/tca/monitoring/report-summary` | GET | TCA 报告聚合（KPI/图表/排名；附同源 `health` 与统一 `document`） |
 | `/api/tca/monitoring/anomaly-thresholds` | GET | 异常路由过滤阈值 |
-| `/api/tca/monitoring/export-html` | GET | 自包含 HTML 报告一键导出 |
+| `/api/tca/monitoring/export-html` | GET | 自包含 HTML 报告一键导出（与 `report-summary` 共用缓存与 ReportDocument） |
+| `/api/tca/monitoring/export-anomaly-csv` | GET | 当前筛选下异常路由全量明细 CSV 下载 |
 
 ### 数据管道触发（backend 鉴权代理，非 CostView 服务端点）
 

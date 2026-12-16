@@ -1,0 +1,20 @@
+{
+  "section_ids": [
+    "header",
+    "credibility",
+    "market_overview",
+    "kpi",
+    "data_quality",
+    "side_summary",
+    "trader_summary",
+    "rankings",
+    "market_charts",
+    "charts",
+    "impact",
+    "anomaly",
+    "evaluation",
+    "coverage",
+    "health_appendix",
+    "footer"
+  ]
+}

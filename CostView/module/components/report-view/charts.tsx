@@ -16,7 +16,7 @@ import {
   YAxis,
 } from 'recharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { formatMoney, formatNum } from '../../lib/report-format';
+import { formatMoney, formatReportNum } from '../../lib/report-format';
 import type { TcaRankingRow, TcaReportSummary } from '../../types';
 import { SegmentedField } from '../SegmentedField';
 import { SIDE_COLORS, SIDE_LABELS } from './side';
@@ -300,7 +300,7 @@ export const DailyTrendChart = ({ data }: { data: TcaReportSummary['daily_series
           <XAxis dataKey="date" fontSize={11} />
           <YAxis yAxisId="pnl" fontSize={11} />
           <YAxis yAxisId="par" orientation="right" fontSize={11} />
-          <Tooltip formatter={(value: number, name: string) => [formatNum(value), name]} />
+          <Tooltip formatter={(value: number, name: string) => [formatReportNum(value), name]} />
           <Legend />
           <Line
             yAxisId="pnl"
@@ -343,12 +343,12 @@ export const RankingBarChart = ({ title, rows }: { title: string; rows: TcaRanki
           <YAxis type="category" dataKey="name" fontSize={11} width={80} />
           <Tooltip
             formatter={(value: number, name: string, item: unknown) => {
-              if (hasSide) return [formatNum(value), name];
+              if (hasSide) return [formatReportNum(value), name];
               const row = (item as { payload?: TcaRankingRow } | undefined)?.payload;
               const suffix = row?.n_used != null && row.route_count
                 ? `（n=${row.n_used}/${row.route_count}）`
                 : '';
-              return [`${formatNum(value)}${suffix}`, '加权 pnl_vwap'];
+              return [`${formatReportNum(value)}${suffix}`, '加权 pnl_vwap'];
             }}
           />
           {hasSide ? [
@@ -380,7 +380,7 @@ export const PwpCurveChart = ({ data }: { data: TcaReportSummary['pwp_curve'] })
           <XAxis dataKey="rate" tickFormatter={(v: number) => `${v}%`} fontSize={11} />
           <YAxis fontSize={11} domain={['auto', 'auto']} />
           <Tooltip
-            formatter={(value: number, name: string) => [formatNum(value), name]}
+            formatter={(value: number, name: string) => [formatReportNum(value), name]}
             labelFormatter={(v: number) => `POV ${v}%`}
           />
           {hasSide ? [

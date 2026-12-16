@@ -13,6 +13,8 @@ export interface BdibHealthDateEntry {
   /** 缺口影响面：受影响 route 数 / 缺口成交金额（优先 USD，缺汇率时为本币） */
   missing_route_count?: number;
   missing_notional?: number;
+  /** 有成交但无 TCA 汇总（TCA 整日缺失） */
+  tca_missing?: boolean;
   sqlite_rows: number;
   parquet_rows: number;
   status: BdibHealthStatus;
@@ -29,6 +31,8 @@ interface BdibHealthSummary {
   total_missing_tickers: number;
   total_missing_routes?: number;
   total_missing_notional?: number;
+  total_missing_notional_unconvertible?: number;
+  tca_missing_dates?: number;
   latest_gap_date: string | null;
 }
 
@@ -41,6 +45,9 @@ export interface BdibHealthReport {
   retention_days: number;
   dates: BdibHealthDateEntry[];
   summary: BdibHealthSummary;
+  /** 旧 schema 无汇率列时缺口金额为本币口径 */
+  gap_notional_fx_usd?: boolean;
+  tca_gap_dates?: string[];
   data_source_warning?: string;
 }
 
@@ -70,8 +77,31 @@ export interface MetricCoverageReport {
   granularity?: Granularity;
   /** 统计范围（与报告主体同一作用域） */
   scope?: TcaReportScope;
+  /** 一致性探针（overfill / 参与率 / 成本缺失等） */
+  consistency?: Record<string, unknown>;
+  /** 全局可信度横幅（四类检查始终返回） */
+  credibility?: TcaCredibilityReport | null;
   rows: MetricCoverageRow[];
   data_source_warning?: string;
+}
+
+export interface TcaCredibilityCheck {
+  id: string;
+  label: string;
+  unit?: string;
+  unit_label?: string;
+  affected_kpis?: string[];
+  checked: boolean;
+  triggered: number | null;
+  detail?: string;
+  note?: string;
+}
+
+export interface TcaCredibilityReport {
+  checks: TcaCredibilityCheck[];
+  checked_count: number;
+  triggered_count: number;
+  affected_kpi_count: number;
 }
 
 interface TcaReportKpi {
@@ -287,6 +317,8 @@ export interface TcaAnomalyRow {
   par_rate: number | null;
   order_par_rate: number | null;
   fill_count: number | null;
+  /** 委托股数（Amount，非金额） */
+  amount_shares?: number | null;
   route_shares: number | null;
   fill: number | null;
   pnl_vwap: number | null;
@@ -317,6 +349,10 @@ export interface TcaAnomaly {
   rows_truncated?: number;
   /** 全量明细 CSV 相对路径（HTML 报告导出时提供） */
   export_ref?: string | null;
+  /** 节流统计：阈值命中 / 门槛剔除 / 豁免等 */
+  throttle?: Record<string, number | boolean | undefined>;
+  /** 数据质量计数：overfill / par_suspect 命中路由数 */
+  data_quality?: { overfill_count: number; par_suspect_count: number };
 }
 
 /** 008: 按市场成交金额（美元）排名条目 */
@@ -348,7 +384,139 @@ interface TcaMarketNotionalTrendPoint {
   other_notional_usd?: number | null;
 }
 
-/** 多选筛选选项（007：distinct 值列表，供多选下拉使用） */
+/** PWP 分市场小多图条目（后端 pwp_by_exchange） */
+export interface TcaPwpMarket {
+  exchange: string;
+  name: string;
+  curve: Array<{ rate: number; avg_pwp: number | null }>;
+}
+
+/** 买卖方向拆分展示行（document.side_summary.data.rows） */
+export interface TcaSideSummaryRow {
+  key: string;
+  label: string;
+  cells: Record<string, string>;
+}
+
+/** 交易员执行摘要展示行（document.trader_summary.data） */
+export interface TcaTraderSummaryDisplayRow {
+  trader: string;
+  orders: string;
+  low_completion: string;
+  opp_dominant: string;
+  arrival: string;
+  anomaly_orders: string;
+  quality_flags: string;
+}
+
+export interface TcaTraderSummaryBlock {
+  title: string;
+  meta: string[];
+  headers: string[];
+  rows: TcaTraderSummaryDisplayRow[];
+  notes: string[];
+}
+
+/** 后端聚合原始交易员摘要（report.trader_summary；展示块见 document section data） */
+export interface TcaTraderSummaryRawBlock {
+  limit: number;
+  shown?: number;
+  trader_count?: number;
+  order_total?: number;
+  remaining_traders: number;
+  remaining_orders: number;
+  anomaly_order_total: number;
+  low_completion_threshold: number;
+  attribution?: string;
+  anomaly_attribution?: string;
+  rows: Array<{
+    trader: string;
+    orders: number;
+    low_completion_orders: number;
+    completion_measured_orders: number;
+    opp_dominant_orders: number;
+    opp_measured_orders: number;
+    arrival_bps: number | null;
+    anomaly_orders: number;
+    overfill_orders: number;
+    cost_missing_orders: number;
+    amount_mismatch_orders: number;
+    single_fill_orders: number;
+  }>;
+}
+
+export interface TcaCredibilityCardDisplay {
+  id: string;
+  label: string;
+  value: string;
+  detail: string;
+  tone: 'hit' | 'ok' | 'unchecked';
+}
+
+export interface TcaCredibilityBlock {
+  headline: string;
+  spec_version: string;
+  cards: TcaCredibilityCardDisplay[];
+  caption: string;
+}
+
+export interface TcaEvaluationSummaryBlock {
+  primary_benchmark: string;
+  intro: string;
+  dimensions: Array<{
+    dimension: string;
+    group_count: string;
+    best: string;
+    worst: string;
+    confidence: string;
+    mde: string;
+  }>;
+  alerts: string[];
+  pairing: {
+    coverage_line: string;
+    tests: Array<{ pair: string; pairs: string; median: string; p: string }>;
+    empty_text: string;
+  } | null;
+  ranking: {
+    title: string;
+    rows: Array<{ broker: string; n: string; mean: string; ci: string; p_top_k: string }>;
+    indistinguishable: string | null;
+  } | null;
+  broker_scores: {
+    title: string;
+    rows: Array<{ broker: string; cost: string; tail_risk: string; completion: string; opportunity_cost: string; operational: string }>;
+    note: string;
+  } | null;
+}
+
+export interface TcaReportDocumentMeta {
+  spec_version: string;
+  generated_at: string;
+  filters: TcaReportSummaryFilters;
+  conditions: string[];
+  scope_warning: string;
+  data_source_warning: string;
+  footnote: string;
+  gap_dates: string[];
+  tca_gap_dates: string[];
+}
+
+export interface TcaReportDocumentSection {
+  id: string;
+  title: string;
+  kind: string;
+  present: boolean;
+  data: unknown;
+}
+
+export interface TcaReportDocument {
+  spec_version: string;
+  generated_at: string;
+  meta: TcaReportDocumentMeta;
+  sections: TcaReportDocumentSection[];
+}
+
+/** 筛选选项（007） */
 interface TcaReportFilterOptions {
   brokers: string[];
   algos: string[];
@@ -373,10 +541,27 @@ export interface TcaReportSummary {
   weight_coverage?: TcaWeightCoverage | null;
   anomaly: TcaAnomaly | null;
   daily_series: TcaDailySeriesPoint[];
-  rankings: { by_broker: TcaRankingRow[]; by_algo: TcaRankingRow[] };
+  rankings: {
+    by_broker: TcaRankingRow[];
+    by_algo: TcaRankingRow[];
+    by_broker_worst?: TcaRankingRow[];
+    by_algo_worst?: TcaRankingRow[];
+    meta?: {
+      min_sample: number;
+      min_notional_share: number;
+      excluded_by_broker: number;
+      excluded_by_algo: number;
+    };
+  };
   pnl_vwap_histogram: TcaPnlHistogram;
   pwp_curve: TcaPwpPoint[];
+  pwp_by_exchange?: TcaPwpMarket[];
+  trader_summary?: TcaTraderSummaryRawBlock | null;
   metric_coverage: MetricCoverageReport | null;
+  /** 后端统一装配的 BDIB 健康扫描（同作用域同区间；report-summary 一并返回） */
+  health?: BdibHealthReport | null;
+  /** 后端统一报告文档模型（小节顺序 + 共享展示块） */
+  document?: TcaReportDocument | null;
   data_source_warning?: string;
 }
 

@@ -160,7 +160,7 @@ EMSXView/
 │   │   ├── main.py                   # FastAPI entry (<COSTVIEW_PORT>, default 8002)
 │   │   └── routers/
 │   │       ├── costview.py           # analyze / analyze-orders / scorecard / recommendations pin / handoff peek / regime
-│   │       ├── monitoring.py         # bdib-health / metric-coverage / report-summary / anomaly-thresholds / export-html
+│   │       ├── monitoring.py         # bdib-health / metric-coverage / report-summary / anomaly-thresholds / export-html / export-anomaly-csv
 │   │       └── trader.py             # 交易员复盘台 orders / filter-options（210 PR-1）
 │   ├── src/
 │   │   ├── tca_query_service.py
@@ -173,7 +173,7 @@ EMSXView/
 │   │   ├── trader_metrics.py         # 交易员复盘台纯函数（210 PR-1）
 │   │   ├── trader_models.py          # 交易员复盘台契约模型（210 PR-1）
 │   │   ├── trader_service.py         # 交易员复盘台编排（210 PR-1）
-│   │   └── monitoring/               # bdib_health · metric_coverage · report_aggregator · report_dims ·
+│   │   └── monitoring/               # bdib_health · metric_coverage · report_aggregator · report_document · report_dims ·
 │   │                                 #   anomaly_query · tca_report_html · time_range
 │   ├── scripts/                      # golden 基线生成（gen_golden.py / make_golden_snapshot.py）
 │   ├── tests/                        # 含 golden 基线回归（规模跑命令看）
@@ -467,7 +467,8 @@ Cross-domain access should follow this order of preference:
 | TCA 数据新鲜度 | `GET /api/tca/data-freshness` | `tests/test_data_freshness.py` |
 | 可见能力清单（区间 / 维度 / 指标） | `GET /api/tca/capabilities` | `tests/test_cli_entrypoint.py` 间接覆盖入口一致性 |
 | BDIB 健康扫描 / 指标覆盖率 / 报告聚合 / 异常阈值 | `GET /api/tca/monitoring/{bdib-health,metric-coverage,report-summary,anomaly-thresholds}`（`monitoring.py`） | `tests/test_monitoring.py` |
-| 自包含 HTML 报告导出（含降级逻辑，见 §8） | `GET /api/tca/monitoring/export-html` | `tests/test_monitoring.py` + `tests/test_report_metrics.py` |
+| 自包含 HTML 报告导出（含降级逻辑，见 §8；统一经 `report_document.build_report_document`） | `GET /api/tca/monitoring/export-html` | `tests/test_monitoring.py` + `tests/test_report_metrics.py` + `tests/test_report_document.py` |
+| 异常路由全量明细 CSV 下载（与页面/HTML 导出同参数） | `GET /api/tca/monitoring/export-anomaly-csv` | `tests/test_report_document.py` |
 
 | 交易员复盘台订单列表 / 详情 / peer / CSV 导出 / 筛选项（210 PR-1/2；聚合口径与 analyze-orders 对账） | `GET /api/tca/trader/{orders,orders/{order_id},orders/{order_id}/peer,export,filter-options}`（`trader.py` + `src/trader_*`） | `tests/test_trader_*.py` |
 | 执行简报（订单级概览 / 买卖拆分 / 完成分桶 / 成本 / 异常 / 数据缺口） | `GET /api/tca/brief`（`brief.py` + `src/execution_brief.py`） | `tests/test_execution_brief.py` |

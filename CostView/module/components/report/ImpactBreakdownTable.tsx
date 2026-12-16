@@ -1,5 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { appendNote, formatBps, formatWeightCoverage } from '../../lib/report-format';
+import { appendNote, formatReportNum, formatWeightCoverage } from '../../lib/report-format';
 import type { TcaImpactBreakdown, TcaImpactSideBreakdown, TcaReportSummary } from '../../types';
 import { SIDE_TEXT_CLASSES } from '../report-view/side';
 
@@ -101,9 +101,9 @@ export function ImpactBreakdownTable({
               {rows.map((r) => (
                 <tr key={r.label} className="border-t border-muted">
                   <td className="py-1 pr-2 text-left">{r.label}</td>
-                  <td className="py-1 pr-2 text-right">{formatBps(r.value)}</td>
-                  <td className="py-1 pr-2 text-right">{formatBps(r.buy ?? null)}</td>
-                  <td className="py-1 pr-2 text-right">{formatBps(r.sell ?? null)}</td>
+                  <td className="py-1 pr-2 text-right">{formatReportNum(r.value)}</td>
+                  <td className="py-1 pr-2 text-right">{formatReportNum(r.buy ?? null)}</td>
+                  <td className="py-1 pr-2 text-right">{formatReportNum(r.sell ?? null)}</td>
                   <td className="py-1 text-left text-muted-foreground">
                     {appendNote(r.desc, noteFor(r.metric))}
                   </td>
