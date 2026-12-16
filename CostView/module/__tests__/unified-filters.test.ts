@@ -124,6 +124,7 @@ describe('统一筛选态 → 各子模块查询', () => {
       algos: ['VWAP', 'TWAP'],
       brokers: ['BrokerA', 'BrokerB'],
       tickers: ['AAPL US Equity'],
+      exchanges: ['US', 'HK'],
       orderIds: '12345, 67890',
       startDate: '2026-04-01',
       endDate: '2026-04-30',
@@ -135,6 +136,7 @@ describe('统一筛选态 → 各子模块查询', () => {
       end_date: '20260430',
       broker: ['BrokerA', 'BrokerB'],
       symbol: ['AAPL US Equity'],
+      exchange: ['US', 'HK'],
     });
   });
 

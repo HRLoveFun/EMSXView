@@ -37,6 +37,7 @@ from CostView.src.monitoring import (
     TcaReportAggregator,
     ThresholdRules,
     TimeRange,
+    ANOMALY_CSV_COLUMNS,
     ANOMALY_RULE_META,
     REPORT_SPEC,
     export_anomaly_rows_csv,
@@ -49,6 +50,7 @@ from CostView.src.monitoring import (
     resolve_time_range,
 )
 from CostView.src.monitoring import report_measure as rm
+from CostView.src.monitoring.report_document import build_report_document
 from CostView.src.monitoring.time_range import parse_as_of_date
 from CostView.src.tca_cache import SingleFlight, TcaCacheManager
 # 027：报告内嵌评估章节的编排入口（与 /api/tca/evaluation/report 同一实现）
@@ -125,9 +127,8 @@ def _report_cache_params(
         # 缓存 key 纳入解析后的阈值（sort_keys 归一化；默认阈值与未传等价同 key）
         "thresholds": rules.rules,
         "min_fill_count": min_fill_count, "min_notional_usd": min_notional_usd,
-        # 014: 异常明细响应体上限（按严重度排序后截断，count 仍为全量）；
-        # 与 REPORT_SPEC 同源，避免与渲染层上限分叉
-        "anomaly_limit": int(REPORT_SPEC["anomaly_row_limit"]),
+        # 缓存保留全量异常明细（不设 anomaly_limit）：
+        # report-summary 响应按 REPORT_SPEC 截断，导出 CSV/HTML 使用全量
         # 报告期语义：数据截至日与预设，供报告头自证（014）
         "as_of_date": tr.as_of_date,
         "preset": tr.preset,
@@ -156,6 +157,7 @@ def _build_report_sync(params: dict) -> dict:
         TcaFilters(
             start_date=params["start"], end_date=params["end"],
             broker=params["broker"], algo=params["algo"], symbol=params["symbol"],
+            exchange=params.get("exchange"),
         ),
     )
     return data
@@ -183,6 +185,41 @@ async def _build_report_cached(params: dict) -> tuple[dict, bool]:
 
     data, executed = await _single_flight.run(cache_key, _compute)
     return data, not executed
+
+
+async def _load_health_cached(
+    start_date: str,
+    end_date: str,
+    today: Optional[date],
+    scope: ReportScope,
+) -> dict:
+    """报告健康扫描统一取数（report-summary 与 export-html 共用同 key/同作用域）。
+
+    独立缓存 + 单飞合并：失败/超时以 ``{status: skipped}`` 结构化返回且不入缓存，
+    保证页面与导出都显示同一份「未完成扫描」状态而不是一边缺附录。
+    """
+    params = {
+        "start": start_date, "end": end_date,
+        "today": today.isoformat() if today else None,
+        "scope": scope.to_payload(),
+    }
+    cache_key = TcaCacheManager.make_key("monitoring:report-health", params)
+    cached = await _cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    async def _scan() -> dict:
+        data = await asyncio.to_thread(
+            _load_health_appendix,
+            start_date, end_date,
+            today=today, scope=scope,
+        )
+        if data.get("status") != "skipped":
+            await _cache.set(cache_key, data)
+        return data
+
+    data, _ = await _single_flight.run(cache_key, _scan)
+    return data
 
 
 # ── 端点 ──────────────────────────────────────────────────────────────────
@@ -330,7 +367,13 @@ async def get_report_summary(
         min_fill_count, min_notional_usd, granularity,
     )
     try:
-        data, from_cache = await _build_report_cached(params)
+        scope = resolve_scope(exchange)
+        (data, from_cache), health = await asyncio.gather(
+            _build_report_cached(params),
+            _load_health_cached(
+                tr.start_date, tr.end_date, parse_as_of_date(tr.as_of_date), scope,
+            ),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:
@@ -342,7 +385,14 @@ async def get_report_summary(
         "报告聚合（缓存）" if from_cache
         else f"报告聚合完成：{kpi.get('route_count', 0)} 条路由"
     )
-    return MonitoringResponse(success=True, data=data, message=message)
+    # 展示文档与原始 payload 分离：缓存对象不被污染（export-html 复用同一缓存）；
+    # 响应按 REPORT_SPEC 截断异常明细，缓存保留全量供 CSV 导出。
+    summary_data = _limit_anomaly_rows(data)
+    document = build_report_document(
+        summary_data, health, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    )
+    payload = {**summary_data, "health": health, "document": document}
+    return MonitoringResponse(success=True, data=payload, message=message)
 
 
 @router.get("/api/tca/monitoring/report-filter-options", response_model=MonitoringResponse)
@@ -428,21 +478,20 @@ async def export_tca_html(
 
     try:
         # P3-5：与 report-summary 共用缓存构建（同 key 同口径），重复导出免重算
-        report, _ = await _build_report_cached(
-            _report_cache_params(
-                tr, broker, algo, symbol, exchange, selected, rules,
-                min_fill_count, min_notional_usd, granularity,
-            )
+        scope = resolve_scope(exchange)
+        (report, _), health = await asyncio.gather(
+            _build_report_cached(
+                _report_cache_params(
+                    tr, broker, algo, symbol, exchange, selected, rules,
+                    min_fill_count, min_notional_usd, granularity,
+                )
+            ),
+            _load_health_cached(
+                tr.start_date, tr.end_date, parse_as_of_date(tr.as_of_date), scope,
+            ),
         )
         # D16 交付闭环：全量异常明细落盘为 CSV，与 HTML 打包（脚注承诺兑现）
-        # 落盘与健康扫描（join 最长 12s）均为同步 IO，放工作线程避免阻塞事件循环
         csv_path = await asyncio.to_thread(_export_anomaly_csv_for_html, report)
-        health = await asyncio.to_thread(
-            _load_health_appendix,
-            tr.start_date, tr.end_date,
-            today=parse_as_of_date(tr.as_of_date),
-            scope=resolve_scope(exchange),
-        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:
@@ -481,6 +530,97 @@ async def export_tca_html(
             "Content-Disposition": f'attachment; filename="{filename}"',
         },
     )
+
+
+def _resolve_report_request(
+    start_date: Optional[str],
+    end_date: Optional[str],
+    last: Optional[str],
+    broker: Optional[str],
+    algo: Optional[str],
+    symbol: Optional[str],
+    exchange: Optional[str],
+    metrics: Optional[str],
+    thresholds: Optional[str],
+    min_fill_count: int,
+    min_notional_usd: float,
+    granularity: str,
+) -> tuple[dict, TimeRange]:
+    """解析报告类端点的公共参数（时间范围 / 阈值 / 缓存参数）。"""
+    tr = _resolve_range(start_date, end_date, last)
+    selected = _parse_metrics(metrics)
+    try:
+        rules = ThresholdRules.from_payload(parse_thresholds_query(thresholds))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=f"thresholds 非法: {exc}")
+    params = _report_cache_params(
+        tr, broker, algo, symbol, exchange, selected, rules,
+        min_fill_count, min_notional_usd, granularity,
+    )
+    return params, tr
+
+
+@router.get("/api/tca/monitoring/export-anomaly-csv")
+async def export_anomaly_csv(
+    start_date: Optional[str] = Query(None, pattern=_DATE_PATTERN),
+    end_date: Optional[str] = Query(None, pattern=_DATE_PATTERN),
+    last: Optional[str] = Query(None, description=f"预设: {', '.join(LAST_PRESETS)}"),
+    broker: Optional[str] = Query(None, max_length=100),
+    algo: Optional[str] = Query(None, max_length=50),
+    symbol: Optional[str] = Query(None, max_length=100),
+    exchange: Optional[str] = Query(None, max_length=20),
+    metrics: Optional[str] = Query(None, description="逗号分隔指标子集，默认全部 38 个"),
+    thresholds: Optional[str] = Query(None, description="JSON 阈值规则覆盖（S6 明细判定）"),
+    min_fill_count: int = Query(10, ge=0, description="异常路由填充笔数下限（仅对 algo<>close 生效）"),
+    min_notional_usd: float = Query(10000.0, ge=0, description="异常路由成交金额(USD)下限（对全部路由生效）"),
+    granularity: str = Query(
+        DEFAULT_GRANULARITY, description=f"聚合粒度: {', '.join(GRANULARITIES)}",
+    ),
+):
+    """下载当前筛选下的异常路由全量 CSV（页面端与 HTML 导出同源同参数）。"""
+    params, tr = _resolve_report_request(
+        start_date, end_date, last, broker, algo, symbol, exchange,
+        metrics, thresholds, min_fill_count, min_notional_usd, granularity,
+    )
+    try:
+        report, _ = await _build_report_cached(params)
+        csv_path = await asyncio.to_thread(_export_anomaly_csv_for_html, report)
+        content = await asyncio.to_thread(csv_path.read_bytes) if csv_path else b""
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception as exc:
+        logger.error("异常明细 CSV 导出失败: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"异常明细 CSV 导出失败: {exc}")
+    filename = f"anomaly_{tr.start_date}_{tr.end_date}.csv"
+    if not content:
+        header = ",".join(ANOMALY_CSV_COLUMNS) + "\n"
+        content = ("\ufeff" + header).encode("utf-8")
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _limit_anomaly_rows(report: dict) -> dict:
+    """report-summary 响应按 REPORT_SPEC 截断异常明细（缓存保留全量供 CSV 导出）。"""
+    anomaly = report.get("anomaly")
+    if not isinstance(anomaly, dict):
+        return report
+    rows = anomaly.get("rows") or []
+    limit = int(REPORT_SPEC["anomaly_row_limit"])
+    if len(rows) <= limit:
+        return report
+    shown = rows[:limit]
+    count = int(anomaly.get("count", len(rows)) or len(rows))
+    return {
+        **report,
+        "anomaly": {
+            **anomaly,
+            "rows": shown,
+            "rows_truncated": max(0, count - len(shown)),
+        },
+    }
 
 
 def _export_anomaly_csv_for_html(report: dict) -> Optional[Path]:

@@ -19,6 +19,7 @@ vi.mock('../services/api', () => ({
   fetchMetricCoverage: vi.fn(),
   fetchTcaReportSummary: vi.fn(),
   fetchExportHtml: vi.fn(),
+  fetchExportAnomalyCsv: vi.fn(),
   fetchRegimeDistribution: vi.fn(),
 }));
 
@@ -284,7 +285,10 @@ describe('ReportView', () => {
     renderReport();
     await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
     expect(screen.getByText('1,232')).toBeInTheDocument();
-    expect(screen.getByText('133.14M')).toBeInTheDocument();
+    // 异常路由计数并入 Route 总数卡副标题；总委托股数 / 零成交路由卡已移除
+    expect(screen.getByText('异常路由 0 · 见下方明细')).toBeInTheDocument();
+    expect(screen.queryByText('总委托股数')).not.toBeInTheDocument();
+    expect(screen.queryByText('零成交路由')).not.toBeInTheDocument();
     expect(screen.getByText('Regime distribution')).toBeInTheDocument();
     expect(mockFetchReportSummary).toHaveBeenCalledWith(
       expect.objectContaining({ last: 'day' }),

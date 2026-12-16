@@ -8,17 +8,24 @@
 
 ## 现状一句话
 
-CostView Report 页已有"导出 HTML 报告"按钮 → `GET /api/tca/monitoring/export-html`
-→ 自包含静态 HTML（内联 CSS + SVG 图表，零 JS 依赖），报告头 + KPI 卡片区 + 12 个二级
-小节 + 页脚（数据质量提示 / 分市场金额 / 冲击分解 / 综合评估 / 覆盖率 / BDIB 附录等按
-数据可得性条件渲染），与 CLI `scripts/reports/generate_tca_report.py` 共用同一渲染器。
+CostView Report 页与 `GET /api/tca/monitoring/export-html` 共用同一份统一报告文档模型
+`CostView/src/monitoring/report_document.py`（`REPORT_SECTIONS` + `build_report_document`）：
+`report-summary` 与 `export-html` 共享缓存、同一份 `health`（同区间/同作用域 BDIB 健康扫描）与
+`document`（小节顺序 / 共享展示块 / 口径脚注）。页面按 `document.sections` 渲染 React 组件并增强交互，
+导出端按同一 ``document`` 渲染零 JS 自包含 HTML（内联 CSS + SVG 图表）；两边小节均带
+`data-section-id` 锚点，由 `test_report_document.py` 与 `report-parity.test.tsx` 锁定
+manifest / 共享格式化 golden 与内容 parity。CLI `scripts/reports/generate_tca_report.py` 仍共用
+同一 HTML 渲染器（渲染器内部同样经 `build_report_document`）。
 
 ## 关键文件地图
 
 | 文件 | 职责 |
 |------|------|
-| `CostView/api/routers/monitoring.py` | export-html 端点（阈值解析复用 `CostView/api/config.py::parse_thresholds_query` / `_load_health_appendix`） |
-| `CostView/src/monitoring/tca_report_html.py` | HTML 渲染器（纯标准库，改样式/结构在此） |
+| `CostView/api/routers/monitoring.py` | report-summary / export-html / export-anomaly-csv 端点（阈值解析复用 `CostView/api/config.py::parse_thresholds_query`；health 独立缓存 `_load_health_cached`） |
+| `CostView/src/monitoring/report_document.py` | 统一报告文档模型：`REPORT_SECTIONS` manifest、共享展示块、共享格式化（前后端唯一来源） |
+| `CostView/src/monitoring/tca_report_html.py` | HTML 渲染器（按 ReportDocument 小节顺序渲染；纯标准库，改样式/结构在此） |
+| `CostView/module/lib/report-sections.ts` | 前端报告小节顺序常量（与 `report_sections.json` fixture 对齐） |
+| `CostView/module/components/report/` | 前端补齐块组件：CredibilityBanner / DataQualityWarnings / TraderSummaryTable / PwpSmallMultiples / 扩展 EvaluationSummary、CoverageTable、BdibHealthAppendix、AnomalyTable |
 | `CostView/src/monitoring/report_aggregator.py` | 报告数据聚合（KPI/走势/排行/直方图/PWP/extra/impact/anomaly） |
 | `CostView/src/monitoring/anomaly_query.py` | 异常路由判定 + 阈值默认值 `DEFAULT_THRESHOLDS` |
 | `CostView/src/monitoring/__init__.py` | 包导出（新模块须在此注册） |
@@ -35,19 +42,18 @@ CostView Report 页已有"导出 HTML 报告"按钮 → `GET /api/tca/monitoring
 ## 数据流
 
 ```
-前端 ReportView（form: last+broker/algo/symbol/exchange + thresholds）
-  → GET /api/tca/monitoring/export-html
-  → monitoring.py: _resolve_range → ThresholdRules.from_payload
-  → TcaReportAggregator.build_report(start,end, filters, metrics, thresholds)
-      ├─ _query_kpi / _query_daily_series / _query_rankings / _query_pnl_histogram / _query_pwp_curve
-      ├─ _query_extra_kpis（arrival/IS/stddev/cvar/p95/avg_fill）
-      ├─ _query_impact_breakdown（temp 5/10/30 + perm + close_cost）
-      ├─ MetricCoverageService（S7 覆盖率）
-      └─ query_anomaly_routes（S6 明细，阈值判定）
-  → BdibHealthService（S8 附录）
-  → render_report_html(report, health, generated_at)
-  → Response(text/html, Content-Disposition: attachment, tca_report_<start>_<end>.html)
-  → 前端 Blob 下载
+前端 ReportView（统一筛选态 → last/broker/algo/symbol/exchange/granularity/thresholds）
+  ├─ GET /api/tca/monitoring/report-summary
+  │    → monitoring.py: _resolve_range → ThresholdRules.from_payload
+  │    → 并行 _build_report_cached + _load_health_cached（同区间 + resolve_scope(exchange)）
+  │    → TcaReportAggregator.build_report → attach_evaluation_summary（透传 exchange）
+  │    → build_report_document(report, health, generated_at)
+  │    → 响应顶层附 health + document（不污染缓存对象）
+  │    → React: 按 document.sections 顺序渲染，消费共享展示块
+  └─ GET /api/tca/monitoring/export-html
+       → 复用同一 report 缓存 + health 缓存 → render_report_html(report, health, generated_at)
+       → 内部 build_report_document → 同顺序/同锚点 HTML；有异常明细时打包 CSV zip
+  └─ GET /api/tca/monitoring/export-anomaly-csv → 页面异常表全量 CSV 下载（同参数同源）
 ```
 
 ## 关键语义（改前必读）
@@ -75,8 +81,11 @@ CostView Report 页已有"导出 HTML 报告"按钮 → `GET /api/tca/monitoring
 | price_movement_pct | rpm | ×1 |
 
 ### 渲染器共用
-- CLI 与 API 共用 `render_report_html()`——改渲染器影响两处（统一增强是特性）
+- CLI 与 API 共用 `render_report_html()`——内部统一经 `build_report_document()`，改渲染器影响两处（统一增强是特性）
 - 渲染器零依赖（纯 Python 生成 HTML + SVG），无 JS
+- 新增报告小节：先改 `REPORT_SECTIONS` + `build_report_document` 共享块，再同步 `report-sections.ts` / `report_sections.json` 与两端渲染器；`test_report_document.py` + `report-parity.test.tsx` 为 parity 护栏
+- 展示格式化：改 `report_document.py` 与 `report-format.ts` 时必须同步更新 `report_format_golden.json` 并跑两端测试
+- 报告健康扫描：`report-summary` 与 `export-html` 共用 `_load_health_cached`（独立缓存 + 单飞合并；`skipped` 不入缓存但随文档显式披露）
 
 ### 新增模块注意
 - 新 py 模块须在 `CostView/src/monitoring/__init__.py` 注册导出

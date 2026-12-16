@@ -551,6 +551,20 @@ std(日对数收益率) × √252 × 100，实测中位 26.075）→ 82.9% 落 `
 兼容键映射）与 `TestOrderParRuleBinding`（阈值单源 + HTML 多路由渲染）、
 `TestCoverageConsistency.test_order_par_consistency_splits_single_and_multi`（探针同口径）。
 
+### 10.15 报告 KPI 卡片收敛（2026-12-16）
+
+**背景**：Report 页 KPI 区信息密度过高，且「Route 总数」「异常路由」拆成两张卡割裂了规模与异常的关系；
+「总委托股数」与「未成交缺口 / 零成交」信息重叠。
+
+**决策**：
+1. 前后端 KPI 卡片同口径：`Route 总数` 卡副标题合并 `异常路由 N · 见下方明细`，移除独立「异常路由」卡；
+2. 移除「总委托股数」与「零成交路由」两张卡片（payload 字段 `total_route_shares` / `zero_fill_routes` /
+   `zero_fill_notional_usd` 保留，缺口计价与异常明细口径不变）；
+3. 前端 KPI 网格由 6 列调整为 5 列（10 张卡两行铺满）；移除仅供零成交卡使用的 `formatZeroFillSub`。
+
+**护栏**：`test_report_metrics.TestZeroFillVisibility.test_zero_fill_kpi_cards_removed`（HTML 无三张旧卡标签、
+合并副标题存在）与 `report-parity.test.tsx` 的 KPI 卡片断言（前端同口径）。
+
 ## 后果 (Consequences)
 
 ### 正面

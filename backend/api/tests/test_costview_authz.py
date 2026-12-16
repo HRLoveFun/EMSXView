@@ -1,6 +1,6 @@
 """A04（M2）— CostView 桥接鉴权测试。
 
-锁死：21 个端点无 token → 401；写方法（pin）viewer → 403；GET viewer 可读；
+锁死：23 个端点无 token → 401；写方法（pin）viewer → 403；GET viewer 可读；
 Runner 触发端点要求 admin。
 """
 
@@ -51,13 +51,15 @@ def _bridge_routes() -> list[tuple[str, str]]:
 
 
 def test_bridge_requires_token_on_all_endpoints():
-    """全部桥接端点缺 token 一律 401（A04 验收）；计数随端点增删同步（现 22 个）。"""
+    """全部桥接端点缺 token 一律 401（A04 验收）；计数随端点增删同步（现 23 个）。"""
     routes = _bridge_routes()
     # 显式锁定执行简报端点，避免只靠计数、端点替换后仍通过。
     assert ("GET", "/api/tca/brief") in routes
     # 锁定报告筛选选项端点（2026-11-27 新增，避免 Report 首屏二次聚合）
     assert ("GET", "/api/tca/monitoring/report-filter-options") in routes
-    assert len(routes) == 22, routes
+    # 锁定异常明细全量 CSV 下载端点（2026-12-16 新增，与页面/HTML 导出同参数）
+    assert ("GET", "/api/tca/monitoring/export-anomaly-csv") in routes
+    assert len(routes) == 23, routes
     client = _client(unauthorized=True)
     for method, path in routes:
         url = path.replace("{order_id}", "1")

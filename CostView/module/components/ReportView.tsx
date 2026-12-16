@@ -1,15 +1,16 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { useAsyncData } from '@shared/hooks/use-async-data';
 import { FileBarChart, FileDown } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { fetchBdibHealth, fetchExportHtml, fetchTcaReportSummary } from '../services/api';
+import { fetchExportAnomalyCsv, fetchExportHtml, fetchTcaReportSummary } from '../services/api';
 import { thresholdsToPayload } from '../lib/thresholds';
 import { toReportQuery } from '../lib/unified-filters';
 import {
   formatScopeLabel,
   formatScopeWarning,
+  formatTradeDate,
 } from '../lib/report-format';
 import { KpiCards } from './report-view/kpi-cards';
 import { SideSplitSummary } from './report-view/side-summary';
@@ -23,22 +24,68 @@ import {
 } from './report-view/charts';
 import { AnomalyTable } from './report/AnomalyTable';
 import { BdibHealthAppendix } from './report/BdibHealthAppendix';
-import { RegimeDistributionPanel } from './RegimeDistributionPanel';
+import { CredibilityBanner } from './report/CredibilityBanner';
 import { CoverageTable } from './report/CoverageTable';
+import { DataQualityWarnings } from './report/DataQualityWarnings';
 import { EvaluationSummary } from './report/EvaluationSummary';
 import { ImpactBreakdownTable } from './report/ImpactBreakdownTable';
 import { MarketOverviewTable } from './report/MarketOverviewTable';
+import { PwpSmallMultiples } from './report/PwpSmallMultiples';
+import { TraderSummaryTable } from './report/TraderSummaryTable';
+import { RegimeDistributionPanel } from './RegimeDistributionPanel';
+import { REPORT_SECTION_IDS } from '../lib/report-sections';
 import type {
   BdibHealthReport,
   CostViewConfig,
   CostViewUnifiedFilters,
+  TcaCredibilityBlock,
+  TcaEvaluationSummaryBlock,
+  TcaReportDocumentSection,
   TcaReportSummary,
+  TcaSideSummaryRow,
+  TcaTraderSummaryBlock,
 } from '../types';
 
-/** 报告区间格式化：YYYYMMDD → YYYY-MM-DD */
-const formatReportDate = (value: string): string => {
-  const match = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : value || '—';
+/** 报告区间格式化：YYYYMMDD → YYYY-MM-DD（与后端 fmt_trade_date 同规则） */
+const formatReportDate = (value: string): string => formatTradeDate(value);
+
+const fallbackPresent = (report: TcaReportSummary, id: string): boolean => {
+  switch (id) {
+    case 'header':
+    case 'kpi':
+    case 'rankings':
+    case 'market_charts':
+    case 'charts':
+    case 'footer':
+      return true;
+    case 'credibility':
+    case 'data_quality':
+    case 'trader_summary':
+      // 这些小节由后端 ReportDocument 共享块提供；无 document 的旧 payload 不渲染空壳
+      return false;
+    case 'market_overview':
+      return (report.market_notional_ranking?.length ?? 0) > 0
+        || (report.markets?.length ?? 0) > 0;
+    case 'side_summary':
+      return Boolean(report.side_summary);
+    case 'impact':
+      return Boolean(report.impact_breakdown);
+    case 'anomaly':
+      return report.anomaly != null;
+    case 'evaluation':
+      return Boolean(report.evaluation?.sections?.dimensions?.length);
+    case 'coverage':
+      return Boolean(report.metric_coverage?.rows?.length);
+    case 'health_appendix':
+      return Boolean(report.health);
+    default:
+      return false;
+  }
+};
+
+const healthGapDates = (health: BdibHealthReport | null | undefined): string[] => {
+  if (!health || health.status === 'skipped') return [];
+  return health.dates.filter((entry) => entry.status !== 'ok').map((entry) => entry.date);
 };
 
 interface ReportViewProps {
@@ -48,7 +95,7 @@ interface ReportViewProps {
 }
 
 export function ReportView({ config, filters }: ReportViewProps) {
-  // Regime 标签按固定 30 天窗口展示（与报告筛选无关，属市场环境上下文）。
+  // Regime 标签按固定 30 天窗口展示（页面上下文，不属于报告导出内容）。
   const regimeWindow = (() => {
     const end = new Date();
     const start = new Date();
@@ -59,41 +106,25 @@ export function ReportView({ config, filters }: ReportViewProps) {
     };
   })();
   const [report, setReport] = useState<TcaReportSummary | null>(null);
-  const [health, setHealth] = useState<BdibHealthReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
 
   // 构建查询参数（统一筛选态 → 报告端点契约；阈值随查询下发）
-  const buildQuery = useCallback(() => {
-    const base: Parameters<typeof fetchTcaReportSummary>[0] = {
-      ...toReportQuery(filters),
-      minFillCount: config.minFillCount,
-      minNotionalUsd: config.minNotionalUsd,
-      // 异常路由判定阈值随查询下发（后端默认阈值仅作兜底）
-      thresholds: thresholdsToPayload(config.rules),
-    };
-    return base;
-  }, [config, filters]);
+  const buildQuery = useCallback(() => ({
+    ...toReportQuery(filters),
+    minFillCount: config.minFillCount,
+    minNotionalUsd: config.minNotionalUsd,
+    // 异常路由判定阈值随查询下发（后端默认阈值仅作兜底）
+    thresholds: thresholdsToPayload(config.rules),
+  }), [config, filters]);
 
-  // 首屏三件事（报告 / BDIB 健康度）收敛为一个**纯取数**函数（不 setState，只返回数据）
-  const fetchReportPayload = useCallback(async () => {
-    const query = buildQuery();
-    const [reportData, healthData] = await Promise.all([
-      fetchTcaReportSummary(query),                        // 主报告：失败即整体失败
-      (query.startDate && query.endDate)
-        ? fetchBdibHealth({ startDate: query.startDate, endDate: query.endDate }).catch(() => null)
-        : Promise.resolve(null),                           // 健康度：同时间范围，失败不阻断主报告
-    ]);
-    return { reportData, healthData };
-  }, [buildQuery]);
-
-  // 落到 state（首屏在 hook 的数据回调内、按钮路径在 .then 内，均为规则允许的形态）
-  const applyReportPayload = useCallback((payload: Awaited<ReturnType<typeof fetchReportPayload>>) => {
-    setReport(payload.reportData);
-    setHealth(payload.healthData ?? null);
+  // 主报告与健康扫描/统一文档一次取回（后端 report-summary 内同源装配，避免前后端两套 scope/range）
+  const fetchReportPayload = useCallback(async () => fetchTcaReportSummary(buildQuery()), [buildQuery]);
+  const applyReportPayload = useCallback((payload: TcaReportSummary) => {
+    setReport(payload);
   }, []);
 
-  // 首屏：loading 由 key 派生、setState 只在 Promise 回调内；key 随统一筛选态变化
   const { error: initialError } = useAsyncData(
     `report-${JSON.stringify(buildQuery())}`,
     fetchReportPayload,
@@ -102,7 +133,6 @@ export function ReportView({ config, filters }: ReportViewProps) {
   const initialLoadError = initialError ? (initialError.message || '报告加载失败') : null;
   const loadError = error ?? initialLoadError;
 
-  // 006: 阈值/填充笔数/金额下限统一由 buildQuery 携带（与页面报告同源判定口径）
   const handleExportHtml = useCallback(async () => {
     setIsExporting(true);
     setError(null);
@@ -115,9 +145,152 @@ export function ReportView({ config, filters }: ReportViewProps) {
     }
   }, [buildQuery]);
 
+  const handleExportAnomalyCsv = useCallback(async () => {
+    setIsExportingCsv(true);
+    setError(null);
+    try {
+      await fetchExportAnomalyCsv(buildQuery());
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : '异常明细 CSV 导出失败');
+    } finally {
+      setIsExportingCsv(false);
+    }
+  }, [buildQuery]);
+
+  const renderSection = (section: TcaReportDocumentSection, current: TcaReportSummary): ReactNode => {
+    const document = current.document;
+    const data = section.data ?? {};
+    switch (section.id) {
+      case 'credibility':
+        return (
+          <CredibilityBanner
+            block={(data as TcaCredibilityBlock) && Object.keys(data).length ? (data as TcaCredibilityBlock) : null}
+          />
+        );
+      case 'market_overview': {
+        const rows = (data as { rows?: TcaReportSummary['market_notional_ranking'] }).rows
+          ?? current.market_notional_ranking
+          ?? current.markets;
+        return <MarketOverviewTable rows={rows} />;
+      }
+      case 'kpi':
+        return (
+          <KpiCards
+            kpi={current.kpi}
+            sideSummary={current.side_summary}
+            extra={current.extra_kpis}
+            anomaly={current.anomaly}
+            weightCoverage={current.weight_coverage}
+          />
+        );
+      case 'data_quality':
+        return <DataQualityWarnings warnings={(data as { warnings?: string[] }).warnings} />;
+      case 'side_summary':
+        return <SideSplitSummary summary={current.side_summary} rows={(data as { rows?: TcaSideSummaryRow[] }).rows} />;
+      case 'trader_summary':
+        return (
+          <TraderSummaryTable
+            block={Object.keys(data).length ? (data as TcaTraderSummaryBlock) : null}
+          />
+        );
+      case 'rankings': {
+        const gate = (data as { gate_note?: string }).gate_note;
+        return (
+          <div className="space-y-3">
+            {gate ? <div className="text-xs text-muted-foreground">{gate}</div> : null}
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              <RankingBarChart title="Broker 排行（加权 pnl_vwap）" rows={current.rankings.by_broker} />
+              <RankingBarChart title="Algo 排行（加权 pnl_vwap）" rows={current.rankings.by_algo} />
+              {current.rankings.by_broker_worst?.length ? (
+                <RankingBarChart title="Broker 最差排行（加权 pnl_vwap）" rows={current.rankings.by_broker_worst} />
+              ) : null}
+              {current.rankings.by_algo_worst?.length ? (
+                <RankingBarChart title="Algo 最差排行（加权 pnl_vwap）" rows={current.rankings.by_algo_worst} />
+              ) : null}
+            </div>
+          </div>
+        );
+      }
+      case 'market_charts':
+        return (
+          <div className="grid grid-cols-1 gap-4">
+            <MarketNotionalRankingChart rows={current.market_notional_ranking} />
+            <MarketNotionalTrendChart rows={current.market_notional_trend} />
+          </div>
+        );
+      case 'charts':
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              <PnlHistogram data={current.pnl_vwap_histogram} />
+              <DailyTrendChart data={current.daily_series} />
+            </div>
+            <PwpCurveChart data={current.pwp_curve} />
+            <PwpSmallMultiples markets={current.pwp_by_exchange} />
+          </div>
+        );
+      case 'impact':
+        return <ImpactBreakdownTable impact={current.impact_breakdown} coverage={current.weight_coverage} />;
+      case 'anomaly': {
+        const notes = (data as { notes?: Array<{ kind: string; text: string }> }).notes;
+        return (
+          <AnomalyTable
+            anomaly={current.anomaly}
+            notes={notes}
+            onDownloadCsv={() => void handleExportAnomalyCsv()}
+            isDownloadingCsv={isExportingCsv}
+          />
+        );
+      }
+      case 'evaluation':
+        return (
+          <EvaluationSummary
+            evaluation={current.evaluation}
+            summary={Object.keys(data).length ? (data as TcaEvaluationSummaryBlock) : undefined}
+          />
+        );
+      case 'coverage': {
+        const gapDates = (data as { gap_dates?: string[] }).gap_dates
+          ?? healthGapDates(current.health);
+        const tcaGapDates = (data as { tca_gap_dates?: string[] }).tca_gap_dates
+          ?? current.health?.tca_gap_dates ?? [];
+        return (
+          <CoverageTable
+            coverage={current.metric_coverage}
+            gapDates={gapDates}
+            tcaGapDates={tcaGapDates}
+          />
+        );
+      }
+      case 'health_appendix':
+        return <BdibHealthAppendix health={current.health} />;
+      case 'footer':
+        return (
+          <Card>
+            <CardContent className="flex flex-col gap-1 p-4 text-sm text-muted-foreground">
+              <div className="flex items-center gap-3">
+                <FileBarChart className="h-4 w-4 shrink-0" />
+                <span>
+                  导出的 HTML 为自包含文件（内联样式 + SVG 图表，无外部依赖），可邮件分发/离线归档。
+                  命令行等价：
+                  <code className="mx-1 rounded bg-muted px-1.5 py-0.5 text-xs">
+                    python scripts/reports/generate_tca_report.py --last {filters.preset}
+                  </code>
+                </span>
+              </div>
+              {document?.meta.footnote ? (
+                <div className="text-[10px]">{document.meta.footnote}</div>
+              ) : null}
+            </CardContent>
+          </Card>
+        );
+      default:
+        return null;
+    }
+  };
+
   return (
     <div className="space-y-4">
-      {/* 筛选由模块级共用面板提供；此处只留报告自身的导出操作 */}
       <div className="flex items-center gap-3">
         <Button variant="outline" onClick={() => void handleExportHtml()} disabled={isExporting}>
           <FileDown className="mr-2 h-4 w-4" />
@@ -141,78 +314,72 @@ export function ReportView({ config, filters }: ReportViewProps) {
 
       {report && (
         <>
-          {/* 报告头：显示具体日期区间、统计范围与当前筛选条件 */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-4 py-3">
-            <div className="text-sm font-medium">
-              报告区间：{formatReportDate(report.filters.start_date)} ~ {formatReportDate(report.filters.end_date)}
-              {report.filters.as_of_date && (
-                <span className="ml-2 text-xs font-normal text-muted-foreground">
-                  数据截至 {formatReportDate(report.filters.as_of_date)}
-                </span>
-              )}
+          <section data-section-id="header">
+            {/* 报告头：显示解析后的区间/作用域与筛选（与导出报告同一 payload） */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-4 py-3">
+              <div className="text-sm font-medium">
+                报告区间：{formatReportDate(report.filters.start_date)} ~ {formatReportDate(report.filters.end_date)}
+                {report.filters.as_of_date && (
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    数据截至 {formatReportDate(report.filters.as_of_date)}
+                  </span>
+                )}
+                {report.filters.preset && (
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    last={report.filters.preset}
+                  </span>
+                )}
+                {report.filters.granularity && (
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    粒度：{report.filters.granularity}
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {formatScopeLabel(report.filters.scope)}
+                {report.filters.scope ? ' · ' : ''}
+                市场：{report.filters.exchange || '全部'}
+                {report.filters.broker && ` · Broker：${report.filters.broker}`}
+                {report.filters.algo && ` · Algo：${report.filters.algo}`}
+                {report.filters.symbol && ` · Symbol：${report.filters.symbol}`}
+              </div>
             </div>
-            <div className="text-xs text-muted-foreground">
-              {formatScopeLabel(report.filters.scope)}
-              {report.filters.scope ? ' · ' : ''}
-              市场：{filters.exchanges.length > 0 ? filters.exchanges.join(', ') : '全部'}
-              {filters.brokers.length > 0 && ` · Broker：${filters.brokers.join(', ')}`}
-              {filters.algos.length > 0 && ` · Algo：${filters.algos.join(', ')}`}
-              {filters.tickers.length > 0 && ` · Symbol：${filters.tickers.join(', ')}`}
-            </div>
-          </div>
-          {formatScopeWarning(report.filters.scope) && (
-            <Alert variant="destructive">
-              <AlertTitle>统计范围提示</AlertTitle>
-              <AlertDescription>{formatScopeWarning(report.filters.scope)}</AlertDescription>
-            </Alert>
-          )}
-          <KpiCards
-            kpi={report.kpi}
-            sideSummary={report.side_summary}
-            extra={report.extra_kpis}
-            anomaly={report.anomaly}
-            weightCoverage={report.weight_coverage}
-          />
-          {/* 买卖方向拆分：与 KPI 同口径，逐方向对照规模 / 成本 / 异常 */}
-          <SideSplitSummary summary={report.side_summary} />
-          {/* 市场概览表（与 HTML 报告「市场概览」对齐） */}
-          <MarketOverviewTable rows={report.market_notional_ranking} />
-          {/* 008: 成交金额排名 + 每日趋势（单栏纵向排列） */}
-          <div className="grid grid-cols-1 gap-4">
-            <MarketNotionalRankingChart rows={report.market_notional_ranking} />
-            <MarketNotionalTrendChart rows={report.market_notional_trend} />
-          </div>
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            <PnlHistogram data={report.pnl_vwap_histogram} />
-            <DailyTrendChart data={report.daily_series} />
-            <RankingBarChart title="Broker 排行（加权 pnl_vwap）" rows={report.rankings.by_broker} />
-            <RankingBarChart title="Algo 排行（加权 pnl_vwap）" rows={report.rankings.by_algo} />
-          </div>
-          <PwpCurveChart data={report.pwp_curve} />
-          {/* 与 HTML 报告对齐：市场冲击分解 / 异常路由明细 / 综合评估 / 指标覆盖率 / BDIB 缺口附录 */}
-          <ImpactBreakdownTable impact={report.impact_breakdown} coverage={report.weight_coverage} />
-          <AnomalyTable anomaly={report.anomaly} />
-          {/* 027：综合评估摘要（与 HTML 章节同位置、同数据源） */}
-          <EvaluationSummary evaluation={report.evaluation} />
-          <CoverageTable coverage={report.metric_coverage} />
-          <BdibHealthAppendix health={health} />
-          {/* 市场环境上下文：固定 30 天窗口，不随报告筛选变化 */}
-          <RegimeDistributionPanel
-            startDate={regimeWindow.startDate}
-            endDate={regimeWindow.endDate}
-          />
+            {formatScopeWarning(report.filters.scope) && (
+              <Alert variant="destructive" className="mt-2">
+                <AlertTitle>统计范围提示</AlertTitle>
+                <AlertDescription>{formatScopeWarning(report.filters.scope)}</AlertDescription>
+              </Alert>
+            )}
+          </section>
 
-          {/* 独立 HTML 导出提示 */}
-          <Card>
-            <CardContent className="flex items-center gap-3 p-4 text-sm text-muted-foreground">
-              <FileBarChart className="h-4 w-4 shrink-0" />
-              <span>
-                导出的 HTML 为自包含文件（内联样式 + SVG 图表，无外部依赖），可邮件分发/离线归档。
-                命令行等价：
-                <code className="mx-1 rounded bg-muted px-1.5 py-0.5 text-xs">python scripts/reports/generate_tca_report.py --last {filters.preset}</code>
-              </span>
-            </CardContent>
-          </Card>
+          {(report.document?.sections ?? REPORT_SECTION_IDS.map((id) => ({
+            id, title: id, kind: id, present: fallbackPresent(report, id), data: {},
+          }))).filter((section) => section.present && section.id !== 'header' && section.id !== 'footer')
+            .map((section) => (
+              <section key={section.id} data-section-id={section.id}>
+                {renderSection(section, report)}
+              </section>
+            ))}
+
+          {/* 市场环境上下文：固定 30 天窗口，不随报告筛选变化（页面上下文，非导出报告内容） */}
+          <section data-section-id="context_regime" className="space-y-1">
+            <div className="text-xs text-muted-foreground">
+              市场环境上下文（固定近 30 天，不随报告筛选变化，不属于导出报告内容）
+            </div>
+            <RegimeDistributionPanel
+              startDate={regimeWindow.startDate}
+              endDate={regimeWindow.endDate}
+            />
+          </section>
+
+          {(report.document?.sections ?? REPORT_SECTION_IDS.map((id) => ({
+            id, title: id, kind: id, present: fallbackPresent(report, id), data: {},
+          }))).filter((section) => section.present && section.id === 'footer')
+            .map((section) => (
+              <section key={section.id} data-section-id={section.id}>
+                {renderSection(section, report)}
+              </section>
+            ))}
         </>
       )}
     </div>

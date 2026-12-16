@@ -33,6 +33,7 @@ from .bdib_health import BdibHealthService, BdibHealthStatus, get_health_safe
 from .report_aggregator import TcaReportAggregator
 from .tca_report_html import render_report_html
 from .anomaly_query import (
+    ANOMALY_CSV_COLUMNS,
     ANOMALY_RULE_META,
     DEFAULT_THRESHOLDS,
     AnomalyRoute,
@@ -60,6 +61,7 @@ from .env_context import (
     env_coverage,
 )
 from .report_spec import REPORT_SPEC, SPEC_VERSION, footer_text
+from .report_document import REPORT_SECTIONS, build_report_document
 
 __all__ = [
     "LAST_PRESETS",
@@ -81,6 +83,7 @@ __all__ = [
     "evaluate_route_thresholds",
     "get_default_thresholds",
     "ANOMALY_RULE_META",
+    "ANOMALY_CSV_COLUMNS",
     "query_anomaly_routes",
     "query_anomaly_routes_page",
     "query_anomaly_routes_page_ex",
@@ -97,4 +100,6 @@ __all__ = [
     "REPORT_SPEC",
     "SPEC_VERSION",
     "footer_text",
+    "REPORT_SECTIONS",
+    "build_report_document",
 ]

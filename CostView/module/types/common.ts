@@ -67,6 +67,8 @@ export interface TcaFilterPayload {
   end_date?: string;
   broker?: string | string[];
   symbol?: string | string[];
+  /** 市场作用域（Exchange IN，大小写不敏感） */
+  exchange?: string | string[];
 }
 
 export interface TcaAnalyzeRequest {

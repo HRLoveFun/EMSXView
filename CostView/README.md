@@ -13,7 +13,7 @@ and broker recommendation services. It runs as an independent FastAPI service,
 is a **read-only consumer** of the analytical SQLite stores (via `data_access/`,
 all connections `mode=ro`), and never writes to any database.
 
-> 成熟度分级定义见主 [README.md §0](../README.md#0-模块成熟度分级契约定义)。定级 **Beta** 的证据：`python -m pytest CostView/tests/ -q` 全绿（含 CLI 入口与黄金样本回归）；已知限制清单公开发布；**22 个** API 端点全部可追溯到代码。欠缺（诚实列出）：测试覆盖率未量化（`pyproject.toml` 已配 pytest + coverage 但未设 `--cov-fail-under` 门槛）、无 CostView 专项运维手册（`docs/ops/service-management.md` 未覆盖本模块，故不进 GA）、黄金样本回归依赖冻结快照与 golden 基线（缺失时自动 skip）。
+> 成熟度分级定义见主 [README.md §0](../README.md#0-模块成熟度分级契约定义)。定级 **Beta** 的证据：`python -m pytest CostView/tests/ -q` 全绿（含 CLI 入口与黄金样本回归）；已知限制清单公开发布；**23 个** API 端点全部可追溯到代码。欠缺（诚实列出）：测试覆盖率未量化（`pyproject.toml` 已配 pytest + coverage 但未设 `--cov-fail-under` 门槛）、无 CostView 专项运维手册（`docs/ops/service-management.md` 未覆盖本模块，故不进 GA）、黄金样本回归依赖冻结快照与 golden 基线（缺失时自动 skip）。
 
 > **执行简报（230）**：前端 `CostView → Brief`，端点 `GET /api/tca/brief`，时间范围可选当天 / 上一交易日 / 最近数据日 / 每周 / 每月 / 每季 / 每年 / 自定义区间；以订单为主粒度输出概览、买卖拆分、完成分桶、成本、重点订单、异常与数据缺口，并在右栏按 **Route 粒度**镜像同一组面板做对照（`route_stats`；盘中临时口径无逐 route 明细，右栏显式披露不可用）。金额统一双币展示：美元金额 / 本币金额；多币种时间范围本币不可直接加总，后端本币合计为 `null` 并披露 `coverage.currencies`。单日按**所选市场的本地日期**解析（`CostView/src/brief_time.py`），`auto` 只在同一目标日内选择正式/临时来源，不改变日期或范围。口径与数据边界以 `CostView/src/execution_brief.py` 的模块文档与 `docs/report-tca-known-limitations.md` 为准。
 
@@ -43,8 +43,8 @@ CostView/                          # CostView domain
 │   ├── trader_models.py           # 交易员复盘台契约模型（210 PR-1）
 │   ├── trader_service.py          # 交易员复盘台编排（列表 / 详情 / peer / CSV 导出，210）
 │   ├── execution_brief.py         # 执行简报聚合（订单级概览/完成分桶/成本/未成交，230）
-│   ├── monitoring/                # bdib_health · metric_coverage · report_aggregator · report_dims ·
-│   │                              # anomaly_query · tca_report_html · time_range
+│   ├── monitoring/                # bdib_health · metric_coverage · report_aggregator · report_document ·
+│   │                              # report_dims · anomaly_query · tca_report_html · time_range
 │   └── evaluation/                # 综合评估 · 分层 · 配对 · 排名 · 券商分 · 信号 lift（DL-26）
 ├── tests/                          # 规模跑命令看（python -m pytest CostView/tests/ -q）：
 │                                   #   test_report_metrics 133 / test_monitoring 59 /
@@ -85,7 +85,7 @@ python main.py
 
 ## Endpoints
 
-共 22 个端点（10 个 costview 路由 + 6 个 monitoring 路由 + 5 个交易员路由 + 1 个执行简报路由），按路由文件分组：
+共 23 个端点（10 个 costview 路由 + 7 个 monitoring 路由 + 5 个交易员路由 + 1 个执行简报路由），按路由文件分组：
 
 | Endpoint | Description | Source |
 |----------|-------------|--------|
@@ -101,10 +101,11 @@ python main.py
 | `GET /api/costview/regime-distribution` | Per-day regime label counts（响应含 `latest_date`，区间无数据时披露标签最新交易日） | `api/routers/costview.py` |
 | `GET /api/tca/monitoring/bdib-health` | BDIB data health scan | `api/routers/monitoring.py` |
 | `GET /api/tca/monitoring/metric-coverage` | Computed-metric non-NULL coverage | `api/routers/monitoring.py` |
-| `GET /api/tca/monitoring/report-summary` | TCA report aggregation (KPI/charts/rankings；含 `side_summary` 与各小节按买卖方向拆分字段) | `api/routers/monitoring.py` |
+| `GET /api/tca/monitoring/report-summary` | TCA report aggregation（含 `side_summary` 与各小节方向拆分字段；顶层附 `health`（同区间/同作用域 BDIB 健康扫描）与 `document`（统一 ReportDocument：小节顺序/共享展示块/口径脚注）） | `api/routers/monitoring.py` |
 | `GET /api/tca/monitoring/report-filter-options` | Report filter dropdowns (time-independent; avoids a second full aggregation) | `api/routers/monitoring.py` |
 | `GET /api/tca/monitoring/anomaly-thresholds` | Anomaly route-filter thresholds | `api/routers/monitoring.py` |
-| `GET /api/tca/monitoring/export-html` | One-click self-contained HTML report download | `api/routers/monitoring.py` |
+| `GET /api/tca/monitoring/export-html` | One-click self-contained HTML report download（与 report-summary 共用缓存与 ReportDocument；压缩包内含全量异常 CSV） | `api/routers/monitoring.py` |
+| `GET /api/tca/monitoring/export-anomaly-csv` | 当前筛选下异常路由全量 CSV（与页面/HTML 导出同参数，页面异常表一键下载） | `api/routers/monitoring.py` |
 | `GET /api/tca/trader/orders` | 交易员订单复盘列表（服务端分页/排序 + KPI + 质量探针 + 当前页逐笔补列；筛选维度含市场 `exchange`） | `api/routers/trader.py` |
 | `GET /api/tca/trader/orders/{order_id}` | 订单详情（routes/fills/时间线逐桶参与率/成本分解/主动被动/延迟） | `api/routers/trader.py` |
 | `GET /api/tca/trader/orders/{order_id}/peer` | 同类 peer 分位（8 维指纹 + 两级口径 + 延迟 p90；样本不足不给分位） | `api/routers/trader.py` |
@@ -149,7 +150,8 @@ python main.py
 
 ## 指标口径（2026-11-27 起）
 
-- **Report 买卖方向（2026-12-15 起）**：方向统一由 `report_measure.side_case_sql` / `normalize_side` 归并（`B`/`BUY` = 买入，`S`/`SELL` = 卖出，其余与缺失 = 其他）；`report-summary` 的 `side_summary`（买/卖/其他/合计）与各小节方向拆分字段（市场概览、成交金额排名与趋势、pnl 分布、按日走势、Broker/Algo 排行、PWP 曲线、冲击分解）共用同一加权口径。前端 `components/report-view/side.tsx` 是方向徽标/配色的唯一来源（买红、卖绿、其他灰）；异常明细支持按方向筛选。覆盖率、BDIB 健康度、市场环境（Regime）与综合评估属方向无关小节，不做方向拆分。
+- **Report 统一文档模型（2026-12-16 起）**：`CostView/src/monitoring/report_document.py` 是报告内容装配的唯一来源——`REPORT_SECTIONS` 声明小节顺序（header/credibility/market_overview/kpi/data_quality/side_summary/trader_summary/rankings/market_charts/charts/impact/anomaly/evaluation/coverage/health_appendix/footer），`build_report_document(report, health, generated_at)` 输出共享展示块（可信度、数据质量提示、买卖拆分、交易员摘要、排行门槛、异常提示、评估摘要、覆盖率缺口日）与统一展示格式化。`report-summary` 同时返回同一份 `health` 与 `document`，前端 `ReportView` 按 `document.sections` 决定小节顺序/存在性并消费共享块；HTML 渲染器同样按该文档迭代并按 `data-section-id` 输出锚点。通用展示格式化（数值/金额/百分比/日期/历时/加权覆盖/空值）由 `report_document` 与前端 `report-format.ts` 通过同一份 `CostView/tests/fixtures/report_format_golden.json` 约束。Regime 分布标注为「页面上下文（固定近 30 天，不随报告筛选变化，不属于导出报告）」；评估章节作用域随报告市场过滤（`ScorecardFilters` / `TcaFilters` 支持 `exchange`）统一。
+- **Report 买卖方向（2026-12-15 起）**：方向统一由 `report_measure.side_case_sql` / `normalize_side` 归并（`B`/`BUY` = 买入，`S`/`SELL` = 卖出，其余与缺失 = 其他）；`report-summary` 的 `side_summary`（买/卖/其他/合计）与各小节方向拆分字段（市场概览、成交金额排名与趋势、pnl 分布、按日走势、Broker/Algo 排行、PWP 曲线、冲击分解）共用同一加权口径。前端 `components/report-view/side.tsx` 是方向徽标/配色的唯一来源（买红、卖绿、其他灰）；异常明细支持按方向筛选。HTML 静态报告同步展示买卖拆分表、KPI 买卖行、市场概览买卖列、排行方向拆分表、冲击买卖列与 PWP/日走势/直方图方向序列。覆盖率、BDIB 健康度、市场环境（Regime）与综合评估属方向无关小节，不做方向拆分。
 - **金额双币（2026-12-14 起）**：Brief 的委托金额 / 成交金额 / 未成交金额 / 机会成本同时下发 USD 与**本币**两套字段（`*_usd` / `*_local`）。本币合计只在组内币种一致时计算；多币种（如同时含 USD 与 HKD）直接相加没有业务含义，此时本币字段为 `null`、前端显示「—」，并在 `coverage.currencies` 披露币种清单。
 - **Brief 统计粒度切换（2026-12-14 起）**：统计面板不再左右并排两套，而是同一组面板用「订单级 / Route 级」切换，默认订单级。两侧的委托 / 成交金额、股数与完成率合计按定义一致，真正差异只在：①完成分桶（订单级按整单状态分桶，Route 级按逐 route 状态分桶）；②多路由订单的维度归属（订单级按成交股数最大路由归属，Route 级逐行归属）；③筛选语义（订单级「任一路由命中即保留整单」，Route 级逐 route 行级命中）。盘中临时口径没有逐 route 明细，Route 级选项禁用并提示。完成状态分桶与算法 / 交易员 / 券商分布同时展示「订单占比」与「Route 占比」两列（分别按去重订单数与 route 数计算，后端 `share_of_orders` / `share_of_routes`）。
 - **完成分桶顺序（2026-12-14 起）**：超成交（数据矛盾）→ 零成交 → 部分成交 → 完全成交，数据矛盾与未执行优先暴露。

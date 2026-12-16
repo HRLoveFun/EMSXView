@@ -322,6 +322,7 @@ class TcaQueryService:
                 order_ids=filters.order_ids, algo=filters.algo,
                 start_date=filters.start_date, end_date=filters.end_date,
                 broker=filters.broker, symbol=filters.symbol,
+                exchange=filters.exchange,
                 aggregation="per_order", limit=page_size, offset=offset,
             )
             page = self.build_tca_report(base_filters, include_time_series=False)
@@ -463,6 +464,7 @@ class TcaQueryService:
                     broker=getattr(filters, "broker", None),
                     algo=getattr(filters, "algo", None),
                     symbol=getattr(filters, "symbol", None),
+                    exchange=getattr(filters, "exchange", None),
                     order_ids=getattr(filters, "order_ids", None),
                 ),
                 granularity=(report.get("filters") or {}).get("granularity", "day"),
@@ -540,6 +542,7 @@ class TcaQueryService:
                 order_ids=filters.order_ids, algo=filters.algo,
                 start_date=filters.start_date, end_date=filters.end_date,
                 broker=filters.broker, symbol=filters.symbol,
+                exchange=getattr(filters, "exchange", None),
                 aggregation="aggregated", limit=_ROUTE_PAGE_SIZE, offset=offset,
             )
             rows, total = _get_tca_route_summaries(self._mgr, page_filters)

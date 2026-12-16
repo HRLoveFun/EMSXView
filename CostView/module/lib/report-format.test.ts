@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendNote,
+  formatDuration,
+  formatInt,
+  formatLocalMoney,
+  formatMoney,
   formatPct,
+  formatReportNum,
+  formatRisk,
   formatScopeLabel,
   formatScopeWarning,
+  formatShares,
+  formatTradeDate,
   formatUnfilledSub,
   formatWeightCoverage,
-  formatZeroFillSub,
 } from './report-format';
 import type { TcaReportExtraKpis, TcaReportScope, TcaWeightCoverageEntry } from '../types';
+import golden from '../../tests/fixtures/report_format_golden.json';
 
 const entry = (overrides: Partial<TcaWeightCoverageEntry> = {}): TcaWeightCoverageEntry => ({
   n_used: 1,
@@ -104,7 +112,7 @@ describe('formatScopeLabel / formatScopeWarning', () => {
   });
 });
 
-describe('未成交缺口 / 零成交卡片副标题', () => {
+describe('未成交缺口副标题', () => {
   it('未成交缺口披露价格回退链与未计价条数', () => {
     expect(formatUnfilledSub(extra())).toBe('Σ(未成交 × 价格回退链 × 汇率)');
     expect(formatUnfilledSub(extra({ unfilled_notional_unpriced_routes: 3 }))).toContain(
@@ -113,16 +121,38 @@ describe('未成交缺口 / 零成交卡片副标题', () => {
     expect(formatUnfilledSub(null)).toContain('价格回退链');
   });
 
-  it('零成交卡片展示委托金额与语义', () => {
-    expect(formatZeroFillSub(extra())).toBe('委托金额 $250.0K · 完全未执行');
-    expect(formatZeroFillSub(null)).toContain('—');
-  });
-
   it('覆盖率百分数取整展示（非整数样本比四舍五入）', () => {
     const note = formatWeightCoverage(
       entry({ n_used: 5, n_total: 6, sample_pct: 83.33, weight_pct: 61.4, insufficient: true }),
     );
     expect(note).toContain('样本 5/6（83%）');
     expect(note).toContain('权重覆盖 61%');
+  });
+});
+
+describe('共享格式 golden（与后端 report_format_golden.json 同源）', () => {
+  it('数值 / 整数 / 百分比 / 金额 / 日期 / 历时 / 加权覆盖与 HTML 渲染一致', () => {
+    for (const c of golden.num) expect(formatReportNum(c.input)).toBe(c.expected);
+    for (const c of golden.int) expect(formatInt(c.input)).toBe(c.expected);
+    for (const c of golden.pct) expect(formatPct(c.input)).toBe(c.expected);
+    for (const c of golden.big) expect(formatShares(c.input)).toBe(c.expected);
+    for (const c of golden.usd) expect(formatMoney(c.input)).toBe(c.expected);
+    for (const c of golden.local_money) expect(formatLocalMoney(c.value, c.currency)).toBe(c.expected);
+    for (const c of golden.trade_date) expect(formatTradeDate(c.input)).toBe(c.expected);
+    for (const c of golden.duration) expect(formatDuration(c.input)).toBe(c.expected);
+    for (const c of golden.weight_coverage) {
+      expect(formatWeightCoverage(c.entry as TcaWeightCoverageEntry)).toBe(c.expected);
+    }
+  });
+
+  it('本币带币种前缀且不叠加 $（修复 HKD $ 格式）', () => {
+    expect(formatLocalMoney(9360000, 'HKD')).toBe('HKD 9.36M');
+    expect(formatLocalMoney(9360000, 'HKD')).not.toContain('$');
+    expect(formatLocalMoney(9360000, '')).toBe('9.36M');
+  });
+
+  it('风险卡片与 HTML 同规则（固定 2 位小数）', () => {
+    expect(formatRisk(5.6, 12.3)).toBe('5.60 / 12.30');
+    expect(formatRisk(null, null)).toBe('— / —');
   });
 });
