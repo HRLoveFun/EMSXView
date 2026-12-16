@@ -1,5 +1,6 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useAsyncData } from '@shared/hooks/use-async-data';
+import { TOKEN_CHANGED_EVENT } from '@shared/services/token-service';
 import { FileBarChart, FileDown } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -7,6 +8,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { fetchExportAnomalyCsv, fetchExportHtml, fetchTcaReportSummary } from '../services/api';
 import { thresholdsToPayload } from '../lib/thresholds';
 import { toReportQuery } from '../lib/unified-filters';
+import { isReportCacheFresh, readReportCache, writeReportCache } from '../lib/report-cache';
 import {
   formatScopeLabel,
   formatScopeWarning,
@@ -105,11 +107,6 @@ export function ReportView({ config, filters }: ReportViewProps) {
       endDate: end.toISOString().slice(0, 10),
     };
   })();
-  const [report, setReport] = useState<TcaReportSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [isExporting, setIsExporting] = useState(false);
-  const [isExportingCsv, setIsExportingCsv] = useState(false);
-
   // 构建查询参数（统一筛选态 → 报告端点契约；阈值随查询下发）
   const buildQuery = useCallback(() => ({
     ...toReportQuery(filters),
@@ -118,15 +115,46 @@ export function ReportView({ config, filters }: ReportViewProps) {
     // 异常路由判定阈值随查询下发（后端默认阈值仅作兜底）
     thresholds: thresholdsToPayload(config.rules),
   }), [config, filters]);
+  // 查询键同时作为页面级结果缓存 key（与 useAsyncData 取数键同源）
+  const queryKey = `report-${JSON.stringify(buildQuery())}`;
+
+  // 首次进入/切回 Report 页先用内存缓存秒开；筛选切换时同步切到新 key 的缓存，
+  // 不沿用上一筛选条件的旧报告（缓存过期后由取数层 revalidate）
+  const cachedForQuery = readReportCache(queryKey)?.data ?? null;
+  const [reportState, setReportState] = useState<{
+    key: string;
+    data: TcaReportSummary | null;
+  }>(() => ({ key: queryKey, data: cachedForQuery }));
+  const report = reportState.key === queryKey ? reportState.data : cachedForQuery;
+  const [error, setError] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
+
+  useEffect(() => {
+    const handleTokenChanged = () => {
+      setReportState({ key: queryKey, data: null });
+    };
+    window.addEventListener(TOKEN_CHANGED_EVENT, handleTokenChanged);
+    return () => window.removeEventListener(TOKEN_CHANGED_EVENT, handleTokenChanged);
+  }, [queryKey]);
 
   // 主报告与健康扫描/统一文档一次取回（后端 report-summary 内同源装配，避免前后端两套 scope/range）
-  const fetchReportPayload = useCallback(async () => fetchTcaReportSummary(buildQuery()), [buildQuery]);
+  const fetchReportPayload = useCallback(async () => {
+    const cached = readReportCache(queryKey);
+    if (cached && isReportCacheFresh(cached)) return cached.data;
+    const payload = await fetchTcaReportSummary(buildQuery());
+    // 前台超时的 health skipped 不写入页面缓存，下次挂载重新拉取等待后台回填结果
+    const healthSkippedByTimeout = payload.health?.status === 'skipped'
+      && payload.health?.reason === 'timeout';
+    if (!healthSkippedByTimeout) writeReportCache(queryKey, payload);
+    return payload;
+  }, [buildQuery, queryKey]);
   const applyReportPayload = useCallback((payload: TcaReportSummary) => {
-    setReport(payload);
-  }, []);
+    setReportState({ key: queryKey, data: payload });
+  }, [queryKey]);
 
   const { error: initialError } = useAsyncData(
-    `report-${JSON.stringify(buildQuery())}`,
+    queryKey,
     fetchReportPayload,
     applyReportPayload,
   );

@@ -5,6 +5,7 @@ import { ReportView } from '../components/ReportView';
 import { DEFAULT_UNIFIED_FILTERS } from '../lib/unified-filters';
 import { createDefaultCostViewConfig } from '../lib/thresholds';
 import { REPORT_SECTION_IDS } from '../lib/report-sections';
+import { clearReportCache } from '../lib/report-cache';
 import goldenSections from '../../tests/fixtures/report_sections.json';
 import type {
   TcaCredibilityBlock,
@@ -243,6 +244,7 @@ const document: TcaReportDocument = {
 describe('报告双渲染器 parity（统一 ReportDocument）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearReportCache();
     mockFetchReportSummary.mockResolvedValue({ ...report, document });
     mockFetchRegimeDistribution.mockResolvedValue({
       success: true, rows: [], regime_dim: 'vol_regime', config_version: null,
@@ -301,6 +303,38 @@ describe('报告双渲染器 parity（统一 ReportDocument）', () => {
     expect(kpi.queryByText('总委托股数')).not.toBeInTheDocument();
     expect(kpi.queryByText('零成交路由')).not.toBeInTheDocument();
     expect(kpi.queryByText('异常路由')).not.toBeInTheDocument();
+  });
+
+  it('切回 Report 页复用内存缓存秒开，不重复请求', async () => {
+    const first = render(
+      <ReportView config={createDefaultCostViewConfig()} filters={DEFAULT_UNIFIED_FILTERS} />,
+    );
+    await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
+    expect(mockFetchReportSummary).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    render(<ReportView config={createDefaultCostViewConfig()} filters={DEFAULT_UNIFIED_FILTERS} />);
+    // 缓存新鲜期内同步渲染，不等待网络、不再发请求
+    expect(screen.getByText('Route 总数')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Regime distribution')).toBeInTheDocument());
+    expect(mockFetchReportSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it('health 前台 timeout skipped 的响应不写入页面缓存', async () => {
+    mockFetchReportSummary.mockResolvedValue({
+      ...report,
+      document,
+      health: { status: 'skipped', reason: 'timeout' },
+    } as unknown as TcaReportSummary);
+    const first = render(
+      <ReportView config={createDefaultCostViewConfig()} filters={DEFAULT_UNIFIED_FILTERS} />,
+    );
+    await waitFor(() => expect(screen.getByText('Route 总数')).toBeInTheDocument());
+    expect(mockFetchReportSummary).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    render(<ReportView config={createDefaultCostViewConfig()} filters={DEFAULT_UNIFIED_FILTERS} />);
+    await waitFor(() => expect(mockFetchReportSummary).toHaveBeenCalledTimes(2));
   });
 
   it('异常明细下载按钮调用同参数 CSV 端点', async () => {
