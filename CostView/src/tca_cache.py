@@ -32,6 +32,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,26 @@ try:
     _MARKET_TZ = ZoneInfo("America/New_York")
 except Exception:
     _MARKET_TZ = None
+
+
+def file_fingerprint(path: Path) -> str:
+    """文件版本指纹（mtime_ns + size）；不存在/不可读返回 ``-``。"""
+    try:
+        stat = Path(path).stat()
+        return f"{stat.st_mtime_ns}:{stat.st_size}"
+    except OSError:
+        return "-"
+
+
+def sqlite_db_signature(db_path: Path) -> str:
+    """SQLite 库数据版本签名（主库 + WAL 文件指纹）。
+
+    WAL 模式下写入先落 ``-wal``，主库 mtime/size 可能直到 checkpoint 才变化，
+    因此缓存 key 必须同时纳入 ``-wal`` 指纹，数据更新后才能可靠失效。
+    """
+    path = Path(db_path)
+    wal_path = Path(f"{path}-wal")
+    return f"{path}:{file_fingerprint(path)}:{file_fingerprint(wal_path)}"
 
 
 @dataclass
@@ -220,14 +241,17 @@ class TcaCacheManager:
                 logger.debug("Redis get failed for key %s", key, exc_info=True)
         return None
 
-    async def set(self, key: str, value: Any) -> None:
-        ttl = self._get_ttl()
+    async def set(
+        self, key: str, value: Any, ttl: Optional[int] = None,
+    ) -> None:
+        """写入缓存；``ttl`` 显式给定时覆盖市场时段自适应 TTL（秒）。"""
+        effective_ttl = ttl if ttl is not None else self._get_ttl()
         if self._lru:
-            self._lru.set(key, value, ttl=ttl)
+            self._lru.set(key, value, ttl=effective_ttl)
         redis = await self._get_redis()
         if redis:
             try:
-                await redis.setex(key, ttl, json.dumps(value, default=str))
+                await redis.setex(key, effective_ttl, json.dumps(value, default=str))
             except Exception:
                 logger.debug("Redis set failed for key %s", key, exc_info=True)
 

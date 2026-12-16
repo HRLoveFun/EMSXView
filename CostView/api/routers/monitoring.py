@@ -17,6 +17,7 @@ import hashlib
 import io
 import logging
 import tempfile
+import threading
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
@@ -25,6 +26,8 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
+
+from data_access.config import Config
 
 from CostView.api.config import parse_thresholds_query
 from CostView.src.monitoring import (
@@ -52,7 +55,12 @@ from CostView.src.monitoring import (
 from CostView.src.monitoring import report_measure as rm
 from CostView.src.monitoring.report_document import build_report_document
 from CostView.src.monitoring.time_range import parse_as_of_date
-from CostView.src.tca_cache import SingleFlight, TcaCacheManager
+from CostView.src.tca_cache import (
+    SingleFlight,
+    TcaCacheManager,
+    file_fingerprint,
+    sqlite_db_signature,
+)
 # 027：报告内嵌评估章节的编排入口（与 /api/tca/evaluation/report 同一实现）
 from CostView.src.tca_query_service import TcaFilters, TcaQueryService
 
@@ -63,6 +71,20 @@ _cache = TcaCacheManager()
 # 同 key 并发请求合并：避免缓存未命中时多个浏览器请求各自全量重算
 _single_flight = SingleFlight()
 _analytics = TcaQueryService()
+
+# 报告聚合 / 健康扫描缓存 TTL（秒）：缓存 key 已纳入数据版本签名，源库更新后自动换 key
+# 触发重算；长 TTL 只控制历史版本在 LRU/Redis 中的驻留时间，避免短 TTL 到期后
+# 即使数据未变也每次从零重算（实测周报告聚合 5-6s、健康扫描 ~10s、月报告 ~18s）。
+_REPORT_DATA_CACHE_TTL_SECONDS = 3600
+# 健康扫描失败/超时结果的短 TTL（秒）：避免每次请求都重新阻塞等待超时
+_HEALTH_SKIPPED_CACHE_TTL_SECONDS = 300
+# 健康扫描后台任务的内部超时（秒）：调用方等待预算到期先返回 skipped，
+# 后台任务继续跑完并把结果写回缓存，后续请求直接命中完整附录。
+_HEALTH_BACKGROUND_TIMEOUT_SECONDS = 120.0
+# 前台等待健康扫描结果的预算（秒）；超时不是取消任务，只是先返回 skipped。
+_HEALTH_WAIT_TIMEOUT_SECONDS = 12.0
+# 健康扫描在途任务：cache_key → (task, 起始 monotonic 秒)，避免超时后重复起扫描
+_health_scan_tasks: dict[str, tuple[asyncio.Task, float]] = {}
 
 _DATE_PATTERN = r"^\d{8}$"
 
@@ -163,28 +185,109 @@ def _build_report_sync(params: dict) -> dict:
     return data
 
 
+def _report_data_signature() -> str:
+    """TCA 报告数据版本签名（fill_bdib 主库 + WAL 指纹）。
+
+    报告聚合 / 评估 / 异常 / 覆盖率全部读 fill_bdib；管道更新数据后签名变化，
+    缓存 key 自动切换，无需等待 TTL 到期也不会读到旧数据。
+    """
+    return sqlite_db_signature(Path(Config.FILL_BDIB_DB))
+
+
+def _health_data_signature() -> str:
+    """BDIB 健康扫描数据版本签名（三源 SQLite + parquet 分区文件指纹）。"""
+    parts = [
+        sqlite_db_signature(path)
+        for path in (
+            Path(Config.PROCESSED_FILLS_DB),
+            Path(Config.RAW_BDIB_DB),
+            Path(Config.FILL_BDIB_DB),
+        )
+    ]
+    parquet_dir = Path(Config.BDIB_PARQUET_DIR)
+    try:
+        parquet_files = sorted(parquet_dir.rglob("*.parquet"))
+    except OSError:
+        parquet_files = []
+    parts.extend(f"{path}:{file_fingerprint(path)}" for path in parquet_files)
+    return "|".join(parts)
+
+
 async def _build_report_cached(params: dict) -> tuple[dict, bool]:
     """带缓存 + 并发合并的报告聚合构建（P3-5）。
 
     export-html 与 report-summary 复用同一缓存 key：导出内容与页面视图
     口径一致，重复导出不再重复全量计算。返回 (data, from_cache)。
 
+    缓存 key 纳入数据版本签名 + 显式长 TTL：数据不变时跨页签/刷新/重复导出
+    在进程存活期间都可命中，源库更新后自动换 key 重算。
+
     聚合是同步 SQLite 全量扫描：放工作线程执行，事件循环不被占用——
     否则重查询期间 /api/health 等存活探针整体停摆（2026-11-27 事故）。
     同 key 并发未命中由 _single_flight 合并为一次计算。
     """
-    cache_key = TcaCacheManager.make_key("monitoring:report-summary", params)
+    cache_params = {**params, "data_signature": _report_data_signature()}
+    cache_key = TcaCacheManager.make_key("monitoring:report-summary", cache_params)
     cached = await _cache.get(cache_key)
     if cached is not None:
         return cached, True
 
     async def _compute() -> dict:
         data = await asyncio.to_thread(_build_report_sync, params)
-        await _cache.set(cache_key, data)
+        await _cache.set(cache_key, data, ttl=_REPORT_DATA_CACHE_TTL_SECONDS)
         return data
 
     data, executed = await _single_flight.run(cache_key, _compute)
     return data, not executed
+
+
+async def _health_scan_and_store(
+    cache_key: str,
+    start_date: str,
+    end_date: str,
+    today: Optional[date],
+    scope: ReportScope,
+) -> dict:
+    """执行健康扫描并写入缓存（后台任务；成功长 TTL，skipped 短 TTL）。
+
+    扫描用 daemon 线程 + Future 回传：调用方等待超时后任务继续跑完并回填缓存，
+    且服务退出 / 测试事件循环关闭时不会被非 daemon 线程池拖住。
+    """
+    loop = asyncio.get_running_loop()
+    result_future: asyncio.Future = loop.create_future()
+
+    def _worker() -> None:
+        try:
+            data = _load_health_appendix(
+                start_date, end_date,
+                today=today, scope=scope,
+                timeout=_HEALTH_BACKGROUND_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:  # noqa: BLE001 - 健康附录失败不阻断报告
+            logger.warning("BDIB 健康查询失败（跳过附录）: %s", exc)
+            data = {"status": "skipped", "reason": "error"}
+
+        def _deliver() -> None:
+            if not result_future.done():
+                result_future.set_result(data)
+
+        try:
+            loop.call_soon_threadsafe(_deliver)
+        except RuntimeError:
+            # 事件循环已关闭（进程退出 / 测试结束）：结果丢弃即可
+            pass
+
+    threading.Thread(
+        target=_worker, daemon=True, name="bdib-health-scan",
+    ).start()
+    data = await result_future
+    ttl = (
+        _REPORT_DATA_CACHE_TTL_SECONDS
+        if data.get("status") != "skipped"
+        else _HEALTH_SKIPPED_CACHE_TTL_SECONDS
+    )
+    await _cache.set(cache_key, data, ttl=ttl)
+    return data
 
 
 async def _load_health_cached(
@@ -195,31 +298,53 @@ async def _load_health_cached(
 ) -> dict:
     """报告健康扫描统一取数（report-summary 与 export-html 共用同 key/同作用域）。
 
-    独立缓存 + 单飞合并：失败/超时以 ``{status: skipped}`` 结构化返回且不入缓存，
-    保证页面与导出都显示同一份「未完成扫描」状态而不是一边缺附录。
+    缓存 key 含三源数据版本签名，数据未变时复用健康扫描结果（避免重复 ~10s 扫描）。
+    扫描在后台任务运行：调用方最多等待 ``_HEALTH_WAIT_TIMEOUT_SECONDS`` 秒，超时先
+    返回 ``{status: skipped, reason: timeout}`` 让报告主体先出，任务继续跑完后写回
+    缓存供后续请求命中；同 key 并发 / 重试复用同一在途任务，不重复启动扫描。
     """
     params = {
         "start": start_date, "end": end_date,
         "today": today.isoformat() if today else None,
         "scope": scope.to_payload(),
+        "data_signature": _health_data_signature(),
     }
     cache_key = TcaCacheManager.make_key("monitoring:report-health", params)
     cached = await _cache.get(cache_key)
     if cached is not None:
         return cached
 
-    async def _scan() -> dict:
-        data = await asyncio.to_thread(
-            _load_health_appendix,
-            start_date, end_date,
-            today=today, scope=scope,
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    entry = _health_scan_tasks.get(cache_key)
+    if entry is None or entry[0].done():
+        task = asyncio.create_task(
+            _health_scan_and_store(cache_key, start_date, end_date, today, scope)
         )
-        if data.get("status") != "skipped":
-            await _cache.set(cache_key, data)
-        return data
+        _health_scan_tasks[cache_key] = (task, now)
+        wait_for = _HEALTH_WAIT_TIMEOUT_SECONDS
 
-    data, _ = await _single_flight.run(cache_key, _scan)
-    return data
+        def _cleanup(done_task: asyncio.Task) -> None:
+            current = _health_scan_tasks.get(cache_key)
+            if current is not None and current[0] is done_task:
+                _health_scan_tasks.pop(cache_key, None)
+
+        task.add_done_callback(_cleanup)
+    else:
+        task, started_at = entry
+        remaining = _HEALTH_WAIT_TIMEOUT_SECONDS - (now - started_at)
+        if remaining <= 0:
+            # 该扫描已超过前台等待预算：不再重复阻塞，后台完成后写入缓存
+            return {"status": "skipped", "reason": "timeout"}
+        wait_for = remaining
+
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=wait_for)
+    except asyncio.TimeoutError:
+        return {"status": "skipped", "reason": "timeout"}
+    except Exception as exc:  # noqa: BLE001 - 任务异常已由后台捕获，此处防御
+        logger.warning("BDIB 健康扫描等待失败（跳过附录）: %s", exc)
+        return {"status": "skipped", "reason": "error"}
 
 
 # ── 端点 ──────────────────────────────────────────────────────────────────
@@ -651,6 +776,7 @@ def _export_anomaly_csv_for_html(report: dict) -> Optional[Path]:
 def _load_health_appendix(
     start_date: str, end_date: str, today: Optional[date] = None,
     scope: Optional[ReportScope] = None,
+    timeout: float = 12.0,
 ) -> dict:
     """加载 BDIB 健康数据作附录；带超时护栏（导出态超时较短，避免拖垮报告）。
 
@@ -663,6 +789,6 @@ def _load_health_appendix(
     if scope is not None:
         kwargs["scope"] = scope
     return get_health_safe(
-        start_date, end_date, timeout=12.0,
+        start_date, end_date, timeout=timeout,
         health_service=BdibHealthService, **kwargs,
     )

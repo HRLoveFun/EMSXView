@@ -6,6 +6,7 @@ import { MonitoringView } from '../components/MonitoringView';
 import { ReportView } from '../components/ReportView';
 import { DEFAULT_UNIFIED_FILTERS } from '../lib/unified-filters';
 import { createDefaultCostViewConfig } from '../lib/thresholds';
+import { clearReportCache } from '../lib/report-cache';
 import type {
   BdibHealthReport,
   CostViewUnifiedFilters,
@@ -266,6 +267,10 @@ describe('MonitoringView', () => {
 // ── ReportView ──
 
 describe('ReportView', () => {
+  beforeEach(() => {
+    clearReportCache();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockFetchReportSummary.mockResolvedValue(reportSummary);

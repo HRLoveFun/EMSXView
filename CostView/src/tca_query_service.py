@@ -52,7 +52,7 @@ from .monitoring.env_context import (
     env_coverage,
 )
 from .monitoring.report_spec import SPEC_VERSION as REPORT_SPEC_VERSION
-from .tca_cache import LRUCache, TcaCacheManager
+from .tca_cache import LRUCache, TcaCacheManager, sqlite_db_signature
 
 # 027：评估层（依赖方向 tca_query_service → evaluation，无环）。
 # 评估形态为「按时间范围自动产出的综合评估报告」—— 不再有 dimension / benchmark /
@@ -409,7 +409,7 @@ class TcaQueryService:
         return payload
 
     def _db_cache_signature(self) -> str:
-        """TCA 库签名（真实路径 + mtime/size）：数据更新或测试换库时缓存自动失效。"""
+        """TCA 库签名（真实路径 + 主库/WAL mtime/size）：数据更新或测试换库时缓存自动失效。"""
         conn = None
         try:
             conn = self._mgr.get_connection("fill_bdib", AccessTier.READ)
@@ -417,8 +417,7 @@ class TcaQueryService:
             path = next((str(r[2]) for r in rows if r[1] == "main" and r[2]), "")
             if not path:
                 return str(Config.DATA_DIR)
-            stat = Path(path).stat()
-            return f"{path}:{stat.st_mtime_ns}:{stat.st_size}"
+            return sqlite_db_signature(Path(path))
         except Exception:
             return "unavailable"
         finally:

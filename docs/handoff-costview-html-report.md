@@ -85,7 +85,8 @@ manifest / 共享格式化 golden 与内容 parity。CLI `scripts/reports/genera
 - 渲染器零依赖（纯 Python 生成 HTML + SVG），无 JS
 - 新增报告小节：先改 `REPORT_SECTIONS` + `build_report_document` 共享块，再同步 `report-sections.ts` / `report_sections.json` 与两端渲染器；`test_report_document.py` + `report-parity.test.tsx` 为 parity 护栏
 - 展示格式化：改 `report_document.py` 与 `report-format.ts` 时必须同步更新 `report_format_golden.json` 并跑两端测试
-- 报告健康扫描：`report-summary` 与 `export-html` 共用 `_load_health_cached`（独立缓存 + 单飞合并；`skipped` 不入缓存但随文档显式披露）
+- 报告聚合 / 健康扫描缓存：`report-summary` 与 `export-html` 共用 `_build_report_cached` + `_load_health_cached`，缓存 key 纳入数据版本签名（SQLite 主库 + WAL / 三源 DB / parquet 文件指纹），数据未变时成功结果长 TTL 1h 复用、源库更新自动换 key；健康扫描按交易日并行（最多 8 线程），在后台 daemon 线程 + Future 中执行，前台等待超时先返回 `skipped` 让报告主体先出、后台完成后回填缓存，`skipped` 短 TTL 300s 避免重复阻塞；同 key 在途任务复用不重复扫描
+- 前端 Report 页：`ReportView` 以查询键做页面级内存缓存（`CostView/module/lib/report-cache.ts`，新鲜期 60s / 最多 8 条 LRU），新鲜期内切回页签秒开且不重复请求；过期后先展示旧结果再由取数层后台 revalidate，与后端长缓存配合降低重复加载等待
 
 ### 新增模块注意
 - 新 py 模块须在 `CostView/src/monitoring/__init__.py` 注册导出

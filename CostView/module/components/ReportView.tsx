@@ -7,6 +7,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { fetchExportAnomalyCsv, fetchExportHtml, fetchTcaReportSummary } from '../services/api';
 import { thresholdsToPayload } from '../lib/thresholds';
 import { toReportQuery } from '../lib/unified-filters';
+import { isReportCacheFresh, readReportCache, writeReportCache } from '../lib/report-cache';
 import {
   formatScopeLabel,
   formatScopeWarning,
@@ -105,11 +106,6 @@ export function ReportView({ config, filters }: ReportViewProps) {
       endDate: end.toISOString().slice(0, 10),
     };
   })();
-  const [report, setReport] = useState<TcaReportSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [isExporting, setIsExporting] = useState(false);
-  const [isExportingCsv, setIsExportingCsv] = useState(false);
-
   // 构建查询参数（统一筛选态 → 报告端点契约；阈值随查询下发）
   const buildQuery = useCallback(() => ({
     ...toReportQuery(filters),
@@ -118,15 +114,31 @@ export function ReportView({ config, filters }: ReportViewProps) {
     // 异常路由判定阈值随查询下发（后端默认阈值仅作兜底）
     thresholds: thresholdsToPayload(config.rules),
   }), [config, filters]);
+  // 查询键同时作为页面级结果缓存 key（与 useAsyncData 取数键同源）
+  const queryKey = `report-${JSON.stringify(buildQuery())}`;
+
+  // 首次进入/切回 Report 页先用内存缓存秒开；缓存过期后由取数层后台 revalidate
+  const [report, setReport] = useState<TcaReportSummary | null>(
+    () => readReportCache(queryKey)?.data ?? null,
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
 
   // 主报告与健康扫描/统一文档一次取回（后端 report-summary 内同源装配，避免前后端两套 scope/range）
-  const fetchReportPayload = useCallback(async () => fetchTcaReportSummary(buildQuery()), [buildQuery]);
+  const fetchReportPayload = useCallback(async () => {
+    const cached = readReportCache(queryKey);
+    if (cached && isReportCacheFresh(cached)) return cached.data;
+    const payload = await fetchTcaReportSummary(buildQuery());
+    writeReportCache(queryKey, payload);
+    return payload;
+  }, [buildQuery, queryKey]);
   const applyReportPayload = useCallback((payload: TcaReportSummary) => {
     setReport(payload);
   }, []);
 
   const { error: initialError } = useAsyncData(
-    `report-${JSON.stringify(buildQuery())}`,
+    queryKey,
     fetchReportPayload,
     applyReportPayload,
   );
