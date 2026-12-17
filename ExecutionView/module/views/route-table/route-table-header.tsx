@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { SortIcon } from '@/components/sort-icon';
 import { TextFilterPopover } from '@execution/components/filters/TextFilterPopover';
 import { MultiSelectFilterPopover } from '@execution/components/filters/MultiSelectFilterPopover';
 import type { Route } from '@execution/types';
@@ -31,14 +31,9 @@ export function RouteTableHeader({
   setStatus, setStatusMode, setBroker, setBrokerMode, setTrader, setTraderMode, setTicker,
   availableStatuses, availableBrokers, availableTraders,
 }: RouteTableHeaderProps) {
-  const getSortIcon = (field: SortField) => {
-    if (sortConfig.field !== field) {
-      return <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground/50" />;
-    }
-    return sortConfig.direction === 'asc'
-      ? <ArrowUp className="h-3.5 w-3.5 text-primary" />
-      : <ArrowDown className="h-3.5 w-3.5 text-primary" />;
-  };
+  const getSortIcon = (field: SortField) => (
+    <SortIcon active={sortConfig.field === field} direction={sortConfig.direction} />
+  );
 
   return (
     <thead className="sticky top-0 z-10">

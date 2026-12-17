@@ -7,6 +7,7 @@ import type {
   CostViewViewState,
   ThresholdRule,
 } from '../types';
+import { readStorageItem, readStoredJson, writeStoredJson } from '@shared/lib/storage';
 import { DEFAULT_UNIFIED_FILTERS } from './unified-filters';
 import { isCompleteRange } from './date-range';
 import { createDefaultCostViewConfig } from './thresholds';
@@ -31,15 +32,6 @@ const DEFAULT_EXPORT_STATE: CostViewExportState = {
   lastExportFormat: null,
   lastExportScope: null,
 };
-
-function safeParse<T>(value: string | null, fallback: T): T {
-  if (!value) return fallback;
-  try {
-    return JSON.parse(value) as T;
-  } catch {
-    return fallback;
-  }
-}
 
 /** 014: 规则键重命名迁移（tracking_error_bps → pnl_vwap_bps）。
  *  旧 localStorage 配置读取时映射，避免用户自定义阈值被静默丢弃。 */
@@ -113,10 +105,8 @@ function migrateStaleRuleModes(
 }
 
 export function loadCostViewConfig(): CostViewConfig {
-  if (typeof window === 'undefined') return createDefaultCostViewConfig();
-
-  const parsed = safeParse<CostViewConfig>(
-    localStorage.getItem(COSTVIEW_CONFIG_KEY),
+  const parsed = readStoredJson<CostViewConfig>(
+    COSTVIEW_CONFIG_KEY,
     createDefaultCostViewConfig(),
   );
   // 无版本号的历史配置按 v1 处理（触发一次性模式迁移）
@@ -141,14 +131,12 @@ export function loadCostViewConfig(): CostViewConfig {
 }
 
 export function saveCostViewConfig(config: CostViewConfig): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(COSTVIEW_CONFIG_KEY, JSON.stringify(config));
+  writeStoredJson(COSTVIEW_CONFIG_KEY, config);
 }
 
 /** 是否存在已保存的 CostView 配置（用于判断是否首装，以便从后端拉取默认阈值） */
 export function hasSavedCostViewConfig(): boolean {
-  if (typeof window === 'undefined') return false;
-  return localStorage.getItem(COSTVIEW_CONFIG_KEY) != null;
+  return readStorageItem(COSTVIEW_CONFIG_KEY) != null;
 }
 
 const COSTVIEW_UNIFIED_FILTERS_KEY = 'emsx_costview_unified_filters_v1';
@@ -164,9 +152,8 @@ function toStringArray(value: unknown): string[] {
 
 /** 读取模块级统一筛选态；字段缺失/脏值一律回落默认，保证面板永不渲染非法态。 */
 export function loadUnifiedFilters(): CostViewUnifiedFilters {
-  if (typeof window === 'undefined') return DEFAULT_UNIFIED_FILTERS;
-  const parsed = safeParse<Partial<CostViewUnifiedFilters>>(
-    localStorage.getItem(COSTVIEW_UNIFIED_FILTERS_KEY),
+  const parsed = readStoredJson<Partial<CostViewUnifiedFilters>>(
+    COSTVIEW_UNIFIED_FILTERS_KEY,
     {},
   );
   const startDate = typeof parsed.startDate === 'string' ? parsed.startDate : '';
@@ -202,14 +189,12 @@ export function loadUnifiedFilters(): CostViewUnifiedFilters {
 }
 
 export function saveUnifiedFilters(filters: CostViewUnifiedFilters): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(COSTVIEW_UNIFIED_FILTERS_KEY, JSON.stringify(filters));
+  writeStoredJson(COSTVIEW_UNIFIED_FILTERS_KEY, filters);
 }
 
 export function loadCostViewViewState(): CostViewViewState {
-  if (typeof window === 'undefined') return DEFAULT_VIEW_STATE;
-  const parsed = safeParse<Partial<CostViewViewState>>(
-    localStorage.getItem(COSTVIEW_VIEW_KEY),
+  const parsed = readStoredJson<Partial<CostViewViewState>>(
+    COSTVIEW_VIEW_KEY,
     DEFAULT_VIEW_STATE,
   );
   // 历史 'overview' 及任何非白名单值统一回退到默认页签（Brief），
@@ -222,24 +207,18 @@ export function loadCostViewViewState(): CostViewViewState {
 }
 
 export function saveCostViewActiveTab(activeTab: CostViewModuleTab): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(COSTVIEW_VIEW_KEY, JSON.stringify({ activeTab }));
+  writeStoredJson(COSTVIEW_VIEW_KEY, { activeTab });
 }
 
 export function loadCostViewExportState(): CostViewExportState {
-  if (typeof window === 'undefined') return DEFAULT_EXPORT_STATE;
   return {
     ...DEFAULT_EXPORT_STATE,
-    ...safeParse<Partial<CostViewExportState>>(
-      localStorage.getItem(COSTVIEW_EXPORT_KEY),
-      DEFAULT_EXPORT_STATE,
-    ),
+    ...readStoredJson<Partial<CostViewExportState>>(COSTVIEW_EXPORT_KEY, DEFAULT_EXPORT_STATE),
   };
 }
 
 export function saveCostViewExportState(state: CostViewExportState): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(COSTVIEW_EXPORT_KEY, JSON.stringify(state));
+  writeStoredJson(COSTVIEW_EXPORT_KEY, state);
 }
 
 // ── 执行简报自动刷新（页面层探测式刷新）──────────────────────────────────────
@@ -249,18 +228,13 @@ const VALID_BRIEF_REFRESH_MS: readonly number[] = [60000, 300000, 0];
 const DEFAULT_BRIEF_REFRESH_MS = 60000;
 
 export function loadBriefAutoRefreshMs(): number {
-  if (typeof window === 'undefined') return DEFAULT_BRIEF_REFRESH_MS;
-  const raw = safeParse<number>(
-    localStorage.getItem(COSTVIEW_BRIEF_REFRESH_KEY),
-    DEFAULT_BRIEF_REFRESH_MS,
-  );
+  const raw = readStoredJson<number>(COSTVIEW_BRIEF_REFRESH_KEY, DEFAULT_BRIEF_REFRESH_MS);
   return VALID_BRIEF_REFRESH_MS.includes(raw) ? raw : DEFAULT_BRIEF_REFRESH_MS;
 }
 
 export function saveBriefAutoRefreshMs(intervalMs: number): void {
-  if (typeof window === 'undefined') return;
   const value = VALID_BRIEF_REFRESH_MS.includes(intervalMs)
     ? intervalMs
     : DEFAULT_BRIEF_REFRESH_MS;
-  localStorage.setItem(COSTVIEW_BRIEF_REFRESH_KEY, JSON.stringify(value));
+  writeStoredJson(COSTVIEW_BRIEF_REFRESH_KEY, value);
 }

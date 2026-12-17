@@ -3,6 +3,7 @@
  * Used by MonitorBoard (condition panel) and App (toolbar alert count).
  */
 import type { Order } from '@execution/types'
+import { readStorageItem, readStoredJson, writeStoredJson } from '@shared/lib/storage';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -59,11 +60,7 @@ const STORAGE_KEY = 'emsx-monitor-conditions';
  * 用户显式自定义。首次使用（无本地自定义）时以服务端数值为默认。
  */
 export function hasSavedConditions(): boolean {
-  try {
-    return localStorage.getItem(STORAGE_KEY) !== null;
-  } catch {
-    return false;
-  }
+  return readStorageItem(STORAGE_KEY) !== null;
 }
 
 interface ServerThresholds {
@@ -95,28 +92,24 @@ export function applyServerThresholds(
 }
 
 export function loadConditions(): MonitorConditions {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const p = JSON.parse(raw) as Partial<MonitorConditions>;
-      return {
-        dollarValueHigh:  { ...DEFAULT_CONDITIONS.dollarValueHigh,  ...p.dollarValueHigh },
-        qtyAdvRatio:      { ...DEFAULT_CONDITIONS.qtyAdvRatio,      ...p.qtyAdvRatio },
-        oddLot:           { ...DEFAULT_CONDITIONS.oddLot,           ...p.oddLot },
-        pctChangeBuy:     { ...DEFAULT_CONDITIONS.pctChangeBuy,     ...p.pctChangeBuy },
-        pctChangeSell:    { ...DEFAULT_CONDITIONS.pctChangeSell,    ...p.pctChangeSell },
-        pctChangeSellUp:  { ...DEFAULT_CONDITIONS.pctChangeSellUp,  ...p.pctChangeSellUp },
-        pctChangeBuyDown: { ...DEFAULT_CONDITIONS.pctChangeBuyDown, ...p.pctChangeBuyDown },
-        dollarValueLow:   { ...DEFAULT_CONDITIONS.dollarValueLow,   ...p.dollarValueLow },
-        lazy:             { ...DEFAULT_CONDITIONS.lazy,             ...p.lazy },
-      };
-    }
-  } catch { /* corrupted — use defaults */ }
-  return structuredClone(DEFAULT_CONDITIONS);
+  const isConditionsObject = (value: unknown): value is Partial<MonitorConditions> =>
+    Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  const p = readStoredJson<Partial<MonitorConditions>>(STORAGE_KEY, {}, isConditionsObject);
+  return {
+    dollarValueHigh:  { ...DEFAULT_CONDITIONS.dollarValueHigh,  ...p.dollarValueHigh },
+    qtyAdvRatio:      { ...DEFAULT_CONDITIONS.qtyAdvRatio,      ...p.qtyAdvRatio },
+    oddLot:           { ...DEFAULT_CONDITIONS.oddLot,           ...p.oddLot },
+    pctChangeBuy:     { ...DEFAULT_CONDITIONS.pctChangeBuy,     ...p.pctChangeBuy },
+    pctChangeSell:    { ...DEFAULT_CONDITIONS.pctChangeSell,    ...p.pctChangeSell },
+    pctChangeSellUp:  { ...DEFAULT_CONDITIONS.pctChangeSellUp,  ...p.pctChangeSellUp },
+    pctChangeBuyDown: { ...DEFAULT_CONDITIONS.pctChangeBuyDown, ...p.pctChangeBuyDown },
+    dollarValueLow:   { ...DEFAULT_CONDITIONS.dollarValueLow,   ...p.dollarValueLow },
+    lazy:             { ...DEFAULT_CONDITIONS.lazy,             ...p.lazy },
+  };
 }
 
 export function saveConditions(c: MonitorConditions): void {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(c)); } catch { /* ignore */ }
+  writeStoredJson(STORAGE_KEY, c);
 }
 
 // ─── Condition definitions ───────────────────────────────────────────────────

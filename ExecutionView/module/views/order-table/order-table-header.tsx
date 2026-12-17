@@ -1,8 +1,8 @@
-import { Filter, Search } from 'lucide-react';
+import { Filter } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { MultiSelectFilterPopover } from '@execution/components/filters/MultiSelectFilterPopover';
+import { TextFilterPopover } from '@execution/components/filters/TextFilterPopover';
 import type { Order, OrderFilters, OrderSide } from '@execution/types';
 import {
   FILTER_TRIGGER_IDLE,
@@ -42,36 +42,13 @@ export function OrderTableHeader({
   const textFilterPopover = (key: 'symbol' | 'portfolio' | 'exchange' | 'currency', placeholder: string) => {
     const active = !!(filters[key]);
     return (
-      <Popover>
-        <PopoverTrigger asChild>
-          <button
-            onClick={e => e.stopPropagation()}
-            className={`ml-auto p-0.5 rounded hover:bg-accent/80 ${active ? 'text-primary' : 'text-muted-foreground/30 hover:text-muted-foreground'}`}
-          >
-            <Filter className="h-3 w-3" />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent className="w-44 p-2" align="start" side="bottom">
-          <div className="relative">
-            <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
-            <Input
-              value={(filters[key] as string) || ''}
-              onChange={e => updateFilter(key, e.target.value.toUpperCase())}
-              placeholder={placeholder}
-              className="pl-7 h-7 text-xs"
-              autoFocus
-            />
-          </div>
-          {active && (
-            <button
-              onClick={() => updateFilter(key, '')}
-              className="mt-1.5 text-[10px] text-muted-foreground hover:text-primary"
-            >
-              Clear
-            </button>
-          )}
-        </PopoverContent>
-      </Popover>
+      <TextFilterPopover
+        value={(filters[key] as string) || ''}
+        onChange={(value) => updateFilter(key, value)}
+        placeholder={placeholder}
+        transform={(value) => value.toUpperCase()}
+        triggerClassName={`ml-auto p-0.5 rounded hover:bg-accent/80 ${active ? 'text-primary' : 'text-muted-foreground/30 hover:text-muted-foreground'}`}
+      />
     );
   };
 

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { BarChart3, Download, RefreshCw } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { AsyncStatePanel } from '@/components/async-state-panel';
 import { Button } from '@/components/ui/button';
 import { fetchScorecard } from '../services/api';
 import { downloadBlob } from '../lib/export';
@@ -165,10 +166,11 @@ export function ScorecardView({ config, filters }: ScorecardViewProps) {
           <ScorecardTable config={config} report={report} cohort={report.cohort} />
         </>
       ) : (
-        <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-          <BarChart3 className="mx-auto mb-3 h-6 w-6 opacity-60" />
-          Run the scorecard to compare broker/strategy execution across the selected cohort dimension.
-        </div>
+        <AsyncStatePanel
+          state="empty"
+          icon={<BarChart3 className="h-6 w-6 opacity-60" />}
+          message="Run the scorecard to compare broker/strategy execution across the selected cohort dimension."
+        />
       )}
     </div>
   );

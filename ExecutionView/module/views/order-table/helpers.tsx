@@ -1,5 +1,6 @@
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { ORDER_TYPE_OPTIONS, STATUS_OPTIONS, type OrderGroupByValue } from '@execution/lib';
+import { sortRows, groupRows } from '@shared/lib/table-utils';
+import { SortIcon } from '@/components/sort-icon';
 import type { Order, OrderStatus } from '@execution/types';
 import { formatOrderDate, getPmNote, getStrategyDetail } from '@execution/lib/order-display';
 
@@ -23,46 +24,21 @@ export const ORDER_TYPE_DISPLAY = Object.fromEntries(ORDER_TYPE_OPTIONS.map((opt
 export const FILTER_TRIGGER_IDLE = 'text-muted-foreground/30 hover:text-muted-foreground';
 
 export function sortOrders(orders: Order[], sortConfig: SortConfig): Order[] {
-  if (!sortConfig.field) return orders;
-  return [...orders].sort((a, b) => {
-    const aValue = a[sortConfig.field!];
-    const bValue = b[sortConfig.field!];
-    const aNull = aValue === undefined || aValue === null;
-    const bNull = bValue === undefined || bValue === null;
-    if (aNull && bNull) return 0;
-    if (aNull) return 1;
-    if (bNull) return -1;
-    if (typeof aValue === 'string' && typeof bValue === 'string') {
-      return sortConfig.direction === 'asc' ? aValue.localeCompare(bValue) : bValue.localeCompare(aValue);
-    }
-    if (typeof aValue === 'number' && typeof bValue === 'number') {
-      return sortConfig.direction === 'asc' ? aValue - bValue : bValue - aValue;
-    }
-    return 0;
-  });
+  return sortRows(orders, sortConfig);
 }
 
 export function groupOrders(sortedOrders: Order[], groupBy: OrderGroupByValue): Array<{ key: string; orders: Order[] }> {
-  if (groupBy === 'none') return [{ key: '_all', orders: sortedOrders }];
-  const groups: Record<string, Order[]> = {};
-  for (const order of sortedOrders) {
-    const raw = order[groupBy as keyof Order];
-    const key = raw != null && raw !== '' ? String(raw) : '(empty)';
-    if (!groups[key]) groups[key] = [];
-    groups[key].push(order);
-  }
-  return Object.entries(groups)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, orders]) => ({ key, orders }));
+  return groupRows(sortedOrders, { primary: groupBy, secondary: null })
+    .map((group) => ({ key: group.key, orders: group.rows }));
 }
 
 export function getSortIcon(sortConfig: SortConfig, field: keyof Order) {
-  if (sortConfig.field !== field) {
-    return <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground/50" />;
-  }
-  return sortConfig.direction === 'asc'
-    ? <ArrowUp className="h-3.5 w-3.5 text-primary" />
-    : <ArrowDown className="h-3.5 w-3.5 text-primary" />;
+  return (
+    <SortIcon
+      active={sortConfig.field === field}
+      direction={sortConfig.direction}
+    />
+  );
 }
 
 export function getPercentFilled(order: Order): string {

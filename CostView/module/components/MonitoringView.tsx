@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAsyncData } from '@shared/hooks/use-async-data';
+import { readStoredJson, writeStoredJson } from '@shared/lib/storage';
 import { DatabaseZap } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -22,27 +23,16 @@ import type {
 const METRICS_STORAGE_KEY = 'emsx_costview_monitoring_metrics_v1';
 
 function loadSelectedMetrics(): string[] {
-  if (typeof window === 'undefined') return [...ALL_TCA_METRICS];
-  try {
-    const parsed: unknown = JSON.parse(window.localStorage.getItem(METRICS_STORAGE_KEY) ?? 'null');
-    if (!Array.isArray(parsed)) return [...ALL_TCA_METRICS];
-    const valid = parsed.filter(
-      (metric): metric is string =>
-        typeof metric === 'string' && (ALL_TCA_METRICS as readonly string[]).includes(metric),
-    );
-    return valid;
-  } catch {
-    return [...ALL_TCA_METRICS];
-  }
+  const parsed = readStoredJson<unknown>(METRICS_STORAGE_KEY, null);
+  if (!Array.isArray(parsed)) return [...ALL_TCA_METRICS];
+  return parsed.filter(
+    (metric): metric is string =>
+      typeof metric === 'string' && (ALL_TCA_METRICS as readonly string[]).includes(metric),
+  );
 }
 
 function saveSelectedMetrics(metrics: string[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(METRICS_STORAGE_KEY, JSON.stringify(metrics));
-  } catch {
-    // 隐私模式 / 配额：展示偏好丢失不阻断监控主体
-  }
+  writeStoredJson(METRICS_STORAGE_KEY, metrics);
 }
 
 const STATUS_VARIANT: Record<BdibHealthStatus, 'default' | 'secondary' | 'destructive' | 'outline'> = {

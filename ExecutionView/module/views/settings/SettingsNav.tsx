@@ -1,4 +1,5 @@
 import { Settings, SlidersHorizontal, Database, Building2, RefreshCw, GitBranch, FileJson, Info } from 'lucide-react';
+import { TabBar } from '@/components/tab-bar';
 export type SettingsSectionId =
   | 'global'
   | 'monitor-conditions'
@@ -27,28 +28,22 @@ interface SettingsNavProps {
 
 export function SettingsNav({ activeSection, onNavigate }: SettingsNavProps) {
   return (
-    <nav className="w-56 shrink-0 space-y-0.5 border-r border-border pr-2">
+    <nav className="w-56 shrink-0 border-r border-border pr-2">
       <div className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
         Settings
       </div>
-      {NAV_ITEMS.map(item => {
-        const Icon = item.icon;
-        const isActive = activeSection === item.id;
-        return (
-          <button
-            key={item.id}
-            onClick={() => onNavigate(item.id)}
-            className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-sm text-left transition-colors ${
-              isActive
-                ? 'bg-primary/10 text-primary font-medium'
-                : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground'
-            }`}
-          >
-            <Icon className="h-4 w-4" />
-            <span>{item.label}</span>
-          </button>
-        );
-      })}
+      <TabBar
+        items={NAV_ITEMS.map((item) => ({
+          value: item.id,
+          label: item.label,
+          icon: item.icon,
+        }))}
+        value={activeSection}
+        onChange={onNavigate}
+        variant="sidebar"
+        interaction="navigation"
+        ariaLabel="Settings sections"
+      />
     </nav>
   );
 }

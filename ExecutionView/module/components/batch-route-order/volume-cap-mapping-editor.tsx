@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { FileEdit, Plus, Trash2 } from 'lucide-react';
+import { readStoredJson, writeStoredJson } from '@shared/lib/storage';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter,
   DialogHeader, DialogTitle,
@@ -20,16 +21,11 @@ interface MappingEntry {
 }
 
 function loadOverrides(): Record<string, Record<string, string>> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
+  return readStoredJson<Record<string, Record<string, string>>>(STORAGE_KEY, {});
 }
 
 function saveOverrides(data: Record<string, Record<string, string>>) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  writeStoredJson(STORAGE_KEY, data);
 }
 
 function buildEntries(

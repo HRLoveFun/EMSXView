@@ -1,4 +1,5 @@
 import { fmtDuration, fmtNumber } from '@shared/lib/format-utils';
+import { StatTile } from '@/components/stat-tile';
 import { formatShares } from '../../lib/report-format';
 import { computeTrajectory } from '../../lib/trajectory';
 import type { TraderOrderDetail } from '../../types';
@@ -46,10 +47,7 @@ export function CompletionTrajectory({ detail }: { detail: TraderOrderDetail }) 
       <h3 className="text-sm font-medium">完成轨迹（速度与加速度）</h3>
       <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
         {items.map((item) => (
-          <div key={item.label} className="rounded border p-2" title={item.title}>
-            <div className="text-[11px] text-muted-foreground">{item.label}</div>
-            <div className="font-medium">{item.value}</div>
-          </div>
+          <StatTile key={item.label} label={item.label} value={item.value} title={item.title} />
         ))}
       </div>
       <p className="text-[11px] text-muted-foreground">

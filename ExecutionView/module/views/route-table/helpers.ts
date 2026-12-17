@@ -2,6 +2,7 @@
 
 import type { RouteGroupByValue } from '@execution/lib';
 import type { Route } from '@execution/types';
+import { groupRows, sortRows } from '@shared/lib/table-utils';
 
 export type SortField = keyof Route | null;
 type SortDirection = 'asc' | 'desc';
@@ -59,26 +60,7 @@ export function filterRoutes(routes: Route[], filters: RouteFilters): Route[] {
 }
 
 export function sortRoutes(routes: Route[], config: SortConfig): Route[] {
-  if (!config.field) return routes;
-  return [...routes].sort((a, b) => {
-    const field = config.field as keyof Route;
-    const aValue = a[field];
-    const bValue = b[field];
-    const aNull = aValue === undefined || aValue === null || aValue === '';
-    const bNull = bValue === undefined || bValue === null || bValue === '';
-    if (aNull && bNull) return 0;
-    if (aNull) return 1;
-    if (bNull) return -1;
-    if (typeof aValue === 'string' && typeof bValue === 'string') {
-      return config.direction === 'asc'
-        ? aValue.localeCompare(bValue)
-        : bValue.localeCompare(aValue);
-    }
-    if (typeof aValue === 'number' && typeof bValue === 'number') {
-      return config.direction === 'asc' ? aValue - bValue : bValue - aValue;
-    }
-    return 0;
-  });
+  return sortRows(routes, config, { emptyStringAsNull: true });
 }
 
 interface RouteSubGroup {
@@ -93,41 +75,17 @@ export interface RouteGroup {
 }
 
 export function groupRoutes(routes: Route[], config: GroupConfig): RouteGroup[] {
-  const { primary, secondary } = config;
-  if (primary === 'none' && secondary === 'none') {
-    return [{ key: '_all', routes, subGroups: null }];
-  }
-
-  const groups: Record<string, { routes: Route[]; subGroups: Record<string, Route[]> | null }> = {};
-  for (const route of routes) {
-    const primaryKey = primary !== 'none'
-      ? String(route[primary as keyof Route] || '(empty)')
-      : '_all';
-    if (!groups[primaryKey]) {
-      groups[primaryKey] = { routes: [], subGroups: secondary !== 'none' ? {} : null };
-    }
-    if (secondary !== 'none' && primary !== 'none') {
-      const secondaryKey = String(route[secondary as keyof Route] || '(empty)');
-      if (!groups[primaryKey].subGroups![secondaryKey]) {
-        groups[primaryKey].subGroups![secondaryKey] = [];
-      }
-      groups[primaryKey].subGroups![secondaryKey].push(route);
-    } else {
-      groups[primaryKey].routes.push(route);
-    }
-  }
-
-  return Object.entries(groups)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, data]) => ({
-      key,
-      routes: data.routes,
-      subGroups: data.subGroups
-        ? Object.entries(data.subGroups)
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([subKey, subRoutes]) => ({ key: subKey, routes: subRoutes }))
-        : null,
-    }));
+  return groupRows(routes, {
+    primary: config.primary,
+    secondary: config.secondary,
+    coerceFalsy: true,
+  }).map((group) => ({
+    key: group.key,
+    routes: group.rows,
+    subGroups: group.subGroups
+      ? group.subGroups.map((sub) => ({ key: sub.key, routes: sub.rows }))
+      : null,
+  }));
 }
 
 export const getPercentFilled = (route: Route): string => {

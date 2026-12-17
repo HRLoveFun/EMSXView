@@ -1,6 +1,7 @@
 import { Suspense, lazy, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, ClipboardList, FileBarChart, FileText, HeartPulse, Scale, Settings2, Trophy } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { AsyncStatePanel } from '@/components/async-state-panel';
 import { useAsyncData } from '@shared/hooks/use-async-data';
 import {
   hasSavedCostViewConfig,
@@ -305,13 +306,13 @@ export default function CostViewModule() {
         </div>
 
         <TabsContent value="brief" className="mt-4">
-          <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading execution brief…</div>}>
+          <Suspense fallback={<AsyncStatePanel message="Loading execution brief…" />}>
             <LazyExecutionBriefView config={config} filters={filters} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="analysis" className="mt-4">
-          <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading analysis workspace…</div>}>
+          <Suspense fallback={<AsyncStatePanel message="Loading analysis workspace…" />}>
             <LazyAnalysisView
               config={config}
               error={error}
@@ -335,37 +336,37 @@ export default function CostViewModule() {
         </TabsContent>
 
         <TabsContent value="trader" className="mt-4">
-          <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading trader review workspace…</div>}>
+          <Suspense fallback={<AsyncStatePanel message="Loading trader review workspace…" />}>
             <LazyTraderReviewView config={config} filters={filters} onNavigateTab={handleTabChange} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="scorecard" className="mt-4">
-          <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading scorecard workspace…</div>}>
+          <Suspense fallback={<AsyncStatePanel message="Loading scorecard workspace…" />}>
             <LazyScorecardView config={config} filters={filters} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="evaluation" className="mt-4">
-          <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading evaluation workspace…</div>}>
+          <Suspense fallback={<AsyncStatePanel message="Loading evaluation workspace…" />}>
             <LazyEvaluationView filters={filters} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="report" className="mt-4">
-          <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading report workspace…</div>}>
+          <Suspense fallback={<AsyncStatePanel message="Loading report workspace…" />}>
             <LazyReportView config={config} filters={filters} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="monitoring" className="mt-4">
-          <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading monitoring workspace…</div>}>
+          <Suspense fallback={<AsyncStatePanel message="Loading monitoring workspace…" />}>
             <LazyMonitoringView filters={filters} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="configure" className="mt-4">
-          <Suspense fallback={<div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">Loading configuration panel…</div>}>
+          <Suspense fallback={<AsyncStatePanel message="Loading configuration panel…" />}>
             {/* key: config 变更（保存/重新加载）时重挂载，使 ConfigureView 的草稿重置——
                 替代原先在组件内用 effect 同步 state 的写法（React 推荐用 key 重置 state） */}
             <LazyConfigureView key={config.updatedAt} config={config} onSave={setConfig} />

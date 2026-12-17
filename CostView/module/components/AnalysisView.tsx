@@ -1,6 +1,7 @@
 import { Suspense, lazy } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { AsyncStatePanel } from '@/components/async-state-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { averageMetric, countAlertOrders, evaluateThreshold, getSeverityText, getSeverityTone, weightedPnlVwap } from '../lib/thresholds';
@@ -46,9 +47,10 @@ interface SummaryCard {
 
 function ChartFallback({ title }: { title: string }) {
   return (
-    <div className="flex h-[280px] items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted-foreground">
-      Loading {title.toLowerCase()}…
-    </div>
+    <AsyncStatePanel
+      message={`Loading ${title.toLowerCase()}…`}
+      className="h-[280px] p-0"
+    />
   );
 }
 
@@ -258,15 +260,14 @@ export function AnalysisView({ config, error, isLoading, report, orderReport, vi
               </CardContent>
             </Card>
           ) : (
-            <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-              Select a route row to inspect price/volume dynamics and TCA metrics.
-            </div>
+            <AsyncStatePanel
+              state="empty"
+              message="Select a route row to inspect price/volume dynamics and TCA metrics."
+            />
           )}
         </div>
       ) : (
-        <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-          Run Analyze to load the first TCA report.
-        </div>
+        <AsyncStatePanel state="empty" message="Run Analyze to load the first TCA report." />
       )}
     </div>
   );
