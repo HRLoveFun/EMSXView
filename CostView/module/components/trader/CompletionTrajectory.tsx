@@ -1,16 +1,14 @@
+import { fmtDuration, fmtNumber } from '@shared/lib/format-utils';
 import { formatShares } from '../../lib/report-format';
 import { computeTrajectory } from '../../lib/trajectory';
 import type { TraderOrderDetail } from '../../types';
 
 function spanText(seconds: number | null): string {
-  if (seconds == null) return 'N/A（单笔成交）';
-  if (seconds >= 3600) return `${(seconds / 3600).toFixed(1)}h`;
-  if (seconds >= 60) return `${(seconds / 60).toFixed(1)}m`;
-  return `${seconds.toFixed(0)}s`;
+  return fmtDuration(seconds, { style: 'short', fallback: 'N/A（单笔成交）' });
 }
 
 function ratioText(value: number | null): string {
-  return value == null || !Number.isFinite(value) ? 'N/A' : value.toFixed(2);
+  return fmtNumber(value, { digits: 2, fallback: 'N/A' });
 }
 
 /**

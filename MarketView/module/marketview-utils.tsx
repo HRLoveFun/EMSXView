@@ -1,4 +1,9 @@
 import { getSeverityText, getSeverityTone } from '@shared/lib/severity';
+import {
+  fmtCompact as fmtCompactShared,
+  fmtNum,
+  fmtPercent as fmtPercentShared,
+} from '@shared/lib/format-utils';
 import type { MarketAlertSeverity, MarketTradingStatus, OrderIntentBenchmark } from './types';
 
 export { getSeverityText, getSeverityTone };
@@ -52,27 +57,15 @@ export function renderMarketStatusBadge(status: MarketTradingStatus, time?: stri
 }
 
 export function fmtNumber(value: number | null | undefined, digits = 2): string {
-  if (value == null) return '—';
-  return value.toLocaleString('en-US', {
-    maximumFractionDigits: digits,
-    minimumFractionDigits: digits,
-  });
+  return fmtNum(value, digits);
 }
 
 export function fmtCompact(value: number | null | undefined): string {
-  if (value == null) return '—';
-  return new Intl.NumberFormat('en-US', {
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  }).format(value);
+  return fmtCompactShared(value, { mode: 'intl' });
 }
 
 export function fmtPercent(value: number | null | undefined, digits = 1): string {
-  if (value == null) return '—';
-  return `${value.toLocaleString('en-US', {
-    maximumFractionDigits: digits,
-    minimumFractionDigits: digits,
-  })}%`;
+  return fmtPercentShared(value, { digits, grouped: true });
 }
 
 export function renderSeverityBadge(label: string, severity: MarketAlertSeverity) {

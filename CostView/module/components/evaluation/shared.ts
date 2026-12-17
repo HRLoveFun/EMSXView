@@ -15,10 +15,14 @@ export const CONFIDENCE_LABELS: Record<string, string> = {
   low: '低',
 };
 
-export const fmt = (value: number | null | undefined, digits = 2, suffix = ''): string =>
-  value == null || !Number.isFinite(value) ? '—' : `${value.toFixed(digits)}${suffix}`;
+import { fmtNumber, fmtSignedNumber } from '@shared/lib/format-utils';
 
-export const signed = (value: number | null | undefined, digits = 2): string =>
-  value == null || !Number.isFinite(value)
-    ? '—'
-    : `${value >= 0 ? '+' : ''}${value.toFixed(digits)}`;
+export const fmt = (value: number | null | undefined, digits = 2, suffix = ''): string => {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return `${fmtNumber(value, { digits })}${suffix}`;
+};
+
+export const signed = (value: number | null | undefined, digits = 2): string => {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return value >= 0 ? `+${fmtNumber(Math.abs(value), { digits })}` : fmtSignedNumber(value, { digits });
+};

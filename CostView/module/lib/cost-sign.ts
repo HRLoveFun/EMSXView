@@ -7,6 +7,8 @@
  * 禁止各组件自己写 `value < 0`（两处符号一旦不一致，颜色会与数字相反）。
  */
 
+import { fmtSignedNumber } from '@shared/lib/format-utils';
+
 /** 不利幅度：正 = 成本不利（`null` / 非有限值 → `null`，不按 0 解读） */
 export const adverseBps = (value: number | null): number | null => {
   if (value == null || !Number.isFinite(value)) return null;
@@ -28,7 +30,7 @@ export const costToneClass = (value: number | null): string => {
 
 /** 带符号 bps 文案（显式正负号；不可得 → 「—」） */
 export const formatSignedBps = (value: number | null): string =>
-  value == null || !Number.isFinite(value) ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)} bps`;
+  fmtSignedNumber(value, { digits: 2, suffix: ' bps' });
 
 /** 堆叠条段长：按不利幅度归一（有利分量不参与相抵，见 §4.3「不把正负相抵」） */
 export const segmentWidthPct = (value: number | null, totalAdverse: number): number => {

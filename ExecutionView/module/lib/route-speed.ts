@@ -1,5 +1,6 @@
 /** 232：路由级执行速度的纯展示/排序函数（无副作用，便于单测）。 */
 
+import { fmtNumber, fmtPercent, fmtSignedNumber } from '@shared/lib/format-utils';
 import type {
   RouteSpeedDataStatus,
   RouteSpeedRow,
@@ -93,21 +94,21 @@ export function speedPctPerMin(row: RouteSpeedRow): number | null {
 
 export function formatSpeedPct(row: RouteSpeedRow): string {
   const value = speedPctPerMin(row);
-  return value == null ? '—' : `${value.toFixed(2)}%`;
+  return value == null ? '—' : fmtPercent(value, { digits: 2 });
 }
 
 /** 小数（0.052）→ 百分比文本（5.20%）。 */
 export function formatPct(value: number | null, digits = 2): string {
-  return value == null ? '—' : `${(value * 100).toFixed(digits)}%`;
+  return fmtPercent(value, { digits, scale: 100 });
 }
 
 export function formatRatio(value: number | null): string {
-  return value == null ? '—' : `${value.toFixed(2)}×`;
+  if (value == null) return '—';
+  return `${fmtNumber(value, { digits: 2 })}×`;
 }
 
 export function formatSigned(value: number | null, digits = 1): string {
-  if (value == null) return '—';
-  return `${value > 0 ? '+' : ''}${value.toFixed(digits)}`;
+  return fmtSignedNumber(value, { digits });
 }
 
 /** 不可得原因汇总；全部可得 → 'ok'。 */

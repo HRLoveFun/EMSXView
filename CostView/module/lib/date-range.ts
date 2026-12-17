@@ -5,18 +5,9 @@
  * 前端不重复实现交易日历。
  */
 
-/** 本地时区的 YYYY-MM-DD（`toISOString()` 按 UTC 截断，非 UTC 时区会错一天）。 */
-export function toLocalDateString(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
+import { localToday, toLocalDateString } from '@shared/lib/date-utils';
 
-/** 本地「今天」（YYYY-MM-DD）：自定义区间的可选上界。 */
-export function localToday(): string {
-  return toLocalDateString(new Date());
-}
+export { localToday, toLocalDateString };
 
 export interface CostViewDateRange {
   startDate: string;

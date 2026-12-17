@@ -1,3 +1,5 @@
+import { fmtPercent } from '@shared/lib/format-utils';
+import { toCompactDate, toDateInputValue } from '@shared/lib/date-utils';
 import type {
   LiveMarketStateStatus,
   LiveQuotes,
@@ -51,12 +53,7 @@ export function buildLiveQuotes(
 
 /** 实时涨跌幅文本：带符号；缺失返回破折号。 */
 export function fmtSignedPercent(value: number | null | undefined, digits = 2): string {
-  if (value == null) return '—';
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toLocaleString('en-US', {
-    maximumFractionDigits: digits,
-    minimumFractionDigits: digits,
-  })}%`;
+  return fmtPercent(value, { digits, signed: true, grouped: true });
 }
 
 /** 涨跌方向着色（涨绿跌红，与池板 Bid/Ask 配色一致）。 */
@@ -90,18 +87,12 @@ export function countRowsWithSeverity(
 
 // 将后端 YYYYMMDD 日期转换为 date input 可用的 YYYY-MM-DD
 export function toISODateInput(value: string | undefined | null): string {
-  if (!value || !/^\d{8}$/.test(value)) {
-    return '';
-  }
-  return `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
+  return toDateInputValue(value);
 }
 
 // 将 date input 的 YYYY-MM-DD 转换为后端 YYYYMMDD；空串返回 undefined 以清除筛选
 export function fromISODateInput(value: string): string | undefined {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return undefined;
-  }
-  return value.replaceAll('-', '');
+  return toCompactDate(value);
 }
 
 /** ticker 集合归一化 key：去空、去重、排序后逗号连接（订阅/请求共用）。 */

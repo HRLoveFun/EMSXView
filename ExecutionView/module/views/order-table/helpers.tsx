@@ -1,6 +1,10 @@
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { ORDER_TYPE_OPTIONS, STATUS_OPTIONS, type OrderGroupByValue } from '@execution/lib';
-import type { Order, OrderSide, OrderStatus } from '@execution/types';
+import type { Order, OrderStatus } from '@execution/types';
+import { formatOrderDate, getPmNote, getStrategyDetail } from '@execution/lib/order-display';
+
+export { getSideClass } from '@shared/lib/format-utils';
+export { formatOrderDate, getPmNote, getStrategyDetail };
 
 type SortField = keyof Order | null;
 type SortDirection = 'asc' | 'desc';
@@ -61,18 +65,6 @@ export function getSortIcon(sortConfig: SortConfig, field: keyof Order) {
     : <ArrowDown className="h-3.5 w-3.5 text-primary" />;
 }
 
-export const getSideClass = (side: OrderSide) => side === 'BUY' ? 'side-buy' : 'side-sell';
-
-export function formatOrderDate(dateStr: string): string {
-  const date = new Date(dateStr);
-  return date.toLocaleString('en-US', {
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 export function getPercentFilled(order: Order): string {
   if (order.quantity <= 0) return '';
   return order.percentFilled.toFixed(0) + '%';
@@ -95,20 +87,4 @@ export function canRouteOrder(order: Order, currentTrader?: string): boolean {
   return true;
 }
 
-export function getPmNote(order: Order): string {
-  const parts: string[] = [];
-  if (order.notes) parts.push(order.notes);
-  if (parts.length > 0) return parts.join('');
-  return order.execInstruction || order.customNote1 || order.customNote2
-    || order.customNote3 || order.customNote4 || order.customNote5 || '';
-}
 
-export function getStrategyDetail(order: Order): string {
-  if (!order.strategyType) return '';
-  const parts: string[] = [];
-  if (order.strategyPartRate != null) parts.push(`Rate: ${order.strategyPartRate.toFixed(0)}%`);
-  if (order.strategyStyle) parts.push(`Style: ${order.strategyStyle}`);
-  if (order.strategyStartTime) parts.push(`Start: ${order.strategyStartTime}`);
-  if (order.strategyEndTime) parts.push(`End: ${order.strategyEndTime}`);
-  return parts.join(' | ');
-}
