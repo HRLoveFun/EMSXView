@@ -227,6 +227,19 @@ export const CONDITION_DEFS: ConditionDef[] = [
   },
 ];
 
+// ─── Visibility ──────────────────────────────────────────────────────────────
+
+/** Monitor 页面不展示的终态/暂停订单状态 */
+export const MONITOR_HIDDEN_STATUSES: ReadonlySet<Order['status']> = new Set([
+  'COMPLETED',
+  'SUSPENDED',
+]);
+
+/** 订单是否应在 Monitor 页面展示（过滤 COMPLETED / SUSPENDED） */
+export function isMonitorVisibleOrder(order: Order): boolean {
+  return !MONITOR_HIDDEN_STATUSES.has(order.status);
+}
+
 // ─── Matchers ────────────────────────────────────────────────────────────────
 
 /** Check if an order matches any enabled condition. */

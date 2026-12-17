@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import ExecutionModule from './ExecutionModule';
 
 /**
@@ -71,6 +71,8 @@ vi.mock('@execution/lib/monitor-conditions', () => ({
   hasSavedConditions: () => true,  // DL-15：跳过服务端阈值拉取（隔离外部依赖）
   applyServerThresholds: (_c: unknown, _s: unknown) => (_c as object) ?? {},
   matchesAnyCondition: () => true,
+  isMonitorVisibleOrder: (o: { status?: string }) =>
+    o.status !== 'COMPLETED' && o.status !== 'SUSPENDED',
 }));
 
 const monitorBoard = vi.hoisted(() => vi.fn((_props: Record<string, unknown>) => null));
@@ -136,6 +138,21 @@ describe('ExecutionModule', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /^Settings$/ }));
     await waitFor(() => expect(settingsBoard).toHaveBeenCalled());
+  });
+
+  it('Monitor 跳转 Trade：切换页签、选中订单并下发定位请求', async () => {
+    render(<ExecutionModule onContribute={vi.fn()} />);
+    await waitFor(() => expect(monitorBoard).toHaveBeenCalled());
+
+    const onJumpToTrade = lastProps(monitorBoard).onJumpToTrade as (orderId: string) => void;
+    expect(typeof onJumpToTrade).toBe('function');
+
+    act(() => onJumpToTrade('ORD2'));
+
+    await waitFor(() => expect(executionBoard).toHaveBeenCalled());
+    expect(screen.getByRole('tab', { name: /^Trade$/ })).toHaveAttribute('aria-selected', 'true');
+    expect(executionViewData.handleSelectionChange).toHaveBeenCalledWith(new Set(['ORD2']));
+    expect(lastProps(executionBoard).focusOrderRequest).toEqual({ orderId: 'ORD2', nonce: 1 });
   });
 
   it('按模块契约向 Shell 上报贡献信息', async () => {

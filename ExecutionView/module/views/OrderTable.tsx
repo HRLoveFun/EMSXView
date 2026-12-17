@@ -1,8 +1,8 @@
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { OrderGroupByValue } from '@execution/lib';
-import type { Order, OrderFilters, ModifyOrderRequest, Route } from '@execution/types';
+import type { Order, OrderFilters, ModifyOrderRequest, Route, OrderFocusRequest } from '@execution/types';
 import { OrderModifyDialog, type OrderUpdates } from '@execution/components/order-modify-dialog';
 import { BatchRouteOrderDialog } from '@execution/components/batch-route-order-dialog';
 import {
@@ -32,11 +32,14 @@ interface OrderTableProps {
    *  view refetch orders/routes so the UI no longer shows stale state. */
   onRouteCompleted?: () => void;
   currentTrader?: string;
+  /** 从 Monitor 跳转过来时定位的订单请求 */
+  focusOrderRequest?: OrderFocusRequest | null;
 }
 
 export function OrderTable({
   orders, allOrders, selectedOrders, onSelectionChange, isLoading,
   filters, onFilterChange, onModifyOrder, routes, onRouteCompleted, currentTrader,
+  focusOrderRequest,
 }: OrderTableProps) {
   const [sortConfig, setSortConfig] = useState<SortConfig>({ field: 'createdAt', direction: 'desc' });
   const [groupBy, setGroupBy] = useState<OrderGroupByValue>('exchange');
@@ -71,6 +74,37 @@ export function OrderTable({
 
   const sortedOrders = useMemo(() => sortOrders(orders, sortConfig), [orders, sortConfig]);
   const groupedOrders = useMemo(() => groupOrders(sortedOrders, groupBy), [sortedOrders, groupBy]);
+
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const appliedFocusNonceRef = useRef<number | null>(null);
+  // 跳转定位：渲染期展开目标订单所在分组（沿用 use-board-navigation 的派生调整模式）
+  const [lastFocusNonce, setLastFocusNonce] = useState<number | null>(null);
+  if (focusOrderRequest && focusOrderRequest.nonce !== lastFocusNonce) {
+    setLastFocusNonce(focusOrderRequest.nonce);
+    const targetGroup = groupedOrders.find(g => g.orders.some(o => o.id === focusOrderRequest.orderId));
+    if (targetGroup && groupBy !== 'none' && !expandedGroups.has(targetGroup.key)) {
+      setExpandedGroups(prev => new Set(prev).add(targetGroup.key));
+    }
+  }
+
+  useEffect(() => {
+    if (!focusOrderRequest || appliedFocusNonceRef.current === focusOrderRequest.nonce) return;
+    const targetGroup = groupedOrders.find(g => g.orders.some(o => o.id === focusOrderRequest.orderId));
+    if (!targetGroup) return;
+    if (groupBy !== 'none' && !expandedGroups.has(targetGroup.key)) return;
+    const rows = tableRef.current?.querySelectorAll<HTMLTableRowElement>('tr[data-order-id]') ?? [];
+    const row = Array.from(rows).find(el => el.getAttribute('data-order-id') === focusOrderRequest.orderId);
+    if (!row) return;
+    appliedFocusNonceRef.current = focusOrderRequest.nonce;
+    row.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    row.animate?.(
+      [
+        { backgroundColor: 'rgba(59, 130, 246, 0.28)' },
+        { backgroundColor: 'transparent' },
+      ],
+      { duration: 1600, easing: 'ease-out' },
+    );
+  }, [focusOrderRequest, groupedOrders, groupBy, expandedGroups]);
 
   const allSelected = orders.length > 0 && orders.every(order => selectedOrders.has(order.id));
   const someSelected = orders.some(order => selectedOrders.has(order.id)) && !allSelected;
@@ -197,7 +231,7 @@ export function OrderTable({
           <div className="text-[10px] text-muted-foreground/60 px-3 py-0.5 italic" aria-hidden="true">
             ↔ scroll horizontally for more columns (Shift + mouse wheel)
           </div>
-          <table className="trading-table min-w-max">
+          <table ref={tableRef} className="trading-table min-w-max">
             <OrderTableHeader
               filters={filters}
               onFilterChange={onFilterChange}

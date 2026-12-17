@@ -6,6 +6,7 @@ import {
   applyServerThresholds,
   matchesAnyCondition,
   getOrderFlags,
+  isMonitorVisibleOrder,
   DEFAULT_CONDITIONS,
   CONDITION_DEFS,
 } from './monitor-conditions';
@@ -165,6 +166,16 @@ describe('saveConditions', () => {
     localStorage.setItem = vi.fn(() => { throw new Error('QuotaExceeded'); });
     expect(() => saveConditions(DEFAULT_CONDITIONS)).not.toThrow();
     localStorage.setItem = setItem;
+  });
+});
+
+describe('isMonitorVisibleOrder', () => {
+  it('隐藏 COMPLETED 与 SUSPENDED，保留其他状态', () => {
+    expect(isMonitorVisibleOrder(createOrder({ status: 'COMPLETED' }))).toBe(false);
+    expect(isMonitorVisibleOrder(createOrder({ status: 'SUSPENDED' }))).toBe(false);
+    for (const status of ['NEW', 'ASSIGN', 'WORKING', 'PARTIAL', 'FILLED', 'CANCELLED', 'QUEUED', 'PENDING_CANCEL', 'REJECTED', 'SENT'] as const) {
+      expect(isMonitorVisibleOrder(createOrder({ status }))).toBe(true);
+    }
   });
 });
 

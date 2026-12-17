@@ -213,3 +213,9 @@ export interface RouteOrderRequest {
 export interface TraderInfo {
   traderName: string;
 }
+
+/** 从 Monitor 跳转到 Trade 页签定位订单的请求；nonce 保证重复跳同一订单也能重新定位。 */
+export interface OrderFocusRequest {
+  orderId: string;
+  nonce: number;
+}
