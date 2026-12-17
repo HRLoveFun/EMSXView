@@ -1,13 +1,16 @@
 import type { BriefPeriodPreset, ExecutionBriefPayload } from '../../types';
-import { buildMonitoringUrl, fetchMonitoringJson, sharedFilterParams } from './client';
+import { requestJson, type QueryParams } from '@shared/services/http-client';
+import { sharedFilterParams } from './client';
+// sharedFilterParams 返回 QueryParams（数组由 buildQueryString 统一编码）
 import type { ExportHtmlThresholdPayload } from './client';
 
-// -- Execution brief（230）-----------------------------------------------------
+const BRIEF_TIMEOUT_MS = 600_000;
 
-/** 执行简报查询参数（时间范围预设或自定义区间；维度多值逗号拼接）。 */
+// ── Execution brief（230）────────────────────────────────────────────────────
+
 export interface ExecutionBriefQuery {
   preset: BriefPeriodPreset;
-  /** custom 模式必填（YYYY-MM-DD 或 YYYYMMDD） */
+  /** custom 起始/结束（YYYY-MM-DD 或 YYYYMMDD） */
   startDate?: string;
   endDate?: string;
   trader?: string[];
@@ -18,29 +21,33 @@ export interface ExecutionBriefQuery {
   algo?: string[];
   broker?: string[];
   topN?: number;
-  /** Configure 阈值覆盖（与 Report 同契约；缺省用后端默认） */
+  /** Configure 阈值配置（与 Report 同口径） */
   thresholds?: Record<string, ExportHtmlThresholdPayload>;
-  /** auto=正式库已有目标日则正式，否则盘中；formal=正式库；intraday=强制盘中（仅单日） */
+  /** auto=按可用性自动选择；formal=正式库；intraday=盘中（单日） */
   source?: 'formal' | 'auto' | 'intraday';
 }
 
-/** GET /api/tca/brief：订单级执行摘要（概览 / 买卖 / 完成分桶 / 成本 / 异常）。 */
+/** GET /api/tca/brief：执行简报（总览 / 买卖 / 完成桶 / 成本 / 异常） */
 export async function fetchExecutionBrief(
   query: ExecutionBriefQuery,
 ): Promise<ExecutionBriefPayload> {
-  const extra = sharedFilterParams(query);
-  if (query.topN != null) extra.top_n = String(query.topN);
-  if (query.source) extra.source = query.source;
-  if (query.thresholds && Object.keys(query.thresholds).length) {
-    extra.thresholds = JSON.stringify(query.thresholds);
-  }
-  const period = query.preset === 'custom'
+  const period: QueryParams = query.preset === 'custom'
     ? {
-        startDate: query.startDate?.replace(/-/g, ''),
-        endDate: query.endDate?.replace(/-/g, ''),
+        start_date: query.startDate?.replace(/-/g, ''),
+        end_date: query.endDate?.replace(/-/g, ''),
       }
     : { last: query.preset };
-  return fetchMonitoringJson<ExecutionBriefPayload>(
-    buildMonitoringUrl('/api/tca/brief', period, extra),
-  );
+  const params: QueryParams = {
+    ...period,
+    ...sharedFilterParams(query),
+    top_n: query.topN,
+    source: query.source,
+    thresholds: query.thresholds && Object.keys(query.thresholds).length
+      ? JSON.stringify(query.thresholds)
+      : undefined,
+  };
+  return requestJson<ExecutionBriefPayload>('/api/tca/brief', {
+    query: params,
+    timeoutMs: BRIEF_TIMEOUT_MS,
+  });
 }
