@@ -128,7 +128,7 @@ export function isLazyOrder(order: Order, ctx?: LazyContext): boolean {
 
 // ─── Health resolvers ────────────────────────────────────────────────────────
 
-const CRITICAL_ORDER_STATUSES = new Set<OrderStatus>(['REJECTED', 'PENDING_CANCEL']);
+export const CRITICAL_ORDER_STATUSES = new Set<OrderStatus>(['REJECTED', 'PENDING_CANCEL']);
 const CRITICAL_ROUTE_STATUSES = new Set<string>([
   'REJECTED', 'CXLREJ', 'CXLRPRJ', 'ROUTE-ERR', 'BUST',
 ]);

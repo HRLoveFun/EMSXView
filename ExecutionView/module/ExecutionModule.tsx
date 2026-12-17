@@ -1,6 +1,6 @@
 // ExecutionModule — self-contained entry point for the Execution domain
 // Receives shell services via useShellContext() and contributes toolbar info via onContribute.
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { MonitorBoard } from '@execution/views/MonitorBoard';
 import { RouteSpeedBoard } from '@execution/views/RouteSpeedBoard';
 import { ExecutionBoard } from '@execution/views/ExecutionBoard';
@@ -13,10 +13,12 @@ import { useOrdersStream } from '@execution/hooks/use-orders-stream';
 import { useRoutesStream } from '@execution/hooks/use-routes-stream';
 import { useRouteSpeed } from '@execution/hooks/use-route-speed';
 import { useExecutionState } from '@execution/hooks/use-execution-state';
+import type { ExecutionViewTab } from '@execution/hooks/use-execution-state';
 import type {
   ExecutionModuleContribution,
   ExecutionModuleProps,
 } from '@execution/module.contract';
+import type { OrderFocusRequest } from '@execution/types';
 import { useStartupStatus } from '@shared/hooks/use-startup-status';
 import { useShellContext } from '@shared/lib/shell-context';
 import type { RealtimeClient } from '@shared/services/realtime';
@@ -34,6 +36,7 @@ export default function ExecutionModule({ onContribute }: ExecutionModuleProps) 
     'global' | 'monitor-conditions' | 'broker-algo' | 'parameter-frequency' | 'route-plans' | 'data-manager' | 'about'
   >('global');
   const [monitorExceptionCount, setMonitorExceptionCount] = useState(0);
+  const [tradeFocusRequest, setTradeFocusRequest] = useState<OrderFocusRequest | null>(null);
 
   // Startup status
   const {
@@ -106,7 +109,28 @@ export default function ExecutionModule({ onContribute }: ExecutionModuleProps) 
     filteredOrders,
     monitorCount,
     handleFilterChange,
-  } = useExecutionState({ effectiveOrders });
+  } = useExecutionState({ effectiveOrders, effectiveRoutes });
+
+  // Monitor → Trade：切到 Trade 页签、必要时清筛选并提示、选中并定位该订单
+  const handleJumpToTrade = useCallback((orderId: string) => {
+    if (!effectiveOrders.some((order) => order.id === orderId)) {
+      shell.addToast('error', `Order ${orderId} is no longer in the current order list`);
+      return;
+    }
+    if (!filteredOrders.some((order) => order.id === orderId)) {
+      handleFilterChange({});
+      shell.addToast('info', `Trade filters cleared to locate order ${orderId}`);
+    }
+    handleSelectionChange(new Set([orderId]));
+    setTradeFocusRequest((prev) => ({ orderId, nonce: (prev?.nonce ?? 0) + 1 }));
+    setActiveTab('trade');
+  }, [effectiveOrders, filteredOrders, handleFilterChange, handleSelectionChange, setActiveTab, shell]);
+
+  // 手动切换页签时清掉上一次的跳转定位请求，避免再次进入 Trade 时重复展开/滚动
+  const handleTabChange = useCallback((tab: ExecutionViewTab) => {
+    setTradeFocusRequest(null);
+    setActiveTab(tab);
+  }, [setActiveTab]);
 
   // 232：路由级实时执行速度（模块级轮询，切页签不断基线）
   const {
@@ -176,7 +200,7 @@ export default function ExecutionModule({ onContribute }: ExecutionModuleProps) 
       ) : null}
       <ExecutionViewTabs
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={handleTabChange}
         monitorExceptionCount={monitorExceptionCount}
         speedExceptionCount={routeSpeedFlagged}
         monitorView={
@@ -192,6 +216,7 @@ export default function ExecutionModule({ onContribute }: ExecutionModuleProps) 
                 setActiveTab('settings');
               }}
               onExceptionCountChange={setMonitorExceptionCount}
+              onJumpToTrade={handleJumpToTrade}
             />
           </div>
         }
@@ -220,6 +245,7 @@ export default function ExecutionModule({ onContribute }: ExecutionModuleProps) 
             onModifyRoute={handleModifyRoute}
             onModifyOrder={handleModifyOrder}
             onRefresh={fetchOrders}
+            focusOrderRequest={tradeFocusRequest}
           />
         }
         routeEngineView={

@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Layers,
   RotateCcw,
+  ArrowUpRight,
 } from 'lucide-react';
 import {
   HEALTH_PALETTE,
@@ -19,7 +20,6 @@ import {
   type HealthLevel,
 } from '@execution/lib/health-palette';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { fmtNum, fmtInt, fmtDollar } from '@shared/lib/format-utils';
@@ -35,18 +35,18 @@ import { IntervalSeriesPanel } from '@execution/components/IntervalSeriesPanel';
 import type { Order, Route } from '@execution/types'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
-const TOTAL_COLS = 26; // Health strip + 25 data cols (see ColHeader list below)
+const TOTAL_COLS = 27; // Health strip + 25 data cols + jump action col
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 // ─── 排序图标：根据当前排序状态渲染箭头或中性图标 ────────────────────────────
 function SortIcon({ field, sortConfig }: { field: SortField; sortConfig: SortConfig }) {
-  if (sortConfig.field !== field) return <ArrowUpDown className="h-3 w-3 opacity-40" />;
+  if (sortConfig.field !== field) return <ArrowUpDown className="h-3 w-3 opacity-40" aria-hidden="true" />;
   return sortConfig.direction === 'asc'
-    ? <ArrowUp className="h-3 w-3 text-primary" />
-    : <ArrowDown className="h-3 w-3 text-primary" />;
+    ? <ArrowUp className="h-3 w-3 text-primary" aria-hidden="true" />
+    : <ArrowDown className="h-3 w-3 text-primary" aria-hidden="true" />;
 }
 
-// ─── 可排序列头：点击切换排序方向 ─────────────────────────────────────────────
+// ─── 可排序列头：按钮可键盘聚焦，th 带 aria-sort ─────────────────────────────
 function ColHeader({
   label, field, className = '', sortConfig, onToggle,
 }: {
@@ -56,12 +56,22 @@ function ColHeader({
   sortConfig: SortConfig;
   onToggle: (field: SortField) => void;
 }) {
+  const ariaSort = sortConfig.field !== field
+    ? 'none'
+    : sortConfig.direction === 'asc' ? 'ascending' : 'descending';
   return (
     <th
-      className={`px-2 py-1.5 text-left text-[11px] font-semibold text-muted-foreground uppercase tracking-wider cursor-pointer select-none whitespace-nowrap hover:text-foreground ${className}`}
-      onClick={() => onToggle(field)}
+      scope="col"
+      aria-sort={ariaSort}
+      className={`px-2 py-1.5 text-left text-[11px] font-semibold text-muted-foreground uppercase tracking-wider select-none whitespace-nowrap ${className}`}
     >
-      <span className="inline-flex items-center gap-1">{label}<SortIcon field={field} sortConfig={sortConfig} /></span>
+      <button
+        type="button"
+        onClick={() => onToggle(field)}
+        className="inline-flex items-center gap-1 rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+      >
+        {label}<SortIcon field={field} sortConfig={sortConfig} />
+      </button>
     </th>
   );
 }
@@ -75,6 +85,8 @@ interface MonitorBoardProps {
   onConditionsChange: (c: MonitorConditions) => void;
   onOpenConditionsSettings?: () => void;
   onExceptionCountChange?: (count: number) => void;
+  /** 跳转到 Trade 页签并定位到指定订单 */
+  onJumpToTrade?: (orderId: string) => void;
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -86,6 +98,7 @@ export function MonitorBoard({
   onConditionsChange,
   onOpenConditionsSettings,
   onExceptionCountChange,
+  onJumpToTrade,
 }: MonitorBoardProps) {
 
   const {
@@ -117,8 +130,7 @@ export function MonitorBoard({
     const palette = HEALTH_PALETTE[health];
     const rowTint = HEALTH_RANK[health] >= HEALTH_RANK.warning ? palette.rowClass : '';
     return (
-      <TooltipProvider key={`${keyPrefix}-${order.id}`} delayDuration={200}>
-        <tr className={`border-b border-border/50 hover:bg-muted/30 transition-colors ${rowTint}`}>
+      <tr key={`${keyPrefix}-${order.id}`} className={`border-b border-border/50 hover:bg-muted/30 transition-colors ${rowTint}`}>
           <td className="w-1 p-0">
             <Tooltip>
               <TooltipTrigger asChild>
@@ -126,6 +138,18 @@ export function MonitorBoard({
               </TooltipTrigger>
               <TooltipContent side="right" className="text-xs">Health: {palette.label}</TooltipContent>
             </Tooltip>
+          </td>
+          <td className="sticky left-0 z-10 w-9 border-r border-border bg-card px-1 py-1.5 text-center">
+            <button
+              type="button"
+              className="inline-flex h-5 w-5 items-center justify-center rounded border border-border text-muted-foreground hover:border-primary/50 hover:text-primary transition-colors disabled:opacity-40"
+              title={`在 Trade 页签查看订单 ${order.id}`}
+              aria-label={`Jump to order ${order.id} in Trade tab`}
+              disabled={!onJumpToTrade}
+              onClick={() => onJumpToTrade?.(order.id)}
+            >
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
           </td>
           <td className="px-2 py-1.5 font-mono text-xs">{order.id}</td>
           <td className="px-2 py-1.5 font-mono font-medium whitespace-nowrap">
@@ -200,8 +224,7 @@ export function MonitorBoard({
               ))}
             </div>
           </td>
-        </tr>
-      </TooltipProvider>
+      </tr>
     );
   };
 
@@ -289,11 +312,20 @@ export function MonitorBoard({
       </div>
 
       {/* ── Table ── */}
-      <ScrollArea className="max-h-[calc(100vh-380px)]">
+      {/* 原生滚动容器：避免 Radix ScrollArea 在 max-h 下不滚动导致底部内容穿出卡片 */}
+      <TooltipProvider delayDuration={200}>
+      <div className="max-h-[calc(100vh-380px)] overflow-auto overscroll-contain">
         <table className="w-full min-w-max text-xs">
           <thead className="sticky top-0 bg-card z-10 border-b border-border">
             <tr>
               <th className="w-1 p-0" aria-label="Health" />
+              <th
+                className="sticky left-0 z-20 w-9 bg-card px-1 py-1.5 text-center"
+                aria-label="Jump to Trade tab"
+                title="Jump to Trade tab"
+              >
+                <ArrowUpRight className="mx-auto h-3.5 w-3.5 text-muted-foreground" />
+              </th>
               <ColHeader label="Order ID" field="id" sortConfig={sortConfig} onToggle={toggleSort} />
               <ColHeader label="Ticker"    field="symbol" sortConfig={sortConfig} onToggle={toggleSort} />
               <ColHeader label="Side"      field="side" sortConfig={sortConfig} onToggle={toggleSort} />
@@ -337,18 +369,20 @@ export function MonitorBoard({
               return (
                 <Fragment key={cg.conditionId}>
                   {/* Condition-group header */}
-                  <tr
-                    className="cursor-pointer select-none transition-colors"
-                    onClick={() => toggleKey(condKey)}
-                  >
-                    <td colSpan={TOTAL_COLS} className={`px-3 py-1.5 ${cg.bgColor}`}>
-                      <div className="flex items-center gap-2">
+                  <tr className="transition-colors">
+                    <td colSpan={TOTAL_COLS} className={`p-0 ${cg.bgColor}`}>
+                      <button
+                        type="button"
+                        aria-expanded={isCondExpanded}
+                        onClick={() => toggleKey(condKey)}
+                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
+                      >
                         {isCondExpanded
-                          ? <ChevronDown className={`h-3.5 w-3.5 ${cg.color}`} />
-                          : <ChevronRight className={`h-3.5 w-3.5 ${cg.color}`} />}
+                          ? <ChevronDown className={`h-3.5 w-3.5 ${cg.color}`} aria-hidden="true" />
+                          : <ChevronRight className={`h-3.5 w-3.5 ${cg.color}`} aria-hidden="true" />}
                         <span className={`font-semibold text-xs ${cg.color}`}>{cg.label}</span>
                         <Badge variant="secondary" className="text-[10px]">{cg.count}</Badge>
-                      </div>
+                      </button>
                     </td>
                   </tr>
 
@@ -363,18 +397,20 @@ export function MonitorBoard({
                     const isSubExpanded = expandedKeys.has(subKey);
                     return (
                       <Fragment key={sg.key}>
-                        <tr
-                          className="bg-muted/40 cursor-pointer select-none hover:bg-muted/60 transition-colors"
-                          onClick={() => toggleKey(subKey)}
-                        >
-                          <td colSpan={TOTAL_COLS} className="px-6 py-1">
-                            <div className="flex items-center gap-2">
+                        <tr className="transition-colors">
+                          <td colSpan={TOTAL_COLS} className="bg-muted/40 p-0">
+                            <button
+                              type="button"
+                              aria-expanded={isSubExpanded}
+                              onClick={() => toggleKey(subKey)}
+                              className="flex w-full items-center gap-2 px-6 py-1 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
+                            >
                               {isSubExpanded
-                                ? <ChevronDown className="h-3 w-3 text-muted-foreground" />
-                                : <ChevronRight className="h-3 w-3 text-muted-foreground" />}
+                                ? <ChevronDown className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                                : <ChevronRight className="h-3 w-3 text-muted-foreground" aria-hidden="true" />}
                               <span className="font-medium text-xs">{sg.label}</span>
                               <span className="text-muted-foreground/60 text-[10px]">({sg.orders.length})</span>
-                            </div>
+                            </button>
                           </td>
                         </tr>
                         {isSubExpanded && sg.orders.map(o => renderOrderRow(o, `${cg.conditionId}:${sg.key}`))}
@@ -386,7 +422,8 @@ export function MonitorBoard({
             })}
           </tbody>
         </table>
-      </ScrollArea>
+      </div>
+      </TooltipProvider>
 
       {intervalOrder ? (
         <div className="mt-3">

@@ -1,23 +1,41 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Order, Route } from '@execution/types';
-import {
-  computeIdleShareByOrder,
-  isLazyOrder,
-  type LazyContext,
-} from '@execution/lib/health-palette';
 import { ORDER_GROUP_BY_LABELS, type OrderGroupByValue } from '@execution/lib';
 import {
   CONDITION_DEFS,
   DEFAULT_CONDITIONS,
   getOrderFlags,
-  matchesAnyCondition,
   type ConditionId,
   type BoolConditionConfig,
   type ConditionConfig,
   type MonitorConditions,
 } from '@execution/lib/monitor-conditions';
+import { partitionMonitorOrders } from '@execution/lib/monitor-alerts';
 import { buildPreviewOrder } from '@execution/lib/interval-series';
 import type { CondGroup, SortConfig, SortField, Subgroup } from './types';
+
+// ── Sort helper（普通条件组与 Critical/Lazy 固定组共用同一排序口径）──
+function sortOrders(orders: Order[], sortConfig: SortConfig, conditions: MonitorConditions): Order[] {
+  const { field, direction } = sortConfig;
+  if (!field) return orders;
+  return [...orders].sort((a, b) => {
+    let va: unknown, vb: unknown;
+    if (field === 'flagCount') {
+      va = getOrderFlags(a, conditions).length;
+      vb = getOrderFlags(b, conditions).length;
+    } else {
+      va = a[field]; vb = b[field];
+    }
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    if (typeof va === 'string' && typeof vb === 'string')
+      return direction === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
+    if (typeof va === 'number' && typeof vb === 'number')
+      return direction === 'asc' ? va - vb : vb - va;
+    return 0;
+  });
+}
 
 export function useMonitorBoardModel({
   allOrders,
@@ -55,64 +73,39 @@ const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
   ]),
 );
 
-// ── Total unique alert count ──────────────────────────────────────────────
-const totalAlerts = useMemo(
-  () => allOrders.filter(o => matchesAnyCondition(o, conditions)).length,
-  [allOrders, conditions],
+// ── Unified partitions：隐藏 COMPLETED/SUSPENDED，并统一告警计数口径 ──────
+const {
+  criticalOrders,
+  lazyOrders,
+  conditionOrders,
+  lazyCtx,
+  alertCount,
+} = useMemo(
+  () => partitionMonitorOrders(allOrders, allRoutes, conditions),
+  [allOrders, allRoutes, conditions],
 );
 
-// ── Lazy / critical context (shared across health resolution + synthetic groups) ──
-// idle = 父单剩余量 − 在途路由量（Σ pending route.working）。
-// 曾误用「总量 − route.amount」，会把已成交部分当成 idle，导致部分成交的
-// 订单被误判为 Lazy。口径统一收敛到 computeIdleShareByOrder。
-const idleShareByOrderId = useMemo(
-  () => computeIdleShareByOrder(allOrders, allRoutes),
-  [allOrders, allRoutes],
+const totalAlerts = alertCount;
+
+const sortedCriticalOrders = useMemo(
+  () => sortOrders(criticalOrders, sortConfig, conditions),
+  [criticalOrders, sortConfig, conditions],
+);
+const sortedLazyOrders = useMemo(
+  () => sortOrders(lazyOrders, sortConfig, conditions),
+  [lazyOrders, sortConfig, conditions],
 );
 
-const lazyCtx = useMemo<LazyContext>(() => ({ idleShareByOrderId }), [idleShareByOrderId]);
-
-const criticalOrders = useMemo(
-  () => allOrders.filter(o => o.status === 'REJECTED' || o.status === 'PENDING_CANCEL'),
-  [allOrders],
-);
-const lazyOrders = useMemo(
-  () => allOrders.filter(o => isLazyOrder(o, lazyCtx)),
-  [allOrders, lazyCtx],
-);
-
-// Report exception count upward (for Tab badges). Includes critical + condition-hit.
+// Report unified alert count upward (Tab badge) — same口径 as card header and toolbar.
 useEffect(() => {
-  if (!onExceptionCountChange) return;
-  const exceptions = new Set<string>();
-  for (const o of criticalOrders) exceptions.add(o.id);
-  for (const o of allOrders) if (matchesAnyCondition(o, conditions)) exceptions.add(o.id);
-  onExceptionCountChange(exceptions.size);
-}, [criticalOrders, allOrders, conditions, onExceptionCountChange]);
+  onExceptionCountChange?.(alertCount);
+}, [alertCount, onExceptionCountChange]);
 
 // ── Sort all flagged orders once ──────────────────────────────────────────
-const sortedFlagged = useMemo(() => {
-  const flagged = allOrders.filter(o => matchesAnyCondition(o, conditions));
-  const { field, direction } = sortConfig;
-  if (!field) return flagged;
-  return [...flagged].sort((a, b) => {
-    let va: unknown, vb: unknown;
-    if (field === 'flagCount') {
-      va = getOrderFlags(a, conditions).length;
-      vb = getOrderFlags(b, conditions).length;
-    } else {
-      va = a[field]; vb = b[field];
-    }
-    if (va == null && vb == null) return 0;
-    if (va == null) return 1;
-    if (vb == null) return -1;
-    if (typeof va === 'string' && typeof vb === 'string')
-      return direction === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
-    if (typeof va === 'number' && typeof vb === 'number')
-      return direction === 'asc' ? va - vb : vb - va;
-    return 0;
-  });
-}, [allOrders, conditions, sortConfig]);
+const sortedFlagged = useMemo(
+  () => sortOrders(conditionOrders, sortConfig, conditions),
+  [conditionOrders, sortConfig, conditions],
+);
 
 // ── Condition-first grouping with optional subgroups ──────────────────────
 const condGroups = useMemo<CondGroup[]>(() => {
@@ -132,24 +125,24 @@ const condGroups = useMemo<CondGroup[]>(() => {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, orders]) => ({ key, label: `${ORDER_GROUP_BY_LABELS[groupBy]}: ${key}`, orders }));
   };
-  if (criticalOrders.length > 0) {
+  if (sortedCriticalOrders.length > 0) {
     result.push({
       conditionId: '__critical__' as ConditionId,
       label: `\u26a0 Critical (REJECTED / PENDING_CANCEL)`,
       color: 'text-red-700',
       bgColor: 'bg-red-100',
-      count: criticalOrders.length,
-      subgroups: makeSubgroups(criticalOrders),
+      count: sortedCriticalOrders.length,
+      subgroups: makeSubgroups(sortedCriticalOrders),
     });
   }
-  if (lazyOrders.length > 0 && conditions.lazy?.enabled) {
+  if (sortedLazyOrders.length > 0 && conditions.lazy?.enabled) {
     result.push({
       conditionId: '__lazy__' as ConditionId,
-      label: `Lazy Orders (status not {WORKING, QUEUED, COMPLETED, FILLED, SUSPENDED} or idle share > 0)`,
+      label: `Lazy Orders (status not {WORKING, QUEUED, FILLED} or idle share > 0)`,
       color: 'text-sky-700',
       bgColor: 'bg-sky-100',
-      count: lazyOrders.length,
-      subgroups: makeSubgroups(lazyOrders),
+      count: sortedLazyOrders.length,
+      subgroups: makeSubgroups(sortedLazyOrders),
     });
   }
 
@@ -191,7 +184,7 @@ const condGroups = useMemo<CondGroup[]>(() => {
     });
   }
   return result;
-}, [conditions, sortedFlagged, groupBy, criticalOrders, lazyOrders]);
+}, [conditions, sortedFlagged, groupBy, sortedCriticalOrders, sortedLazyOrders]);
 
 // ── Expand / collapse ─────────────────────────────────────────────────────
 const toggleKey = useCallback((key: string) => {

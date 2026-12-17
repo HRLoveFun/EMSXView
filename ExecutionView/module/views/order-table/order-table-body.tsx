@@ -84,7 +84,7 @@ export function OrderTableBody({
               </tr>
             )}
             {(groupBy === 'none' || expandedGroups.has(group.key)) && group.orders.map((order) => (
-              <tr key={order.id} className={selectedOrders.has(order.id) ? 'selected' : ''}>
+              <tr key={order.id} data-order-id={order.id} className={selectedOrders.has(order.id) ? 'selected' : ''}>
                 <td className="text-center">
                   <Checkbox checked={selectedOrders.has(order.id)} onCheckedChange={() => onToggleSelectOrder(order.id)} aria-label={`Select order ${order.id}`} />
                 </td>

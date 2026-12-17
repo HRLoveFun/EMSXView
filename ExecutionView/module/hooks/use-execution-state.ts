@@ -1,16 +1,20 @@
 // Execution Domain State — tab, filters, monitor conditions
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '@shared/services/http-client';
-import { applyServerThresholds, hasSavedConditions, loadConditions, saveConditions, matchesAnyCondition, type MonitorConditions } from '@execution/lib/monitor-conditions';
-import type { Order, OrderFilters } from '@execution/types';
+import { applyServerThresholds, hasSavedConditions, loadConditions, saveConditions, type MonitorConditions } from '@execution/lib/monitor-conditions';
+import { partitionMonitorOrders } from '@execution/lib/monitor-alerts';
+import type { Order, OrderFilters, Route } from '@execution/types';
 
 export type ExecutionViewTab = 'monitor' | 'speed' | 'trade' | 'route-engine' | 'settings';
 
+const EMPTY_ROUTES: Route[] = [];
+
 interface UseExecutionStateParams {
   effectiveOrders: Order[];
+  effectiveRoutes?: Route[];
 }
 
-export function useExecutionState({ effectiveOrders }: UseExecutionStateParams) {
+export function useExecutionState({ effectiveOrders, effectiveRoutes = EMPTY_ROUTES }: UseExecutionStateParams) {
   const [activeTab, setActiveTab] = useState<ExecutionViewTab>('monitor');
   const [currentFilters, setCurrentFilters] = useState<OrderFilters>({});
   const [monitorConditions, setMonitorConditionsState] = useState<MonitorConditions>(loadConditions);
@@ -88,8 +92,8 @@ export function useExecutionState({ effectiveOrders }: UseExecutionStateParams) 
   }, [effectiveOrders, currentFilters]);
 
   const monitorCount = useMemo(
-    () => effectiveOrders.filter((order) => matchesAnyCondition(order, monitorConditions)).length,
-    [effectiveOrders, monitorConditions],
+    () => partitionMonitorOrders(effectiveOrders, effectiveRoutes, monitorConditions).alertCount,
+    [effectiveOrders, effectiveRoutes, monitorConditions],
   );
 
   const handleFilterChange = useCallback((filters: OrderFilters) => {

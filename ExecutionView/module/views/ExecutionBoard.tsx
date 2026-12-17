@@ -11,7 +11,7 @@ import { useBoardNavigation } from '@execution/hooks/use-board-navigation';
 import type {
   Order, Route, OrderFilters, BatchUpdateRequest,
   CancelRouteRequest, ModifyRouteRequest, ModifyOrderRequest,
-  CreateParentExecutionRequest,
+  CreateParentExecutionRequest, OrderFocusRequest,
 } from '@execution/types';
 
 interface ExecutionBoardProps {
@@ -31,6 +31,8 @@ interface ExecutionBoardProps {
   onModifyOrder?: (request: ModifyOrderRequest) => Promise<void>;
   onRefresh?: () => Promise<void>;
   onLaunchExecution?: (request: CreateParentExecutionRequest) => Promise<void>;
+  /** 从 Monitor 跳转过来时定位的订单请求 */
+  focusOrderRequest?: OrderFocusRequest | null;
 }
 
 export function ExecutionBoard({
@@ -50,6 +52,7 @@ export function ExecutionBoard({
   onModifyOrder,
   onRefresh,
   onLaunchExecution,
+  focusOrderRequest,
 }: ExecutionBoardProps) {
   const [algoLaunchOrder] = useState<Order | null>(null);
   const [isAlgoDialogOpen, setIsAlgoDialogOpen] = useState(false);
@@ -197,6 +200,7 @@ export function ExecutionBoard({
             routes={routes}
             onRouteCompleted={onRefresh}
             currentTrader={currentTrader}
+            focusOrderRequest={focusOrderRequest}
           />
         </div>
         <BatchOperationPanel
