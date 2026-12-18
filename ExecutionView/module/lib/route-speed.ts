@@ -104,7 +104,7 @@ export function formatPct(value: number | null, digits = 2): string {
 
 export function formatRatio(value: number | null): string {
   if (value == null) return '—';
-  return `${fmtNumber(value, { digits: 2 })}×`;
+  return `${fmtNumber(value, { digits: 2, grouped: false })}×`;
 }
 
 export function formatSigned(value: number | null, digits = 1): string {

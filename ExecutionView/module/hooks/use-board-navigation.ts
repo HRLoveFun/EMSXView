@@ -31,7 +31,17 @@ export function useBoardNavigation({
   const [cursorOrderIdx, setCursorOrderIdx] = useState(0);
   const [cursorRouteIdx, setCursorRouteIdx] = useState(0);
 
-  // 跳转定位：目标订单到达后把键盘光标同步到该订单
+  // 跳转定位：目标订单到达后把键盘光标同步到该订单；跳转期间由 OrderTable
+  // 负责滚动/高亮，直到用户主动移动光标后才恢复本 hook 的滚动职责
+  // （state 在 StrictMode 双 effect setup 间保留，避免第二次 setup 抢滚动）。
+  const [focusNav, setFocusNav] = useState<{ nonce: number; navigated: boolean } | null>(null);
+  if (focusOrderRequest) {
+    if (!focusNav || focusNav.nonce !== focusOrderRequest.nonce) {
+      setFocusNav({ nonce: focusOrderRequest.nonce, navigated: false });
+    }
+  } else if (focusNav !== null) {
+    setFocusNav(null);
+  }
   const [syncedFocusNonce, setSyncedFocusNonce] = useState<number | null>(null);
   if (focusOrderRequest && focusOrderRequest.nonce !== syncedFocusNonce) {
     const idx = orders.findIndex(o => o.id === focusOrderRequest.orderId);
@@ -40,10 +50,6 @@ export function useBoardNavigation({
       setCursorOrderIdx(idx);
     }
   }
-  const hasFocusTarget = Boolean(
-    focusOrderRequest && orders.some(o => o.id === focusOrderRequest.orderId),
-  );
-  const handledFocusScrollRef = useRef<number | null>(null);
 
   // 列表变短时将光标钳制在有效范围内。
   // 采用渲染期间调整 state 的模式，避免 effect 内同步 setState。
@@ -60,6 +66,7 @@ export function useBoardNavigation({
 
   const moveCursor = useCallback((pane: TradePane, delta: number) => {
     if (pane === 'orders') {
+      setFocusNav(prev => (prev && !prev.navigated ? { ...prev, navigated: true } : prev));
       setCursorOrderIdx(i => {
         const n = orders.length;
         if (n === 0) return 0;
@@ -94,10 +101,8 @@ export function useBoardNavigation({
 
   useEffect(() => {
     const pane = activePane;
-    if (pane === 'orders' && focusOrderRequest
-      && handledFocusScrollRef.current !== focusOrderRequest.nonce) {
-      // 跳转定位由 OrderTable 负责滚动/高亮；先跳过，避免挂载时抢滚动到首行组头
-      if (hasFocusTarget) handledFocusScrollRef.current = focusOrderRequest.nonce;
+    if (pane === 'orders' && focusNav && !focusNav.navigated) {
+      // 跳转定位由 OrderTable 负责滚动/高亮；避免挂载时抢滚动到首行组头
       return;
     }
     const idx = pane === 'orders' ? cursorOrderIdx : cursorRouteIdx;
@@ -108,9 +113,10 @@ export function useBoardNavigation({
     const rows = scope.querySelectorAll('tbody tr');
     const el = rows[idx] as HTMLElement | undefined;
     if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [activePane, cursorOrderIdx, cursorRouteIdx, focusOrderRequest, hasFocusTarget]);
+  }, [activePane, cursorOrderIdx, cursorRouteIdx, focusNav]);
 
   const resetCursors = useCallback(() => {
+    setFocusNav(prev => (prev ? { ...prev, navigated: true } : prev));
     setCursorOrderIdx(0);
     setCursorRouteIdx(0);
   }, []);

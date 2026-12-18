@@ -9,7 +9,7 @@ function spanText(seconds: number | null): string {
 }
 
 function ratioText(value: number | null): string {
-  return fmtNumber(value, { digits: 2, fallback: 'N/A' });
+  return fmtNumber(value, { digits: 2, grouped: false, fallback: 'N/A' });
 }
 
 /**

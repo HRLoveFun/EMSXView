@@ -47,4 +47,20 @@ describe('TabBar', () => {
     fireEvent.click(buttons[1]);
     expect(onChange).toHaveBeenCalledWith('b');
   });
+
+  it('sidebar items with icons keep block flex layout (not inline-flex)', () => {
+    const Icon = ({ className }: { className?: string }) => <svg className={className} />;
+    render(
+      <TabBar
+        items={[{ value: 'a', label: 'Alpha', icon: Icon }]}
+        value="a"
+        onChange={vi.fn()}
+        variant="sidebar"
+        interaction="navigation"
+      />,
+    );
+    const classes = screen.getByRole('button').className.split(/\s+/);
+    expect(classes).toContain('flex');
+    expect(classes).not.toContain('inline-flex');
+  });
 });

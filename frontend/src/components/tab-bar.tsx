@@ -87,7 +87,7 @@ export function TabBar<T extends string>({
             onFocus={onHover ? () => onHover(item.value) : undefined}
             className={cn(
               buttonClass(active),
-              (Icon || variant === 'underline') && 'inline-flex items-center',
+              variant !== 'sidebar' && (Icon || variant === 'underline') && 'inline-flex items-center',
             )}
           >
             {Icon ? <Icon className="h-4 w-4" /> : null}

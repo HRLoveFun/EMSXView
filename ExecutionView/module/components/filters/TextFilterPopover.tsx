@@ -27,6 +27,7 @@ export function TextFilterPopover({
     <Popover>
       <PopoverTrigger asChild>
         <button
+          type="button"
           onClick={(event) => event.stopPropagation()}
           className={triggerClassName ?? `inline-flex items-center ${active ? 'text-primary' : 'text-muted-foreground/50'}`}
         >
@@ -44,7 +45,13 @@ export function TextFilterPopover({
             autoFocus
           />
           {active && (
-            <button className="absolute right-2 top-1/2 -translate-y-1/2" onClick={() => onChange('')}>
+            <button
+              type="button"
+              aria-label="Clear filter"
+              title="Clear filter"
+              className="absolute right-2 top-1/2 -translate-y-1/2"
+              onClick={() => onChange('')}
+            >
               <X className="h-3 w-3 text-muted-foreground" />
             </button>
           )}

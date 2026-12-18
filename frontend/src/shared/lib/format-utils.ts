@@ -43,6 +43,8 @@ export interface NumberFormatOptions {
   minDigits?: number;
   maxDigits?: number;
   locale?: string;
+  /** 是否启用千分位分组（默认 true；沿用旧 toFixed 无分组语义的调用方显式传 false） */
+  grouped?: boolean;
   fallback?: string;
 }
 
@@ -61,6 +63,7 @@ export function fmtNumber(
   return value.toLocaleString(options.locale ?? 'en-US', {
     minimumFractionDigits: minDigits,
     maximumFractionDigits: maxDigits,
+    useGrouping: options.grouped ?? true,
   });
 }
 

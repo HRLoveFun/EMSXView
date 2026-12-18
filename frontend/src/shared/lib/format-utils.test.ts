@@ -10,6 +10,7 @@ import {
 describe('fmtNumber', () => {
   it('supports fixed digits and max-only digits with dash fallback', () => {
     expect(fmtNumber(1234.567, { digits: 2 })).toBe('1,234.57');
+    expect(fmtNumber(1234.5, { digits: 2, grouped: false })).toBe('1234.50');
     expect(fmtNumber(1.5, { maxDigits: 2, minDigits: 0 })).toBe('1.5');
     expect(fmtNumber(1.5, { digits: 2 })).toBe('1.50');
     expect(fmtNumber(null)).toBe('—');

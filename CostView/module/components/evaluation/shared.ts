@@ -19,10 +19,12 @@ import { fmtNumber, fmtSignedNumber } from '@shared/lib/format-utils';
 
 export const fmt = (value: number | null | undefined, digits = 2, suffix = ''): string => {
   if (value == null || !Number.isFinite(value)) return '—';
-  return `${fmtNumber(value, { digits })}${suffix}`;
+  return `${fmtNumber(value, { digits, grouped: false })}${suffix}`;
 };
 
 export const signed = (value: number | null | undefined, digits = 2): string => {
   if (value == null || !Number.isFinite(value)) return '—';
-  return value >= 0 ? `+${fmtNumber(Math.abs(value), { digits })}` : fmtSignedNumber(value, { digits });
+  return value >= 0
+    ? `+${fmtNumber(Math.abs(value), { digits, grouped: false })}`
+    : fmtSignedNumber(value, { digits });
 };

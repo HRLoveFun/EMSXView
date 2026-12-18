@@ -160,7 +160,7 @@ export default function CostViewModule() {
         }
       });
     } catch (nextError) {
-      // 数据未生成 / 库不可用等降级原因由后端结构化下发（见 services/api.ts readError），
+      // 数据未生成 / 库不可用等降级原因由后端结构化下发（见 shared/services/http-client.ts readApiError），
       // 前端只负责原样呈现，不再自动触发跑数（触发已归独立仓库 Runner 的显式动作）。
       setError(nextError instanceof Error ? nextError.message : 'Unknown CostView error');
       setReport(null);
