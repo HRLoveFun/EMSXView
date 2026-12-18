@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { ExecutionViewTab } from '@execution/hooks/use-execution-state';
+import { TabBar, type TabBarItem } from '@/components/tab-bar';
 
 interface ExecutionViewTabsProps {
   activeTab: ExecutionViewTab;
@@ -49,70 +50,23 @@ export function ExecutionViewTabs({
     );
   };
 
+  const items: ReadonlyArray<TabBarItem<ExecutionViewTab>> = [
+    { value: 'monitor', label: <>Monitor{renderBadge(monitorExceptionCount, 'monitor')}</> },
+    { value: 'speed', label: <>Speed{renderBadge(speedExceptionCount, 'speed')}</> },
+    { value: 'trade', label: <>Trade{renderBadge(tradeExceptionCount, 'trade')}</> },
+    { value: 'route-engine', label: 'Route Engine' },
+    { value: 'settings', label: 'Settings' },
+  ];
+
   return (
     <>
-      <div role="tablist" aria-label="Execution View tabs" className="flex items-center gap-1 border-b border-border">
-        <button
-          role="tab"
-          aria-selected={activeTab === 'monitor'}
-          className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
-            activeTab === 'monitor'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-          onClick={() => onTabChange('monitor')}
-        >
-          Monitor{renderBadge(monitorExceptionCount, 'monitor')}
-        </button>
-        <button
-          role="tab"
-          aria-selected={activeTab === 'speed'}
-          className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
-            activeTab === 'speed'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-          onClick={() => onTabChange('speed')}
-        >
-          Speed{renderBadge(speedExceptionCount, 'speed')}
-        </button>
-        <button
-          role="tab"
-          aria-selected={activeTab === 'trade'}
-          className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
-            activeTab === 'trade'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-          onClick={() => onTabChange('trade')}
-        >
-          Trade{renderBadge(tradeExceptionCount, 'trade')}
-        </button>
-        <button
-          role="tab"
-          aria-selected={activeTab === 'route-engine'}
-          className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
-            activeTab === 'route-engine'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-          onClick={() => onTabChange('route-engine')}
-        >
-          Route Engine
-        </button>
-        <button
-          role="tab"
-          aria-selected={activeTab === 'settings'}
-          className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
-            activeTab === 'settings'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-          onClick={() => onTabChange('settings')}
-        >
-          Settings
-        </button>
-      </div>
+      <TabBar
+        items={items}
+        value={activeTab}
+        onChange={onTabChange}
+        variant="underline"
+        ariaLabel="Execution View tabs"
+      />
 
       {activeTab === 'monitor'
         ? monitorView
