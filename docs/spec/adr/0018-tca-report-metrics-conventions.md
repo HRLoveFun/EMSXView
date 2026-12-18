@@ -144,7 +144,7 @@ HTML 导出已完整披露加权覆盖与统计范围，而网页 Report 页看�
    `TcaReportSummaryFilters` 增 `scope`（及 `as_of_date` / `preset`），`TcaReportExtraKpis` 增
    `zero_fill_routes` / `zero_fill_notional_usd` / `unfilled_notional_unpriced_routes`，
    `MetricCoverageReport` 增 `scope`，`TcaReportSummary` 增 `weight_coverage`。
-2. **展示唯一实现**：前端展示函数集中在 `lib/report-format.ts`
+2. **展示唯一实现**：报告专用展示函数集中在 `lib/report-format.ts`（通用数值/日期原语已下沉 `frontend/src/shared/lib/format-utils.ts` / `date-utils.ts`）
    （`formatWeightCoverage` / `appendNote` / `formatScopeLabel` / `formatScopeWarning` /
    `formatUnfilledSub` / `formatZeroFillSub`），**文案与 HTML 渲染器逐字对齐**（含「样本/权重覆盖不足，
    结论仅供参考」与白名单外市场告警），避免两端各自措辞再次分叉。

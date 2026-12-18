@@ -34,7 +34,7 @@ export function ExecutionViewTabs({
     if (count <= 0) return null;
     const label =
       kind === 'monitor'
-        ? `${count} order${count === 1 ? '' : 's'} triggered alert conditions`
+        ? `${count} order${count === 1 ? '' : 's'} flagged on Monitor (critical / lazy / alert conditions)`
         : kind === 'speed'
           ? `${count} route${count === 1 ? '' : 's'} flagged by execution speed`
           : `${count} order${count === 1 ? '' : 's'} have trade exceptions`;

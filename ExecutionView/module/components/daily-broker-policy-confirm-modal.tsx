@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { getTokenRole } from '@shared/services/token-service';
+import { localToday } from '@shared/lib/date-utils';
 
 import { routesApi } from '@execution/services/routes-api';
 
@@ -23,13 +24,6 @@ type MappingData = {
 const SESSION_SKIP_KEY = 'broker-policy-confirm:skipped';
 const CONFIRM_HOUR = 8;
 
-function todayIso(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${now.getFullYear()}-${month}-${day}`;
-}
-
 function needsConfirmation(updatedAt: string | null): boolean {
   if (sessionStorage.getItem(SESSION_SKIP_KEY)) {
     return false; // 本会话已选择「稍后处理」
@@ -38,7 +32,7 @@ function needsConfirmation(updatedAt: string | null): boolean {
     return false;
   }
   const confirmedDate = updatedAt ? new Date(updatedAt).toISOString().slice(0, 10) : null;
-  return confirmedDate !== todayIso();
+  return confirmedDate !== localToday();
 }
 
 export const DailyBrokerPolicyConfirmModal = () => {
@@ -86,7 +80,7 @@ export const DailyBrokerPolicyConfirmModal = () => {
   };
 
   const skip = () => {
-    sessionStorage.setItem(SESSION_SKIP_KEY, todayIso());
+    sessionStorage.setItem(SESSION_SKIP_KEY, localToday());
     setVisible(false);
   };
 

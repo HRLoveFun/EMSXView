@@ -1,4 +1,5 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { AsyncStatePanel } from '@/components/async-state-panel';
 import type { TcaOrderAggregate } from '../types';
 import type { TcaOrderReport } from '../services/api';
 import { fmtBps, fmtCurrency, fmtDurationSec, formatTradeDate } from '../lib/report-format';
@@ -17,11 +18,7 @@ interface OrderAggregateTableProps {
  */
 export function OrderAggregateTable({ report, error, isLoading }: OrderAggregateTableProps) {
   if (isLoading) {
-    return (
-      <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-        Loading order aggregate view…
-      </div>
-    );
+    return <AsyncStatePanel message="Loading order aggregate view…" />;
   }
 
   if (error) {
@@ -34,11 +31,7 @@ export function OrderAggregateTable({ report, error, isLoading }: OrderAggregate
   }
 
   if (!report || !report.orders.length) {
-    return (
-      <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-        No orders matched the current filters.
-      </div>
-    );
+    return <AsyncStatePanel state="empty" message="No orders matched the current filters." />;
   }
 
   const orders: TcaOrderAggregate[] = report.orders;

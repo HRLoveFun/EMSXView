@@ -1,4 +1,5 @@
 import { fmtInt, fmtNum } from '@shared/lib/format-utils';
+import { AsyncStatePanel } from '@/components/async-state-panel';
 import {
   fmtBps, fmtCurrency, fmtDurationSec, fmtNotional, fmtPercent, formatTradeDate,
 } from '../lib/report-format';
@@ -44,11 +45,7 @@ export function TcaOrderTable({ config, report, selectedRouteKey, onPageChange, 
   const currentPage = Math.floor(report.offset / report.limit) + 1;
 
   if (!report.orders.length) {
-    return (
-      <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-        No routes matched the current filters.
-      </div>
-    );
+    return <AsyncStatePanel state="empty" message="No routes matched the current filters." />;
   }
 
   return (

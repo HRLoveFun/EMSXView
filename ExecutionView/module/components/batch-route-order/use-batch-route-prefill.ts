@@ -10,16 +10,10 @@ import { useCallback, useRef, useState } from 'react';
 import type { Order } from '@execution/types';
 import type { ShadowDecisionRecord } from '@execution/types';
 import { apiService } from '@execution/services/execution-api';
+import { toCompactDateString } from '@shared/lib/date-utils';
 import { derivePrefill, type BrokerScoreHint } from './prefill';
 
 // ── DL-24 → DL-25: broker score hints (components only, no composite) ───────
-
-function toDateKey(value: Date): string {
-  const year = value.getFullYear();
-  const month = String(value.getMonth() + 1).padStart(2, '0');
-  const day = String(value.getDate()).padStart(2, '0');
-  return `${year}${month}${day}`;
-}
 
 async function loadBrokerScoreHints(): Promise<{
   hints: Record<string, BrokerScoreHint>;
@@ -29,8 +23,8 @@ async function loadBrokerScoreHints(): Promise<{
     const end = new Date();
     const start = new Date(end.getTime() - 90 * 24 * 60 * 60 * 1000);
     const res = await apiService.getBrokerScores({
-      startDate: toDateKey(start),
-      endDate: toDateKey(end),
+      startDate: toCompactDateString(start),
+      endDate: toCompactDateString(end),
     });
     if (!res.success || !res.data) {
       return { hints: {}, note: 'Broker score snapshot request failed.' };

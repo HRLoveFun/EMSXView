@@ -1,16 +1,15 @@
+import { fmtDuration, fmtNumber } from '@shared/lib/format-utils';
+import { StatTile } from '@/components/stat-tile';
 import { formatShares } from '../../lib/report-format';
 import { computeTrajectory } from '../../lib/trajectory';
 import type { TraderOrderDetail } from '../../types';
 
 function spanText(seconds: number | null): string {
-  if (seconds == null) return 'N/A（单笔成交）';
-  if (seconds >= 3600) return `${(seconds / 3600).toFixed(1)}h`;
-  if (seconds >= 60) return `${(seconds / 60).toFixed(1)}m`;
-  return `${seconds.toFixed(0)}s`;
+  return fmtDuration(seconds, { style: 'short', fallback: 'N/A（单笔成交）' });
 }
 
 function ratioText(value: number | null): string {
-  return value == null || !Number.isFinite(value) ? 'N/A' : value.toFixed(2);
+  return fmtNumber(value, { digits: 2, grouped: false, fallback: 'N/A' });
 }
 
 /**
@@ -48,10 +47,7 @@ export function CompletionTrajectory({ detail }: { detail: TraderOrderDetail }) 
       <h3 className="text-sm font-medium">完成轨迹（速度与加速度）</h3>
       <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
         {items.map((item) => (
-          <div key={item.label} className="rounded border p-2" title={item.title}>
-            <div className="text-[11px] text-muted-foreground">{item.label}</div>
-            <div className="font-medium">{item.value}</div>
-          </div>
+          <StatTile key={item.label} label={item.label} value={item.value} title={item.title} />
         ))}
       </div>
       <p className="text-[11px] text-muted-foreground">

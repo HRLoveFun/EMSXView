@@ -10,6 +10,7 @@ import {
   YAxis,
 } from 'recharts';
 import { CHART_TOOLTIP_STYLE, chartNumericValue } from '@shared/lib/format-utils';
+import { formatChartTime } from '@shared/lib/date-utils';
 import type { TcaRouteSummary } from '../types';
 
 interface PriceDynamicsChartProps {
@@ -48,11 +49,6 @@ function buildChartData(routes: TcaRouteSummary[]): ChartPoint[] {
   });
 }
 
-function formatTimestamp(ts: string): string {
-  const parts = ts.split(' ');
-  return parts[1]?.slice(0, 5) ?? ts;
-}
-
 export function PriceDynamicsChart({ orderId, routes }: PriceDynamicsChartProps) {
   if (!routes.length || !routes[0].time_series.length) {
     return (
@@ -81,7 +77,7 @@ export function PriceDynamicsChart({ orderId, routes }: PriceDynamicsChartProps)
       <ResponsiveContainer width="100%" height={280}>
         <ComposedChart data={data} margin={{ top: 4, right: 40, bottom: 4, left: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.4} />
-          <XAxis dataKey="ts" tickFormatter={formatTimestamp} tick={{ fontSize: 10 }} minTickGap={40} />
+          <XAxis dataKey="ts" tickFormatter={formatChartTime} tick={{ fontSize: 10 }} minTickGap={40} />
           <YAxis
             yAxisId="price"
             domain={[Math.floor((min - pad) * 100) / 100, Math.ceil((max + pad) * 100) / 100]}
@@ -104,7 +100,7 @@ export function PriceDynamicsChart({ orderId, routes }: PriceDynamicsChartProps)
               if (name === 'Tracking Error') return [`${numericValue.toFixed(1)} bps`, String(name)];
               return [numericValue.toFixed(4), String(name)];
             }}
-            labelFormatter={formatTimestamp}
+            labelFormatter={formatChartTime}
           />
           <Legend wrapperStyle={{ fontSize: 11 }} />
           <Line yAxisId="price" type="monotone" dataKey="close" name="BDIB Close" stroke="#94a3b8" strokeWidth={1.5} dot={false} connectNulls />

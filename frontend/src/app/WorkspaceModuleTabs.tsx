@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import type { ModuleId } from '@shared/lib/module-registry';
 import { moduleRegistry } from '@shared/lib/module-registry';
 import { useHandoffContracts } from '@shared/hooks/use-handoff-contracts';
+import { TabBar } from '@/components/tab-bar';
 
 interface ModuleTabView {
   moduleId: ModuleId;
@@ -76,46 +77,35 @@ export function WorkspaceModuleTabs({
     m?.prefetch?.();
   }, []);
 
+  const tabItems = modules.map((m) => {
+    // P1-B4: Use declarative showHandoffBadge flag instead of hardcoded module ID.
+    const hasPending = m.showHandoffBadge && (candidateCount > 0 || recCount > 0);
+    return {
+      value: m.id,
+      label: m.label,
+      badge: hasPending ? (
+        <HandoffBadge
+          candidateCount={candidateCount}
+          recCount={recCount}
+          hasScaffoldRecs={hasScaffoldRecs}
+        />
+      ) : undefined,
+      title: hasPending
+        ? `Pending: ${candidateCount} candidate symbol${candidateCount === 1 ? '' : 's'} from Market View, ${recCount} recommendation${recCount === 1 ? '' : 's'} from Cost View`
+        : undefined,
+    };
+  });
+
   return (
     <div className="space-y-4">
-      <div role="tablist" aria-label="Workspace module switcher" className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-1.5">
-        {modules.map(m => {
-          const isActive = activeModule === m.id;
-          // P1-B4: Use declarative showHandoffBadge flag instead of hardcoded
-          // module ID check (previously: m.id === 'execution').
-          const hasPending = m.showHandoffBadge && (candidateCount > 0 || recCount > 0);
-
-          return (
-            <button
-              key={m.id}
-              role="tab"
-              aria-selected={isActive}
-              className={`${m.showHandoffBadge ? 'relative' : ''} rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-                isActive
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-              onClick={() => onModuleChange(m.id)}
-              onMouseEnter={() => handlePrefetch(m.id)}
-              onFocus={() => handlePrefetch(m.id)}
-              title={
-                hasPending
-                  ? `Pending: ${candidateCount} candidate symbol${candidateCount === 1 ? '' : 's'} from Market View, ${recCount} recommendation${recCount === 1 ? '' : 's'} from Cost View`
-                  : undefined
-              }
-            >
-              {m.label}
-              {hasPending && (
-                <HandoffBadge
-                  candidateCount={candidateCount}
-                  recCount={recCount}
-                  hasScaffoldRecs={hasScaffoldRecs}
-                />
-              )}
-            </button>
-          );
-        })}
-      </div>
+      <TabBar
+        items={tabItems}
+        value={activeModule}
+        onChange={onModuleChange}
+        variant="pill"
+        ariaLabel="Workspace module switcher"
+        onHover={handlePrefetch}
+      />
 
       {modules.map(m => (
         activeModule === m.id && (

@@ -107,7 +107,7 @@ export function MonitorConditionsSection({ monitorConditions, onMonitorCondition
                 <Checkbox checked={lazyCfg.enabled} onCheckedChange={(v) => handleConditionsChange({ ...monitorConditions, lazy: { ...lazyCfg, enabled: Boolean(v) } })} />
                 <div className="flex-1">
                   <div className="text-sm font-medium">Lazy Order</div>
-                  <div className="text-[11px] text-muted-foreground">Status not in {'{'}WORKING, QUEUED, COMPLETED, FILLED, SUSPENDED{'}'} or idle share &gt; 0</div>
+                  <div className="text-[11px] text-muted-foreground">Status not in {'{'}WORKING, QUEUED, FILLED{'}'} or idle share &gt; 0</div>
                 </div>
                 <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-100 text-sky-700">Lazy</span>
               </div>

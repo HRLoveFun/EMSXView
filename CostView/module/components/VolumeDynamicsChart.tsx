@@ -9,6 +9,7 @@ import {
   YAxis,
 } from 'recharts';
 import { CHART_TOOLTIP_STYLE, chartNumericValue } from '@shared/lib/format-utils';
+import { formatChartTime } from '@shared/lib/date-utils';
 import type { TcaRouteSummary } from '../types';
 
 interface VolumeDynamicsChartProps {
@@ -54,11 +55,6 @@ function buildChartData(routes: TcaRouteSummary[]): ChartPoint[] {
   });
 }
 
-function formatTimestamp(ts: string): string {
-  const parts = ts.split(' ');
-  return parts[1]?.slice(0, 5) ?? ts;
-}
-
 export function VolumeDynamicsChart({ orderId, routes }: VolumeDynamicsChartProps) {
   if (!routes.length || !routes[0].time_series.length) {
     return (
@@ -79,7 +75,7 @@ export function VolumeDynamicsChart({ orderId, routes }: VolumeDynamicsChartProp
       <ResponsiveContainer width="100%" height={240}>
         <ComposedChart data={data} margin={{ top: 4, right: 40, bottom: 4, left: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.4} />
-          <XAxis dataKey="ts" tickFormatter={formatTimestamp} tick={{ fontSize: 10 }} minTickGap={40} />
+          <XAxis dataKey="ts" tickFormatter={formatChartTime} tick={{ fontSize: 10 }} minTickGap={40} />
           <YAxis yAxisId="market" domain={[0, 100]} tickFormatter={(value: number) => `${value.toFixed(0)}%`} tick={{ fontSize: 10 }} width={45} />
           <YAxis yAxisId="fill" orientation="right" domain={[0, 100]} tickFormatter={(value: number) => `${value.toFixed(0)}%`} tick={{ fontSize: 10 }} width={45} />
           <Tooltip
@@ -89,7 +85,7 @@ export function VolumeDynamicsChart({ orderId, routes }: VolumeDynamicsChartProp
               if (!Number.isFinite(numericValue)) return ['—', String(name)];
               return [`${numericValue.toFixed(1)}%`, String(name)];
             }}
-            labelFormatter={formatTimestamp}
+            labelFormatter={formatChartTime}
           />
           <Legend wrapperStyle={{ fontSize: 11 }} />
           <Line yAxisId="market" type="monotone" dataKey="cumMarketVolPct" name="Market Vol %" stroke="#94a3b8" strokeWidth={1.5} dot={false} connectNulls />

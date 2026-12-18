@@ -88,6 +88,7 @@ export function ExecutionBoard({
     displayedRoutesLength: displayedRoutes.length,
     selectedOrders,
     onSelectionChange,
+    focusOrderRequest,
   });
 
   const { cheatsheetOpen, setCheatsheetOpen } = useTradeHotkeys(

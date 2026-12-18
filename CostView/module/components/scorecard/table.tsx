@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { StatTile } from '@/components/stat-tile';
+import { AsyncStatePanel } from '@/components/async-state-panel';
 import { useHandoffContracts } from '@shared/hooks/use-handoff-contracts';
 import {
   evaluateCohortSeverity,
@@ -18,16 +19,7 @@ import type {
 } from '../../types';
 
 export function SummaryStat({ label, value, warn = false }: { label: string; value: string; warn?: boolean }) {
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">{label}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className={`text-2xl font-semibold ${warn ? 'text-amber-600' : ''}`}>{value}</div>
-      </CardContent>
-    </Card>
-  );
+  return <StatTile size="md" label={label} value={value} warn={warn} />;
 }
 
 export function ScorecardTable({
@@ -40,11 +32,7 @@ export function ScorecardTable({
   cohort: ScorecardCohort;
 }) {
   if (!report.cohorts.length) {
-    return (
-      <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-        No cohorts to display for the current filter set.
-      </div>
-    );
+    return <AsyncStatePanel state="empty" message="No cohorts to display for the current filter set." />;
   }
   return (
     <div className="overflow-hidden rounded-xl border bg-card">

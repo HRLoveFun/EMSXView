@@ -1,21 +1,12 @@
 import { formatInt, formatNum, formatPct, formatShares } from '../../lib/report-format';
 import { sweepHint } from '../../lib/fill-quality';
+import { StatTile } from '@/components/stat-tile';
 import type { TraderFillStats } from '../../types';
 
 interface FillStatsPanelProps {
   stats: TraderFillStats;
   /** 订单成交笔数（扫单线索的样本门槛用） */
   fillCount: number | null;
-}
-
-/** 指标单元格：值与口径说明分离，null 一律 N/A（禁止按 0 解读） */
-function Metric({ label, value, note }: { label: string; value: string; note?: string }) {
-  return (
-    <div className="rounded border p-2" title={note}>
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className="font-medium">{value}</div>
-    </div>
-  );
 }
 
 const na = (text: string) => (text === '—' ? 'N/A' : text);
@@ -39,21 +30,21 @@ export function FillStatsPanel({ stats, fillCount }: FillStatsPanelProps) {
         )}
       </header>
       <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
-        <Metric label="中位单笔（股）" value={na(formatShares(stats.median))} />
-        <Metric label="P90 单笔（股）" value={na(formatShares(stats.p90))} />
-        <Metric
+        <StatTile label="中位单笔（股）" value={na(formatShares(stats.median))} />
+        <StatTile label="P90 单笔（股）" value={na(formatShares(stats.p90))} />
+        <StatTile
           label="单笔 CV" value={na(formatNum(stats.cv))}
           note="标准差 / 均值；单笔成交不计算"
         />
-        <Metric
+        <StatTile
           label="最大单笔 / 委托" value={na(formatPct(stats.max_fill_ratio))}
           note="max(FillShares) / RouteShares"
         />
-        <Metric
+        <StatTile
           label="Top3 占比" value={na(formatPct(stats.top3_share))}
           note="前 3 大成交股数 / 总成交股数；<3 笔为 N/A"
         />
-        <Metric
+        <StatTile
           label="成交频率" value={na(formatNum(stats.fills_per_min))}
           note="笔 / 分钟（首笔→末笔跨度）"
         />

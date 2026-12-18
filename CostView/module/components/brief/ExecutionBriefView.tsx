@@ -15,6 +15,7 @@ import { createDefaultCostViewConfig, thresholdsToPayload } from '../../lib/thre
 import { loadBriefAutoRefreshMs, saveBriefAutoRefreshMs } from '../../lib/storage';
 import { PERIOD_OPTIONS } from '../../lib/filter-capabilities';
 import { formatTradeDate } from '../../lib/report-format';
+import { formatLocalTime } from '@shared/lib/date-utils';
 import { toBriefQuery } from '../../lib/unified-filters';
 import type {
   BriefPeriodPreset,
@@ -79,11 +80,7 @@ const PROBE_LABELS: Record<ProbeStatus, string> = {
 };
 
 /** 时间戳或 ISO 字符串 → 本地 ``HH:mm:ss``；非法值显示占位。 */
-function formatClock(value: number | string | null): string {
-  if (value === null || value === '') return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString();
-}
+const formatClock = formatLocalTime;
 
 /** 把 resolution.requested 还原为可读的「请求范围」。 */
 function describeRequested(resolution: BriefResolution): string {

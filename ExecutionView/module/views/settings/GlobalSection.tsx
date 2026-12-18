@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Settings, Monitor, Bell, RefreshCw } from 'lucide-react';
+import { usePersistedState } from '@shared/hooks/use-persisted-state';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
@@ -11,23 +12,24 @@ import {
   type ReconcileIntervalSec,
 } from '@execution/lib';
 
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+
 export function GlobalSection() {
-  const [monitorAlertsEnabled, setMonitorAlertsEnabled] = useState(() => {
-    return localStorage.getItem('emsx_monitor_alerts_enabled') !== 'false';
-  });
-  const [desktopNotificationsEnabled, setDesktopNotificationsEnabled] = useState(() => {
-    return localStorage.getItem('emsx_desktop_notifications') === 'true';
-  });
+  const [monitorAlertsEnabled, setMonitorAlertsEnabled] = usePersistedState<boolean>(
+    'emsx_monitor_alerts_enabled',
+    true,
+    { validate: isBoolean },
+  );
+  const [desktopNotificationsEnabled, setDesktopNotificationsEnabled] = usePersistedState<boolean>(
+    'emsx_desktop_notifications',
+    false,
+    { validate: isBoolean },
+  );
   const [reconcileIntervalSec, setReconcileIntervalSecState] = useState<ReconcileIntervalSec>(() =>
     getReconcileIntervalSec(),
   );
 
   useEffect(() => {
-    localStorage.setItem('emsx_monitor_alerts_enabled', String(monitorAlertsEnabled));
-  }, [monitorAlertsEnabled]);
-
-  useEffect(() => {
-    localStorage.setItem('emsx_desktop_notifications', String(desktopNotificationsEnabled));
     if (desktopNotificationsEnabled && 'Notification' in window) {
       Notification.requestPermission();
     }

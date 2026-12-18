@@ -80,10 +80,13 @@ export function OrderTable({
   // 跳转定位：渲染期展开目标订单所在分组（沿用 use-board-navigation 的派生调整模式）
   const [lastFocusNonce, setLastFocusNonce] = useState<number | null>(null);
   if (focusOrderRequest && focusOrderRequest.nonce !== lastFocusNonce) {
-    setLastFocusNonce(focusOrderRequest.nonce);
     const targetGroup = groupedOrders.find(g => g.orders.some(o => o.id === focusOrderRequest.orderId));
-    if (targetGroup && groupBy !== 'none' && !expandedGroups.has(targetGroup.key)) {
-      setExpandedGroups(prev => new Set(prev).add(targetGroup.key));
+    // 目标订单/分组尚未到达（加载中 / 筛选刷新）时不消费 nonce，等数据到位后继续展开定位
+    if (targetGroup) {
+      setLastFocusNonce(focusOrderRequest.nonce);
+      if (groupBy !== 'none' && !expandedGroups.has(targetGroup.key)) {
+        setExpandedGroups(prev => new Set(prev).add(targetGroup.key));
+      }
     }
   }
 
