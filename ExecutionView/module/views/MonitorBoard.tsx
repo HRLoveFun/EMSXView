@@ -316,7 +316,7 @@ export function MonitorBoard({
       <TooltipProvider delayDuration={200}>
       <div className="max-h-[calc(100vh-380px)] overflow-auto overscroll-contain">
         <table className="w-full min-w-max text-xs">
-          <thead className="sticky top-0 bg-card z-10 border-b border-border">
+          <thead className="sticky top-0 bg-card z-30 border-b border-border">
             <tr>
               <th className="w-1 p-0" aria-label="Health" />
               <th
