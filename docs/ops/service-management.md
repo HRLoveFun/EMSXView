@@ -260,9 +260,11 @@ curl <API_BASE_URL>/api/health
 
 | 任务 | 频率 | 作用 |
 |------|------|------|
-| `EMSXGateway-Watchdog` | 每 5 分钟 | 运行 `<pipeline-repo>\scripts\ops\gateway_watchdog.ps1`，健康检查 + 掉线/降级自动拉起 |
-| `EMSXGateway-DailyRestart` | 每日 06:50 | 运行 `<pipeline-repo>\scripts\ops\gateway_restart.ps1`，盘前重启网关避免长连接退化 |
-| `EMSXView-Platform-Alert` | 每 2 分钟 | 运行 `<pipeline-repo>\scripts\ops\platform_alert.ps1`，网关不可达/平台断开/缓存冻结告警 |
+| `EMSXGateway-Watchdog` | 每 5 分钟 | 经 `scripts\ops\run-hidden.vbs` 隐藏运行 `<pipeline-repo>\scripts\ops\gateway_watchdog.ps1`，健康检查 + 掉线/降级自动拉起（不弹出命令行窗口） |
+| `EMSXGateway-DailyRestart` | 每日 06:50 | 经 `run-hidden.vbs` 隐藏运行 `<pipeline-repo>\scripts\ops\gateway_restart.ps1`，盘前重启网关避免长连接退化 |
+| `EMSXView-Platform-Alert` | 每 2 分钟 | 经 `run-hidden.vbs` 隐藏运行 `<pipeline-repo>\scripts\ops\platform_alert.ps1`，网关不可达/平台断开/缓存冻结告警 |
+
+> 计划任务统一使用 `wscript.exe //B //Nologo scripts\ops\run-hidden.vbs ...` 启动：`run-hidden.vbs` 以隐藏窗口（window style 0）运行 PowerShell 并透传退出码，巡检过程不会闪现命令行窗口，也不会抢占焦点。若未来要彻底取消定时进程，可改为常驻后台服务（需管理员权限安装 Windows 服务/NSSM）。
 
 手动恢复与验证：
 
