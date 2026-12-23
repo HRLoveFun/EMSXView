@@ -235,6 +235,43 @@ export function isMonitorVisibleOrder(order: Order): boolean {
 
 // ─── Matchers ────────────────────────────────────────────────────────────────
 
+// ── Missing monitor inputs ──────────────────────────────────────────────────
+
+const pctConditionEnabledForSide = (
+  conditions: MonitorConditions,
+  side: Order['side'],
+): boolean => (
+  side === 'BUY'
+    ? Boolean(conditions.pctChangeBuy?.enabled || conditions.pctChangeBuyDown?.enabled)
+    : Boolean(conditions.pctChangeSell?.enabled || conditions.pctChangeSellUp?.enabled)
+);
+
+/**
+ * 检查订单是否缺少当前启用条件所需的字段。
+ * 缺失字段会导致条件静默判为 false，必须显式提示而不是当作“未命中”。
+ * %Change 条件按买卖方向生效，只要求对应方向启用的字段。
+ */
+export function getMissingMonitorFields(order: Order, conditions: MonitorConditions): string[] {
+  const missing: string[] = [];
+  const needsDollar = Boolean(conditions.dollarValueHigh?.enabled || conditions.dollarValueLow?.enabled);
+  if (needsDollar && order.dollarValueUsd == null) {
+    missing.push('$Value');
+    if (order.currency && order.currency.toUpperCase() !== 'USD' && order.fxRate == null) {
+      missing.push('FX Rate');
+    }
+  }
+  if (pctConditionEnabledForSide(conditions, order.side) && order.pctChange == null) {
+    missing.push('%Change');
+  }
+  if (conditions.qtyAdvRatio?.enabled && (order.adv5d == null || order.adv5d <= 0)) {
+    missing.push('ADV 5D');
+  }
+  if (conditions.oddLot?.enabled && order.isOddLot == null) {
+    missing.push('Odd Lot');
+  }
+  return missing;
+}
+
 /** Check if an order matches any enabled condition. */
 export function matchesAnyCondition(order: Order, conditions: MonitorConditions): boolean {
   return CONDITION_DEFS.some(def => {
@@ -254,6 +291,7 @@ interface MonitorFlag {
   label: string;
   color: string;
   bgColor: string;
+  title?: string;
 }
 
 export function getOrderFlags(order: Order, conditions: MonitorConditions): MonitorFlag[] {
@@ -284,6 +322,14 @@ export function getOrderFlags(order: Order, conditions: MonitorConditions): Moni
       }
       flags.push({ label, color: def.color, bgColor: def.bgColor });
     }
+  }
+  for (const field of getMissingMonitorFields(order, conditions)) {
+    flags.push({
+      label: `Missing ${field}`,
+      color: 'text-amber-800',
+      bgColor: 'bg-amber-100',
+      title: `Missing market data required by monitor conditions: ${field}`,
+    });
   }
   return flags;
 }

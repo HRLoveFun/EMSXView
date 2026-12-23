@@ -70,6 +70,7 @@ class BloombergEMSXService:
         self._conn = BloombergConnectionManager()
         self._sub = EMSXSubscriptionEngine(self._conn, repo_provider)
         self._enrich = MarketDataEnrichmentService(self._conn, self._sub, settings)
+        self._sub.set_order_enricher(self._enrich_order_for_broadcast)
         self._handler = EMSXRequestHandler(self._conn, self._sub)
 
         # Backward-compatible async lock (kept for connect())
@@ -371,27 +372,65 @@ class BloombergEMSXService:
             logger.warning(f"Daily ADV5D lookup failed: {exc}")
             return None
 
+    def _effective_price_change_for(self, ticker: str) -> Optional[float]:
+        """单标的实时涨跌幅（%）：CHG_PCT_1D 优先，缺失时用 LAST ÷ 前收回落。"""
+        value = self._enrich.price_changes.get(ticker)
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            number = math.nan
+        if math.isfinite(number):
+            return round(number, 2)
+        quote = self._enrich.intraday_quotes.get(ticker) or {}
+        try:
+            last = float(quote.get("LAST_PRICE"))
+            prev = float(quote.get("PREV_CLOSE_VALUE_REALTIME"))
+        except (TypeError, ValueError):
+            return None
+        if math.isfinite(last) and math.isfinite(prev) and last > 0 and prev > 0:
+            return round((last / prev - 1) * 100, 2)
+        return None
+
     def _effective_price_changes(self) -> Dict[str, float]:
         """实时涨跌幅（%）：CHG_PCT_1D 优先，缺失时用 LAST ÷ 前收回落。"""
         merged: Dict[str, float] = {}
-        for ticker, value in dict(self._enrich.price_changes).items():
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
-                continue
-            if math.isfinite(number):
-                merged[ticker] = round(number, 2)
-        for ticker, quote in dict(self._enrich.intraday_quotes).items():
+        for ticker in dict(self._enrich.price_changes):
+            value = self._effective_price_change_for(ticker)
+            if value is not None:
+                merged[ticker] = value
+        for ticker in dict(self._enrich.intraday_quotes):
             if ticker in merged:
                 continue
-            try:
-                last = float(quote.get("LAST_PRICE"))
-                prev = float(quote.get("PREV_CLOSE_VALUE_REALTIME"))
-            except (TypeError, ValueError):
-                continue
-            if math.isfinite(last) and math.isfinite(prev) and last > 0 and prev > 0:
-                merged[ticker] = round((last / prev - 1) * 100, 2)
+            value = self._effective_price_change_for(ticker)
+            if value is not None:
+                merged[ticker] = value
         return merged
+
+    def _enrich_order_for_broadcast(self, order: Order) -> Order:
+        """给 WS 广播订单补齐当前行情字段，避免覆盖前端已有的增强值。
+
+        仅按当前订单 symbol 读取单条缓存，保持 O(1)，不复制整份行情缓存。
+        """
+        symbol = order.symbol
+        adv5d_value = self._enrich.adv5d.get(symbol)
+        if adv5d_value is None:
+            with self._daily_adv5d_lock:
+                adv5d_value = self._daily_adv5d.get(symbol)
+        pct = self._effective_price_change_for(symbol)
+        vwap = self._enrich.mkt_vwap.get(symbol)
+        enriched = enrich_orders(
+            [order],
+            price_changes={symbol: pct} if pct is not None else {},
+            adv5d={symbol: adv5d_value} if adv5d_value is not None else {},
+            mkt_vwap={symbol: vwap} if vwap is not None else {},
+            fx_rates=self._enrich.fx_rates,
+            ticker_currencies=self._enrich.ticker_currencies,
+            round_lot_sizes=self._enrich.round_lot_sizes,
+            order_last_prices={},
+            odd_lot_markets=set(getattr(settings, "ODD_LOT_MARKETS", [])),
+            derive_exchange=derive_exchange,
+        )
+        return enriched[0]
 
     async def get_orders(self, filters: Optional[OrderFilters] = None) -> List[Order]:
         """Return enriched orders from the live subscription cache."""

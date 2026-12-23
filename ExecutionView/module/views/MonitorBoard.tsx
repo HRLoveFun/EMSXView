@@ -17,7 +17,6 @@ import {
   HEALTH_PALETTE,
   HEALTH_RANK,
   getOrderHealth,
-  type HealthLevel,
 } from '@execution/lib/health-palette';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -112,7 +111,6 @@ export function MonitorBoard({
     visibleOrderCount,
     incompleteOrders,
     incompleteFieldCounts,
-    missingFieldsByOrderId,
     lazyCtx,
     condGroups,
     toggleKey,
@@ -130,11 +128,7 @@ export function MonitorBoard({
   // ── Order row renderer ────────────────────────────────────────────────────
   const renderOrderRow = (order: Order, keyPrefix: string) => {
     const flags = getOrderFlags(order, conditions);
-    const missingFields = missingFieldsByOrderId.get(order.id) ?? [];
-    const baseHealth = getOrderHealth({ order, conditions, ctx: lazyCtx });
-    const health: HealthLevel = missingFields.length > 0 && HEALTH_RANK[baseHealth] < HEALTH_RANK.warning
-      ? 'warning'
-      : baseHealth;
+    const health = getOrderHealth({ order, conditions, ctx: lazyCtx });
     const palette = HEALTH_PALETTE[health];
     const rowTint = HEALTH_RANK[health] >= HEALTH_RANK.warning ? palette.rowClass : '';
     return (
@@ -226,17 +220,12 @@ export function MonitorBoard({
           <td className="px-2 py-1.5">
             <div className="flex flex-wrap gap-1">
               {flags.map((f, i) => (
-                <span key={i} className={`inline-block px-1.5 py-0 rounded text-[10px] leading-4 font-medium ${f.bgColor} ${f.color}`}>
-                  {f.label}
-                </span>
-              ))}
-              {missingFields.map((field) => (
                 <span
-                  key={`missing-${field}`}
-                  className="inline-block px-1.5 py-0 rounded text-[10px] leading-4 font-medium bg-amber-100 text-amber-800"
-                  title={`Missing market data required by monitor conditions: ${field}`}
+                  key={i}
+                  className={`inline-block px-1.5 py-0 rounded text-[10px] leading-4 font-medium ${f.bgColor} ${f.color}`}
+                  title={f.title}
                 >
-                  Missing {field}
+                  {f.label}
                 </span>
               ))}
             </div>
@@ -400,11 +389,9 @@ export function MonitorBoard({
             {!isLoading && condGroups.length === 0 && (
               <tr>
                 <td colSpan={TOTAL_COLS} className="py-8 text-center text-muted-foreground">
-                  {incompleteOrders.length > 0
-                    ? `No orders matched enabled conditions — ${incompleteOrders.length} active order(s) could not be evaluated because market data is incomplete (see warning above).`
-                    : visibleOrderCount === 0
-                      ? 'No active orders available for monitoring'
-                      : 'No orders match monitor conditions'}
+                  {visibleOrderCount === 0
+                    ? 'No active orders available for monitoring'
+                    : 'No orders match monitor conditions'}
                 </td>
               </tr>
             )}

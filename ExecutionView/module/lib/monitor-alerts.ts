@@ -5,7 +5,14 @@ import {
   isLazyOrder,
   type LazyContext,
 } from './health-palette';
-import { isMonitorVisibleOrder, matchesAnyCondition, type MonitorConditions } from './monitor-conditions';
+import {
+  getMissingMonitorFields,
+  isMonitorVisibleOrder,
+  matchesAnyCondition,
+  type MonitorConditions,
+} from './monitor-conditions';
+
+export { getMissingMonitorFields };
 
 export interface MonitorIncompleteOrder {
   order: Order;
@@ -25,39 +32,6 @@ export interface MonitorAlertPartitions {
   lazyCtx: LazyContext;
   /** 唯一告警/问题订单数：Critical ∪ 启用时的 Lazy ∪ 条件命中 ∪ 数据不完整 */
   alertCount: number;
-}
-
-const pctConditionEnabled = (conditions: MonitorConditions): boolean =>
-  Boolean(
-    conditions.pctChangeBuy?.enabled
-    || conditions.pctChangeSell?.enabled
-    || conditions.pctChangeSellUp?.enabled
-    || conditions.pctChangeBuyDown?.enabled,
-  );
-
-/**
- * 检查订单是否缺少当前启用条件所需的字段。
- * 缺失字段会导致条件静默判为 false，必须显式提示而不是当作“未命中”。
- */
-export function getMissingMonitorFields(order: Order, conditions: MonitorConditions): string[] {
-  const missing: string[] = [];
-  const needsDollar = Boolean(conditions.dollarValueHigh?.enabled || conditions.dollarValueLow?.enabled);
-  if (needsDollar && order.dollarValueUsd == null) {
-    missing.push('$Value');
-    if (order.currency && order.currency.toUpperCase() !== 'USD' && order.fxRate == null) {
-      missing.push('FX Rate');
-    }
-  }
-  if (pctConditionEnabled(conditions) && order.pctChange == null) {
-    missing.push('%Change');
-  }
-  if (conditions.qtyAdvRatio?.enabled && (order.adv5d == null || order.adv5d <= 0)) {
-    missing.push('ADV 5D');
-  }
-  if (conditions.oddLot?.enabled && order.isOddLot == null) {
-    missing.push('Odd Lot');
-  }
-  return missing;
 }
 
 /**

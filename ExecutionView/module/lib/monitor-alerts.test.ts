@@ -15,25 +15,116 @@ const DISABLED_CONDITIONS: MonitorConditions = {
   lazy: { enabled: false, value: true },
 };
 
-const makeOrder = (overrides: Partial<Order>): Order => ({
+const makeOrder = (overrides: Partial<Order> = {}): Order => ({
   id: 'O1',
+  symbol: 'AAPL US Equity',
+  side: 'BUY',
   status: 'WORKING',
+  orderType: 'LIMIT',
   quantity: 1000,
   filledQuantity: 0,
   remainingQuantity: 1000,
-  dollarValueUsd: null,
+  price: 150,
+  timeInForce: 'DAY',
+  account: 'ACC1',
+  portfolio: 'PORT1',
+  trader: 'TRADER1',
+  exchange: 'US',
+  currency: 'USD',
+  createdAt: '2026-12-23T09:30:00',
+  updatedAt: '2026-12-23T09:30:00',
+  customNote1: '',
+  customNote2: '',
+  customNote3: '',
+  customNote4: '',
+  customNote5: '',
+  traderNotes: '',
+  execInstruction: '',
+  avgPrice: 149.5,
+  percentRemain: 100,
+  percentFilled: 0,
   pctChange: null,
+  strategyType: '',
+  strategyPartRate: null,
+  strategyStyle: '',
+  strategyStartTime: '',
+  strategyEndTime: '',
+  broker: '',
   adv5d: null,
+  dollarValueUsd: null,
+  fxRate: 1,
+  arrivalPrice: null,
+  lastPrice: null,
+  dayAvgPrice: null,
+  mktVwap: null,
   isOddLot: false,
   ...overrides,
-} as Order);
+});
 
-const makeRoute = (overrides: Partial<Route>): Route => ({
+const makeRoute = (overrides: Partial<Route> = {}): Route => ({
+  id: 'O1.1',
+  routeId: 1,
   sequence: 1,
   status: 'WORKING',
-  working: 0,
+  broker: 'GS',
+  amount: 1000,
+  filled: 0,
+  working: 1000,
+  remainBalance: 1000,
+  avgPrice: null,
+  limitPrice: null,
+  stopPrice: null,
+  lastPrice: null,
+  lastShares: null,
+  dayAvgPrice: null,
+  dayFill: 0,
+  orderType: 'LIMIT',
+  tif: 'DAY',
+  handInstruction: '',
+  execInstruction: '',
+  notes: '',
+  strategyType: '',
+  strategyStyle: '',
+  strategyPartRate1: null,
+  strategyPartRate2: null,
+  strategyStartTime: '',
+  strategyEndTime: '',
+  exchangeDestination: '',
+  executeBroker: '',
+  isManualRoute: 0,
+  routeRefId: '',
+  currencyPair: '',
+  urgencyLevel: '',
+  routeCreateDate: '',
+  routeCreateTime: '',
+  lastFillDate: '',
+  lastFillTime: '',
+  timeStamp: '',
+  routeLastUpdateTime: '',
+  fillId: 0,
+  percentRemain: null,
+  reasonCode: '',
+  reasonDesc: '',
+  brokerStatus: '',
+  settleAmount: null,
+  settleDate: '',
+  commRate: null,
+  brokerComm: null,
+  userCommRate: null,
+  userFees: null,
+  miscFees: null,
+  userNetMoney: null,
+  principal: null,
+  routePrice: null,
+  ticker: 'AAPL US Equity',
+  side: 'BUY',
+  portfolio: 'PORT1',
+  trader: 'TRADER1',
+  traderUuid: 0,
+  currency: 'USD',
+  exchange: 'US',
   ...overrides,
-} as Route);
+});
 
 describe('partitionMonitorOrders', () => {
   it('隐藏 COMPLETED/SUSPENDED 并去重统计 Critical/Lazy/条件命中', () => {
@@ -80,6 +171,7 @@ describe('partitionMonitorOrders', () => {
       symbol: 'LYC AU Equity',
       status: 'WORKING',
       currency: 'AUD',
+      exchange: 'AU',
       fxRate: null,
       dollarValueUsd: null,
       pctChange: null,
@@ -118,5 +210,82 @@ describe('partitionMonitorOrders', () => {
     });
     expect(getMissingMonitorFields(order, conditions)).toEqual([]);
     expect(partitionMonitorOrders([order], [], conditions).incompleteOrders).toEqual([]);
+  });
+
+  it('%Change 缺失只检查当前订单方向已启用的条件', () => {
+    const buyOnly: MonitorConditions = {
+      ...DISABLED_CONDITIONS,
+      pctChangeBuy: { enabled: true, threshold: 4.5 },
+    };
+    expect(getMissingMonitorFields(makeOrder({ side: 'SELL', pctChange: null }), buyOnly)).toEqual([]);
+    expect(getMissingMonitorFields(makeOrder({ side: 'BUY', pctChange: null }), buyOnly)).toEqual(['%Change']);
+
+    const sellOnly: MonitorConditions = {
+      ...DISABLED_CONDITIONS,
+      pctChangeSellUp: { enabled: true, threshold: 4.5 },
+    };
+    expect(getMissingMonitorFields(makeOrder({ side: 'BUY', pctChange: null }), sellOnly)).toEqual([]);
+    expect(getMissingMonitorFields(makeOrder({ side: 'SELL', pctChange: null }), sellOnly)).toEqual(['%Change']);
+  });
+
+  it('未启用任何条件时不报缺失字段', () => {
+    const order = makeOrder({
+      currency: 'AUD',
+      fxRate: null,
+      dollarValueUsd: null,
+      pctChange: null,
+      adv5d: 0,
+      isOddLot: null,
+    });
+    expect(getMissingMonitorFields(order, DISABLED_CONDITIONS)).toEqual([]);
+  });
+
+  it('区分非 USD FX 缺失与 USD 订单', () => {
+    const conditions: MonitorConditions = {
+      ...DISABLED_CONDITIONS,
+      dollarValueLow: { enabled: true, threshold: 10_000 },
+    };
+    expect(getMissingMonitorFields(
+      makeOrder({ currency: 'USD', fxRate: null, dollarValueUsd: null }),
+      conditions,
+    )).toEqual(['$Value']);
+    expect(getMissingMonitorFields(
+      makeOrder({ currency: 'AUD', fxRate: null, dollarValueUsd: null }),
+      conditions,
+    )).toEqual(['$Value', 'FX Rate']);
+  });
+
+  it('ADV 5D 非正数或 Odd Lot 未知时视为缺失', () => {
+    const conditions: MonitorConditions = {
+      ...DISABLED_CONDITIONS,
+      qtyAdvRatio: { enabled: true, threshold: 5 },
+      oddLot: { enabled: true, value: true },
+    };
+    expect(getMissingMonitorFields(makeOrder({ adv5d: 0, isOddLot: null }), conditions)).toEqual(['ADV 5D', 'Odd Lot']);
+    expect(getMissingMonitorFields(makeOrder({ adv5d: -1, isOddLot: null }), conditions)).toEqual(['ADV 5D', 'Odd Lot']);
+    expect(getMissingMonitorFields(makeOrder({ adv5d: 1_000_000, isOddLot: false }), conditions)).toEqual([]);
+  });
+
+  it('终态订单不进入 incomplete，重复命中只计一次告警', () => {
+    const conditions: MonitorConditions = {
+      ...DISABLED_CONDITIONS,
+      dollarValueLow: { enabled: true, threshold: 10_000 },
+      qtyAdvRatio: { enabled: true, threshold: 5 },
+    };
+    const orders = [
+      makeOrder({ id: '1', status: 'REJECTED', dollarValueUsd: null, adv5d: null }),
+      makeOrder({ id: '2', status: 'COMPLETED', dollarValueUsd: null, adv5d: null }),
+      makeOrder({ id: '3', status: 'SUSPENDED', dollarValueUsd: null, adv5d: null }),
+    ];
+
+    const result = partitionMonitorOrders(orders, [], conditions);
+
+    expect(result.incompleteOrders.map((item) => item.order.id)).toEqual(['1']);
+    expect(result.incompleteFieldCounts).toEqual([
+      { field: '$Value', count: 1 },
+      { field: 'ADV 5D', count: 1 },
+    ]);
+    // 同一订单同时是 Critical 与 Data Incomplete，只计一次
+    expect(result.alertCount).toBe(1);
   });
 });
