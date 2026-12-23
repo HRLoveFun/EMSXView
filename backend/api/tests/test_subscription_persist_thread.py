@@ -212,7 +212,24 @@ async def test_finalize_order_enriches_before_persist_and_broadcast(monkeypatch)
     assert engine._orders["3003"].fxRate == 1.25
 
 
-def test_broadcast_enricher_fills_market_fields_from_single_symbol_caches(monkeypatch):
+@pytest.mark.asyncio
+async def test_finalize_order_skips_missing_cached_order(monkeypatch):
+    broadcast_order = AsyncMock()
+    monkeypatch.setattr(subs_mod.realtime_gw, "broadcast_order", broadcast_order)
+    engine = _engine()
+    engine.set_main_loop(asyncio.get_running_loop())
+    enricher_calls = []
+    engine.set_order_enricher(lambda order: enricher_calls.append(order.id) or order)
+
+    engine._finalize_order("404")
+
+    await asyncio.sleep(0.05)
+    assert enricher_calls == []
+    engine._repo_provider.persist_order.assert_not_awaited()
+    broadcast_order.assert_not_awaited()
+
+
+def _broadcast_service(monkeypatch, *, routes=None, permfail=None):
     import services.bloomberg.adapter as adapter_mod
 
     monkeypatch.setattr(
@@ -223,6 +240,7 @@ def test_broadcast_enricher_fills_market_fields_from_single_symbol_caches(monkey
     svc = object.__new__(adapter_mod.BloombergEMSXService)
     svc._daily_adv5d = {"AAPL US Equity": 500000.0}
     svc._daily_adv5d_lock = threading.Lock()
+    svc._sub = SimpleNamespace(data_lock=threading.RLock(), routes=routes or {})
     svc._enrich = SimpleNamespace(
         adv5d={},
         price_changes={"AAPL US Equity": 1.23},
@@ -231,7 +249,14 @@ def test_broadcast_enricher_fills_market_fields_from_single_symbol_caches(monkey
         fx_rates={"USD": 1.0},
         ticker_currencies={"AAPL US Equity": "USD"},
         round_lot_sizes={"AAPL US Equity": 100},
+        permfail_last_prices=permfail or {},
     )
+    return svc
+
+
+def test_broadcast_enricher_fills_market_fields_from_single_symbol_caches(monkeypatch):
+    routes = {"1001.1": SimpleNamespace(sequence=1001, lastPrice=149.0)}
+    svc = _broadcast_service(monkeypatch, routes=routes)
     order = _real_order(
         fxRate=None,
         isOddLot=None,
@@ -247,7 +272,29 @@ def test_broadcast_enricher_fills_market_fields_from_single_symbol_caches(monkey
     assert enriched.pctChange == 1.23
     assert enriched.adv5d == 500000.0
     assert enriched.mktVwap == 151.5
+    assert enriched.lastPrice == 149.0
     assert enriched.fxRate == 1.0
     assert enriched.isOddLot is False
     assert enriched.roundLotSize == 100
     assert enriched.dollarValueUsd == 151500.0
+
+
+def test_broadcast_enricher_matches_get_orders_route_and_permfail_last_price(monkeypatch):
+    routes = {
+        "1001.1": SimpleNamespace(sequence=1001, lastPrice=149.0),
+        "1001.2": SimpleNamespace(sequence=1001, lastPrice=None),
+        "1002.1": SimpleNamespace(sequence=1002, lastPrice=999.0),
+    }
+    svc = _broadcast_service(
+        monkeypatch,
+        routes=routes,
+        permfail={"AAPL US Equity": 148.5},
+    )
+    svc._enrich.mkt_vwap = {}
+    svc._enrich.price_changes = {}
+
+    enriched = svc._enrich_order_for_broadcast(_real_order(price=100.0, quantity=1000))
+
+    # dollarValueUsd 与 get_orders 一样先按 route lastPrice 计算，随后注入 permfail lastPrice
+    assert enriched.dollarValueUsd == 149000.0
+    assert enriched.lastPrice == 148.5

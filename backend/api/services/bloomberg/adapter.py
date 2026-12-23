@@ -406,10 +406,23 @@ class BloombergEMSXService:
                 merged[ticker] = value
         return merged
 
+    def _order_last_price_from_routes(self, order_id: str) -> Optional[float]:
+        """从订阅路由缓存中取该订单最新的正 lastPrice（与 get_orders 口径一致）。"""
+        prefix = f"{order_id}."
+        last_price: Optional[float] = None
+        with self._sub.data_lock:
+            for route_key, route in self._sub.routes.items():
+                if not route_key.startswith(prefix):
+                    continue
+                if route.lastPrice and route.lastPrice > 0:
+                    last_price = route.lastPrice
+        return last_price
+
     def _enrich_order_for_broadcast(self, order: Order) -> Order:
         """给 WS 广播订单补齐当前行情字段，避免覆盖前端已有的增强值。
 
-        仅按当前订单 symbol 读取单条缓存，保持 O(1)，不复制整份行情缓存。
+        仅按当前订单 symbol 读取单条缓存，保持 O(1)，不复制整份行情缓存；
+        route lastPrice 与 permfail 价格口径与 get_orders 保持一致。
         """
         symbol = order.symbol
         adv5d_value = self._enrich.adv5d.get(symbol)
@@ -418,6 +431,7 @@ class BloombergEMSXService:
                 adv5d_value = self._daily_adv5d.get(symbol)
         pct = self._effective_price_change_for(symbol)
         vwap = self._enrich.mkt_vwap.get(symbol)
+        last_price = self._order_last_price_from_routes(order.id)
         enriched = enrich_orders(
             [order],
             price_changes={symbol: pct} if pct is not None else {},
@@ -426,11 +440,15 @@ class BloombergEMSXService:
             fx_rates=self._enrich.fx_rates,
             ticker_currencies=self._enrich.ticker_currencies,
             round_lot_sizes=self._enrich.round_lot_sizes,
-            order_last_prices={},
+            order_last_prices={order.id: last_price} if last_price is not None else {},
             odd_lot_markets=set(getattr(settings, "ODD_LOT_MARKETS", [])),
             derive_exchange=derive_exchange,
         )
-        return enriched[0]
+        result = enriched[0]
+        permfail_px = self._enrich.permfail_last_prices.get(symbol)
+        if permfail_px is not None and permfail_px > 0:
+            result = result.model_copy(update={"lastPrice": permfail_px})
+        return result
 
     async def get_orders(self, filters: Optional[OrderFilters] = None) -> List[Order]:
         """Return enriched orders from the live subscription cache."""

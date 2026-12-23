@@ -492,25 +492,27 @@ class EMSXSubscriptionEngine:
         self._enrich_routes_with_new_order(order)
 
     def _finalize_order(self, seq_key: str) -> None:
+        # 在 data_lock 内完成读取→增强→写回，避免 get_orders/reset 并发覆盖或把已删除订单写回缓存。
+        # data_lock 为 RLock，enricher 读取同一引擎的 routes 缓存可重入。
         with self._data_lock:
             final_order = self._orders.get(seq_key)
-        if final_order is not None and self._order_enricher is not None:
-            try:
-                enriched = self._order_enricher(final_order)
-                if enriched is not None:
-                    final_order = enriched
-                    with self._data_lock:
+            if final_order is None:
+                return
+            if self._order_enricher is not None:
+                try:
+                    enriched = self._order_enricher(final_order)
+                    if enriched is not None:
+                        final_order = enriched
                         self._orders[seq_key] = enriched
-            except Exception:
-                logger.warning(
-                    "Order enrichment failed for seq=%s, broadcasting raw order",
-                    seq_key, exc_info=True,
-                )
-        if final_order and self._repo_provider and self._repo_provider.is_active:
+                except Exception:
+                    logger.warning(
+                        "Order enrichment failed for seq=%s, broadcasting raw order",
+                        seq_key, exc_info=True,
+                    )
+        if self._repo_provider and self._repo_provider.is_active:
             self._schedule_persist_order(final_order)
         # 214：影子运行器按订单版本去重，这里无需按 event_status 过滤
-        if final_order:
-            self._notify_order_callbacks(final_order)
+        self._notify_order_callbacks(final_order)
 
     def _process_route_message(self, msg):
         try:

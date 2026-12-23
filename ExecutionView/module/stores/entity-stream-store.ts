@@ -16,6 +16,8 @@ export interface EntityStreamStore<T> {
   resetCursors(): void;
   /** Seed only entities not already present (keeps streaming state). */
   seed(items: T[]): void;
+  /** Fill null/undefined fields on existing entities from REST reconcile snapshot. */
+  fillMissing(items: T[]): boolean;
   /** Number of tracked entities. */
   readonly size: number;
 }
@@ -70,6 +72,30 @@ export function createEntityStreamStore<T extends { id: string }>(
       for (const item of items) {
         if (!map.has(keyOf(item))) map.set(keyOf(item), item);
       }
+    },
+
+    fillMissing(items: T[]): boolean {
+      // 周期 reconcile 只补齐流数据中的空字段，避免较旧的 REST 快照覆盖较新的 delta
+      let changed = false;
+      for (const item of items) {
+        const key = keyOf(item);
+        const existing = map.get(key);
+        if (!existing) continue;
+        const existingRecord = existing as unknown as Record<string, unknown>;
+        const itemRecord = item as unknown as Record<string, unknown>;
+        const patch: Record<string, unknown> = {};
+        for (const [field, value] of Object.entries(itemRecord)) {
+          const current = existingRecord[field];
+          if ((current === null || current === undefined) && value !== null && value !== undefined) {
+            patch[field] = value;
+          }
+        }
+        if (Object.keys(patch).length > 0) {
+          map.set(key, { ...existing, ...patch } as T);
+          changed = true;
+        }
+      }
+      return changed;
     },
 
     get size() {

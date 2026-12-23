@@ -341,6 +341,30 @@ describe('OrderStreamStore', () => {
     expect(store.size).toBe(0);
   });
 
+  it('fills missing fields from reconcile snapshot without overwriting newer deltas', () => {
+    const store = createOrderStreamStore();
+    store.reset([{
+      id: '1', symbol: 'AAPL', status: 'WORKING', fxRate: null, pctChange: null,
+    }] as unknown as Order[]);
+    store.apply({
+      type: 'update', entity: 'order', key: '1', cursor: 2,
+      version: null, ts: Date.now(), data: { id: '1', status: 'PARTIAL', pctChange: null },
+    } as DeltaEvent);
+
+    const changed = store.fillMissing([{
+      id: '1', symbol: 'OLD', status: 'WORKING', fxRate: 1.0, pctChange: 2.5,
+    }] as unknown as Order[]);
+
+    expect(changed).toBe(true);
+    expect(store.snapshot()[0]).toMatchObject({
+      symbol: 'AAPL', status: 'PARTIAL', fxRate: 1.0, pctChange: 2.5,
+    });
+    expect(store.fillMissing([{
+      id: '1', symbol: 'OLD', status: 'WORKING', fxRate: 9.9, pctChange: 9.9,
+    }] as unknown as Order[])).toBe(false);
+    expect(store.fillMissing([{ id: 'missing', fxRate: 1.0 }] as unknown as Order[])).toBe(false);
+  });
+
   it('reset replaces all orders', () => {
     const store = createOrderStreamStore();
     store.apply({
