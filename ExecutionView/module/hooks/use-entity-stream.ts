@@ -77,6 +77,11 @@ export function useEntityStream<T extends { id: string }>({
       storeRef.current.reset(initialItems);
       resetPendingRef.current = false;
       setItems(storeRef.current.snapshot());
+      return;
+    }
+    // 周期 reconcile：仅补齐流数据缺失/为空的字段，避免较旧的 REST 快照覆盖较新的 delta
+    if (storeRef.current.fillMissing(initialItems)) {
+      setItems(storeRef.current.snapshot());
     }
   }, [initialItems, enabled, resetToken]);
 

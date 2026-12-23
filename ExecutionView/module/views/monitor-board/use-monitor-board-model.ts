@@ -68,6 +68,7 @@ const previewOrder = useMemo<Order | null>(
 const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
   () => new Set([
     'c:__critical__',
+    'c:__incomplete__',
     'c:__lazy__',
     ...CONDITION_DEFS.map(d => `c:${d.id}`),
   ]),
@@ -75,9 +76,13 @@ const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
 
 // ── Unified partitions：隐藏 COMPLETED/SUSPENDED，并统一告警计数口径 ──────
 const {
+  visibleOrders,
   criticalOrders,
   lazyOrders,
   conditionOrders,
+  incompleteOrders,
+  missingFieldsByOrderId,
+  incompleteFieldCounts,
   lazyCtx,
   alertCount,
 } = useMemo(
@@ -86,10 +91,15 @@ const {
 );
 
 const totalAlerts = alertCount;
+const visibleOrderCount = visibleOrders.length;
 
 const sortedCriticalOrders = useMemo(
   () => sortOrders(criticalOrders, sortConfig, conditions),
   [criticalOrders, sortConfig, conditions],
+);
+const sortedIncompleteOrders = useMemo(
+  () => sortOrders(incompleteOrders.map((item) => item.order), sortConfig, conditions),
+  [incompleteOrders, sortConfig, conditions],
 );
 const sortedLazyOrders = useMemo(
   () => sortOrders(lazyOrders, sortConfig, conditions),
@@ -133,6 +143,16 @@ const condGroups = useMemo<CondGroup[]>(() => {
       bgColor: 'bg-red-100',
       count: sortedCriticalOrders.length,
       subgroups: makeSubgroups(sortedCriticalOrders),
+    });
+  }
+  if (sortedIncompleteOrders.length > 0) {
+    result.push({
+      conditionId: '__incomplete__' as ConditionId,
+      label: `\u26a0 Data Incomplete (missing monitor inputs)`,
+      color: 'text-amber-700',
+      bgColor: 'bg-amber-100',
+      count: sortedIncompleteOrders.length,
+      subgroups: makeSubgroups(sortedIncompleteOrders),
     });
   }
   if (sortedLazyOrders.length > 0 && conditions.lazy?.enabled) {
@@ -184,7 +204,7 @@ const condGroups = useMemo<CondGroup[]>(() => {
     });
   }
   return result;
-}, [conditions, sortedFlagged, groupBy, sortedCriticalOrders, sortedLazyOrders]);
+}, [conditions, sortedFlagged, groupBy, sortedCriticalOrders, sortedIncompleteOrders, sortedLazyOrders]);
 
 // ── Expand / collapse ─────────────────────────────────────────────────────
 const toggleKey = useCallback((key: string) => {
@@ -222,6 +242,10 @@ const toggleSort = useCallback((field: SortField) => {
     previewOrder,
     expandedKeys,
     totalAlerts,
+    visibleOrderCount,
+    incompleteOrders,
+    incompleteFieldCounts,
+    missingFieldsByOrderId,
     lazyCtx,
     criticalOrders,
     lazyOrders,

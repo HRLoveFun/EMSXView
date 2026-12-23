@@ -2,7 +2,7 @@
 
 > L2 | 权威：服务启停、健康检查、日志、故障排查、环境变量清单 | 不权威：启动命令速查（见 `README.md` §9）、编码与文件放置约定（见 `.codebuddy/rules/coding-style.md`）
 
-> Last updated: 2026-10-29 | 与 [`README.md` §9 Installation & Running](../../README.md#9-installation--running) 对齐
+> Last updated: 2026-12-23 | 与 [`README.md` §9 Installation & Running](../../README.md#9-installation--running) 对齐
 >
 > **占位符约定**（详见 [`docs/index.md` §5](../index.md#5-占位符与可配置参数约定)）：`<repo-root>` = 仓库根（由 `.emsxview-root` marker 定位）；`<host>` 默认 `localhost`；`<API_PORT>`=3000（`/api/health` 等端点基址记作 `<API_BASE_URL>`）、`<FRONTEND_PORT>`=5173（dev）/ 80（prod）。
 
@@ -251,6 +251,27 @@ curl <API_BASE_URL>/api/health
   `DB_CIRCUIT_COOLDOWN_SECONDS` 自动尝试恢复。
 - DB 探测受 `HEALTH_DB_TIMEOUT_SECONDS` 约束：连接池被写突发占满时快速返回
   `disconnected`，不会拖垮健康端点（外部告警探针预算 5s）。
+
+### Gateway 通道运维（`EMSXVIEW_GATEWAY_MODE=on`）
+
+`on` 模式后端行情/参考数据完全依赖 `emsx-gateway`（默认 `http://127.0.0.1:8101`），按 ADR 设计网关故障时**不自动回落直连**。网关中断时，尚未取到的 `fxRate` / `dollarValueUsd` / `pctChange` 等行情增强字段会保持为空或缺失（`adv5d` 优先来自日度库查询，网关中断不必然为空；MonitorBoard 仅在条件所需字段为空/无效时显示 Data Incomplete 告警；若断链前缓存已冻结，界面可能继续显示陈旧值，应结合健康检查判断）。
+
+以下为特定 Windows 部署环境（本机，2026-12-23）注册的计划任务，非仓库自带能力：
+
+| 任务 | 频率 | 作用 |
+|------|------|------|
+| `EMSXGateway-Watchdog` | 每 5 分钟 | 运行 `<pipeline-repo>\scripts\ops\gateway_watchdog.ps1`，健康检查 + 掉线/降级自动拉起 |
+| `EMSXGateway-DailyRestart` | 每日 06:50 | 运行 `<pipeline-repo>\scripts\ops\gateway_restart.ps1`，盘前重启网关避免长连接退化 |
+| `EMSXView-Platform-Alert` | 每 2 分钟 | 运行 `<pipeline-repo>\scripts\ops\platform_alert.ps1`，网关不可达/平台断开/缓存冻结告警 |
+
+手动恢复与验证：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File <pipeline-repo>\scripts\ops\gateway_restart.ps1
+Invoke-RestMethod http://127.0.0.1:8101/api/gw/v1/health   # 期望 mktdata_session=up, connected=true, refdata_session=up
+```
+
+网关恢复后后端 WS 行情自动重连（≤30s）、refdata 熔断 60s 后自动重试并回填订单字段。
 
 ### Frontend Health
 ```bash

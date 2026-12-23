@@ -70,6 +70,7 @@ class BloombergEMSXService:
         self._conn = BloombergConnectionManager()
         self._sub = EMSXSubscriptionEngine(self._conn, repo_provider)
         self._enrich = MarketDataEnrichmentService(self._conn, self._sub, settings)
+        self._sub.set_order_enricher(self._enrich_order_for_broadcast)
         self._handler = EMSXRequestHandler(self._conn, self._sub)
 
         # Backward-compatible async lock (kept for connect())
@@ -371,27 +372,83 @@ class BloombergEMSXService:
             logger.warning(f"Daily ADV5D lookup failed: {exc}")
             return None
 
+    def _effective_price_change_for(self, ticker: str) -> Optional[float]:
+        """单标的实时涨跌幅（%）：CHG_PCT_1D 优先，缺失时用 LAST ÷ 前收回落。"""
+        value = self._enrich.price_changes.get(ticker)
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            number = math.nan
+        if math.isfinite(number):
+            return round(number, 2)
+        quote = self._enrich.intraday_quotes.get(ticker) or {}
+        try:
+            last = float(quote.get("LAST_PRICE"))
+            prev = float(quote.get("PREV_CLOSE_VALUE_REALTIME"))
+        except (TypeError, ValueError):
+            return None
+        if math.isfinite(last) and math.isfinite(prev) and last > 0 and prev > 0:
+            return round((last / prev - 1) * 100, 2)
+        return None
+
     def _effective_price_changes(self) -> Dict[str, float]:
         """实时涨跌幅（%）：CHG_PCT_1D 优先，缺失时用 LAST ÷ 前收回落。"""
         merged: Dict[str, float] = {}
-        for ticker, value in dict(self._enrich.price_changes).items():
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
-                continue
-            if math.isfinite(number):
-                merged[ticker] = round(number, 2)
-        for ticker, quote in dict(self._enrich.intraday_quotes).items():
+        for ticker in dict(self._enrich.price_changes):
+            value = self._effective_price_change_for(ticker)
+            if value is not None:
+                merged[ticker] = value
+        for ticker in dict(self._enrich.intraday_quotes):
             if ticker in merged:
                 continue
-            try:
-                last = float(quote.get("LAST_PRICE"))
-                prev = float(quote.get("PREV_CLOSE_VALUE_REALTIME"))
-            except (TypeError, ValueError):
-                continue
-            if math.isfinite(last) and math.isfinite(prev) and last > 0 and prev > 0:
-                merged[ticker] = round((last / prev - 1) * 100, 2)
+            value = self._effective_price_change_for(ticker)
+            if value is not None:
+                merged[ticker] = value
         return merged
+
+    def _order_last_price_from_routes(self, order_id: str) -> Optional[float]:
+        """从订阅路由缓存中取该订单最新的正 lastPrice（与 get_orders 口径一致）。"""
+        prefix = f"{order_id}."
+        last_price: Optional[float] = None
+        with self._sub.data_lock:
+            for route_key, route in self._sub.routes.items():
+                if not route_key.startswith(prefix):
+                    continue
+                if route.lastPrice and route.lastPrice > 0:
+                    last_price = route.lastPrice
+        return last_price
+
+    def _enrich_order_for_broadcast(self, order: Order) -> Order:
+        """给 WS 广播订单补齐当前行情字段，避免覆盖前端已有的增强值。
+
+        仅按当前订单 symbol 读取单条缓存，保持 O(1)，不复制整份行情缓存；
+        route lastPrice 与 permfail 价格口径与 get_orders 保持一致。
+        """
+        symbol = order.symbol
+        adv5d_value = self._enrich.adv5d.get(symbol)
+        if adv5d_value is None:
+            with self._daily_adv5d_lock:
+                adv5d_value = self._daily_adv5d.get(symbol)
+        pct = self._effective_price_change_for(symbol)
+        vwap = self._enrich.mkt_vwap.get(symbol)
+        last_price = self._order_last_price_from_routes(order.id)
+        enriched = enrich_orders(
+            [order],
+            price_changes={symbol: pct} if pct is not None else {},
+            adv5d={symbol: adv5d_value} if adv5d_value is not None else {},
+            mkt_vwap={symbol: vwap} if vwap is not None else {},
+            fx_rates=self._enrich.fx_rates,
+            ticker_currencies=self._enrich.ticker_currencies,
+            round_lot_sizes=self._enrich.round_lot_sizes,
+            order_last_prices={order.id: last_price} if last_price is not None else {},
+            odd_lot_markets=set(getattr(settings, "ODD_LOT_MARKETS", [])),
+            derive_exchange=derive_exchange,
+        )
+        result = enriched[0]
+        permfail_px = self._enrich.permfail_last_prices.get(symbol)
+        if permfail_px is not None and permfail_px > 0:
+            result = result.model_copy(update={"lastPrice": permfail_px})
+        return result
 
     async def get_orders(self, filters: Optional[OrderFilters] = None) -> List[Order]:
         """Return enriched orders from the live subscription cache."""
@@ -429,8 +486,9 @@ class BloombergEMSXService:
                 self._conn.connected = False
 
         with self._sub.data_lock:
-            orders = list(self._sub.orders.values())
-        orders = [o for o in orders if o.symbol]
+            snapshot_orders = list(self._sub.orders.values())
+        orders = [o for o in snapshot_orders if o.symbol]
+        snapshot_by_id = {o.id: o for o in orders}
         logger.info("Returning %d orders from subscription cache", len(orders))
 
         # Build order -> lastPrice map from route data
@@ -459,12 +517,15 @@ class BloombergEMSXService:
             derive_exchange=derive_exchange,
         )
 
-        # Save enriched data back to cache + inject permfail last-prices
+        # Save enriched data back to cache + inject permfail last-prices.
+        # 仅当缓存对象仍是本次快照对象时回写，避免 await 期间 WS 更新被旧快照覆盖。
         with self._sub.data_lock:
             for order in enriched:
                 permfail_px = self._enrich.permfail_last_prices.get(order.symbol)
                 if permfail_px is not None and permfail_px > 0:
                     order.lastPrice = permfail_px
+                if self._sub.orders.get(order.id) is not snapshot_by_id.get(order.id):
+                    continue
                 self._sub.orders[order.id] = order
         orders = enriched
 

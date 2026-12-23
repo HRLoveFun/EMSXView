@@ -26,9 +26,9 @@ function createOrder(overrides?: Partial<Order>): Order {
     remainingQuantity: 1000,
     price: null,
     avgPrice: null,
-    dollarValueUsd: null,
-    pctChange: null,
-    adv5d: null,
+    dollarValueUsd: 500000,
+    pctChange: 0,
+    adv5d: 1000000,
     isOddLot: false,
     createdAt: '2024-01-01T10:00:00Z',
     updatedAt: '2024-01-01T10:00:00Z',
@@ -91,6 +91,12 @@ describe('getOrderHealth', () => {
     const order = createOrder({ status: 'NEW' });
     const health = getOrderHealth({ order, conditions: DEFAULT_CONDITIONS });
     expect(health).toBe('info');
+  });
+
+  it('returns warning when required monitor fields are missing', () => {
+    const order = createOrder({ dollarValueUsd: 500000, pctChange: null, adv5d: null });
+    const health = getOrderHealth({ order, conditions: DEFAULT_CONDITIONS });
+    expect(health).toBe('warning');
   });
 });
 

@@ -268,7 +268,12 @@ describe('getOrderFlags', () => {
   };
 
   it('returns flags for all matched conditions', () => {
-    const order = createOrder({ dollarValueUsd: 50000, isOddLot: true });
+    const order = createOrder({
+      dollarValueUsd: 50000,
+      pctChange: 0,
+      adv5d: 1000000,
+      isOddLot: true,
+    });
     const flags = getOrderFlags(order, allEnabled);
     expect(flags.length).toBeGreaterThanOrEqual(2);
     expect(flags.some(f => f.label.includes('$Value'))).toBe(true);
@@ -277,20 +282,36 @@ describe('getOrderFlags', () => {
 
   it('returns %Chg flag labels for the new sell-up and buy-down conditions', () => {
     const sellUp = getOrderFlags(
-      createOrder({ side: 'SELL', pctChange: 5.25 }),
+      createOrder({ side: 'SELL', pctChange: 5.25, adv5d: 1000000, dollarValueUsd: 500000 }),
       { ...allEnabled, dollarValueLow: { enabled: false, threshold: 100000 }, oddLot: { enabled: false, value: true } },
     );
     expect(sellUp.some(f => f.label === '%Chg 5.25%')).toBe(true);
 
     const buyDown = getOrderFlags(
-      createOrder({ side: 'BUY', pctChange: -5.25 }),
+      createOrder({ side: 'BUY', pctChange: -5.25, adv5d: 1000000, dollarValueUsd: 500000 }),
       { ...allEnabled, dollarValueLow: { enabled: false, threshold: 100000 }, oddLot: { enabled: false, value: true } },
     );
     expect(buyDown.some(f => f.label === '%Chg -5.25%')).toBe(true);
   });
 
+  it('includes missing-field flags so flag sorting and health stay consistent', () => {
+    const order = createOrder({ dollarValueUsd: 500000, pctChange: null, adv5d: null });
+    const flags = getOrderFlags(order, {
+      ...allEnabled,
+      dollarValueLow: { enabled: false, threshold: 100000 },
+      oddLot: { enabled: false, value: true },
+    });
+    expect(flags.map(f => f.label)).toEqual(['Missing %Change', 'Missing ADV 5D']);
+    expect(flags[0].title).toContain('%Change');
+  });
+
   it('returns empty array when no condition matches', () => {
-    const order = createOrder({ dollarValueUsd: 500000, isOddLot: false });
+    const order = createOrder({
+      dollarValueUsd: 500000,
+      pctChange: 0,
+      adv5d: 1000000,
+      isOddLot: false,
+    });
     const flags = getOrderFlags(order, {
       ...allEnabled,
       dollarValueLow: { enabled: false, threshold: 100000 },
