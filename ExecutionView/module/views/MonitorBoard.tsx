@@ -109,6 +109,10 @@ export function MonitorBoard({
     previewOrder,
     expandedKeys,
     totalAlerts,
+    visibleOrderCount,
+    incompleteOrders,
+    incompleteFieldCounts,
+    missingFieldsByOrderId,
     lazyCtx,
     condGroups,
     toggleKey,
@@ -126,7 +130,11 @@ export function MonitorBoard({
   // ── Order row renderer ────────────────────────────────────────────────────
   const renderOrderRow = (order: Order, keyPrefix: string) => {
     const flags = getOrderFlags(order, conditions);
-    const health: HealthLevel = getOrderHealth({ order, conditions, ctx: lazyCtx });
+    const missingFields = missingFieldsByOrderId.get(order.id) ?? [];
+    const baseHealth = getOrderHealth({ order, conditions, ctx: lazyCtx });
+    const health: HealthLevel = missingFields.length > 0 && HEALTH_RANK[baseHealth] < HEALTH_RANK.warning
+      ? 'warning'
+      : baseHealth;
     const palette = HEALTH_PALETTE[health];
     const rowTint = HEALTH_RANK[health] >= HEALTH_RANK.warning ? palette.rowClass : '';
     return (
@@ -222,6 +230,15 @@ export function MonitorBoard({
                   {f.label}
                 </span>
               ))}
+              {missingFields.map((field) => (
+                <span
+                  key={`missing-${field}`}
+                  className="inline-block px-1.5 py-0 rounded text-[10px] leading-4 font-medium bg-amber-100 text-amber-800"
+                  title={`Missing market data required by monitor conditions: ${field}`}
+                >
+                  Missing {field}
+                </span>
+              ))}
             </div>
           </td>
       </tr>
@@ -249,6 +266,27 @@ export function MonitorBoard({
           ) : null}
         </div>
       </div>
+
+      {/* ── Data-incomplete warning：条件输入缺失时必须显式提示 ── */}
+      {incompleteOrders.length > 0 && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-300"
+        >
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <div>
+            <div className="font-semibold">
+              Monitor data incomplete — {incompleteOrders.length} of {visibleOrderCount} active orders cannot be fully evaluated.
+            </div>
+            <div className="mt-0.5 text-[11px]">
+              Missing: {incompleteFieldCounts.map((item) => `${item.field} ×${item.count}`).join(', ')}.
+              {' '}Examples: {incompleteOrders.slice(0, 3).map((item) => item.order.symbol).join(', ')}
+              {incompleteOrders.length > 3 ? ` +${incompleteOrders.length - 3} more` : ''}.
+              {' '}Listed under “Data Incomplete” below — conditions may miss real alerts until data recovers.
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Active conditions summary (readonly) ── */}
       <div className="border-b border-border px-4 py-2 bg-secondary/20 flex items-center gap-2 flex-wrap">
@@ -360,7 +398,15 @@ export function MonitorBoard({
               <tr><td colSpan={TOTAL_COLS} className="py-8 text-center text-muted-foreground">Loading…</td></tr>
             )}
             {!isLoading && condGroups.length === 0 && (
-              <tr><td colSpan={TOTAL_COLS} className="py-8 text-center text-muted-foreground">No orders match monitor conditions</td></tr>
+              <tr>
+                <td colSpan={TOTAL_COLS} className="py-8 text-center text-muted-foreground">
+                  {incompleteOrders.length > 0
+                    ? `No orders matched enabled conditions — ${incompleteOrders.length} active order(s) could not be evaluated because market data is incomplete (see warning above).`
+                    : visibleOrderCount === 0
+                      ? 'No active orders available for monitoring'
+                      : 'No orders match monitor conditions'}
+                </td>
+              </tr>
             )}
 
             {condGroups.map(cg => {

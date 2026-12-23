@@ -2,7 +2,7 @@ export { getOrderHealth, getRouteHealth, computeIdleShare, computeIdleShareByOrd
 // 父单可路由额度口径（与后端 batch_route_service 对齐），lib / components 共用
 export { PENDING_ROUTE_STATUSES, remainingOf } from './route-capacity';
 export { loadConditions, saveConditions, matchesAnyCondition, getOrderFlags, isMonitorVisibleOrder, MONITOR_HIDDEN_STATUSES, DEFAULT_CONDITIONS, CONDITION_DEFS, type MonitorConditions, type ConditionConfig, type BoolConditionConfig, type ConditionId } from './monitor-conditions';
-export { partitionMonitorOrders, type MonitorAlertPartitions } from './monitor-alerts';
+export { partitionMonitorOrders, getMissingMonitorFields, type MonitorAlertPartitions, type MonitorIncompleteOrder } from './monitor-alerts';
 // P1-B4/C1: table-constants moved from @shared/lib/ (execution-only)
 export { ORDER_GROUP_BY_OPTIONS, ORDER_GROUP_BY_LABELS, ROUTE_GROUP_BY_OPTIONS, ROUTE_GROUP_BY_LABELS, STATUS_OPTIONS, ORDER_TYPE_OPTIONS, ROUTE_STATUS_OPTIONS, type OrderGroupByValue, type RouteGroupByValue } from './table-constants';
 // P1-C2: reconcile-settings moved from @shared/lib/ (execution-only)

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { partitionMonitorOrders } from './monitor-alerts';
+import { partitionMonitorOrders, getMissingMonitorFields } from './monitor-alerts';
 import { type MonitorConditions } from './monitor-conditions';
 import type { Order, Route } from '@execution/types';
 
@@ -65,5 +65,58 @@ describe('partitionMonitorOrders', () => {
     const orders = [makeOrder({ id: '1', status: 'REJECTED' }), makeOrder({ id: '2' })];
     const result = partitionMonitorOrders(orders, [], DISABLED_CONDITIONS);
     expect(result.alertCount).toBe(1);
+  });
+
+  it('识别行情字段缺失的订单（如 LYC AU）并计入告警/问题口径', () => {
+    const conditions: MonitorConditions = {
+      ...DISABLED_CONDITIONS,
+      dollarValueHigh: { enabled: true, threshold: 49_000_000 },
+      dollarValueLow: { enabled: true, threshold: 10_000 },
+      pctChangeBuy: { enabled: true, threshold: 4.5 },
+      pctChangeSell: { enabled: true, threshold: 4.5 },
+    };
+    const lyc = makeOrder({
+      id: '5091590',
+      symbol: 'LYC AU Equity',
+      status: 'WORKING',
+      currency: 'AUD',
+      fxRate: null,
+      dollarValueUsd: null,
+      pctChange: null,
+      adv5d: 7_645_121.4,
+      remainingQuantity: 14_522,
+    });
+
+    expect(getMissingMonitorFields(lyc, conditions)).toEqual(['$Value', 'FX Rate', '%Change']);
+
+    const result = partitionMonitorOrders([lyc], [], conditions);
+    expect(result.conditionOrders).toEqual([]);
+    expect(result.incompleteOrders.map((item) => item.order.id)).toEqual(['5091590']);
+    expect(result.missingFieldsByOrderId.get('5091590')).toEqual(['$Value', 'FX Rate', '%Change']);
+    expect(result.incompleteFieldCounts).toEqual([
+      { field: '$Value', count: 1 },
+      { field: 'FX Rate', count: 1 },
+      { field: '%Change', count: 1 },
+    ]);
+    expect(result.alertCount).toBe(1);
+  });
+
+  it('条件输入齐全时不标记为数据不完整', () => {
+    const conditions: MonitorConditions = {
+      ...DISABLED_CONDITIONS,
+      dollarValueLow: { enabled: true, threshold: 10_000 },
+      pctChangeBuy: { enabled: true, threshold: 4.5 },
+      qtyAdvRatio: { enabled: true, threshold: 5 },
+    };
+    const order = makeOrder({
+      currency: 'AUD',
+      fxRate: 0.65,
+      dollarValueUsd: 500_000,
+      pctChange: 0.5,
+      adv5d: 1_000_000,
+      isOddLot: false,
+    });
+    expect(getMissingMonitorFields(order, conditions)).toEqual([]);
+    expect(partitionMonitorOrders([order], [], conditions).incompleteOrders).toEqual([]);
   });
 });

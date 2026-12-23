@@ -252,6 +252,27 @@ curl <API_BASE_URL>/api/health
 - DB 探测受 `HEALTH_DB_TIMEOUT_SECONDS` 约束：连接池被写突发占满时快速返回
   `disconnected`，不会拖垮健康端点（外部告警探针预算 5s）。
 
+### Gateway 通道运维（`EMSXVIEW_GATEWAY_MODE=on`）
+
+`on` 模式后端行情/参考数据完全依赖 `emsx-gateway`（默认 `http://127.0.0.1:8101`），按 ADR 设计网关故障时**不自动回落直连**；网关不可用会导致 `fxRate` / `dollarValueUsd` / `pctChange` / `mktVwap` 为空（MonitorBoard 会显示 Data Incomplete 告警）。
+
+已注册的 Windows 计划任务（2026-12-23）：
+
+| 任务 | 频率 | 作用 |
+|------|------|------|
+| `EMSXGateway-Watchdog` | 每 5 分钟 | 运行 `EMSXDataPipeline\scripts\ops\gateway_watchdog.ps1`，健康检查 + 掉线/降级自动拉起 |
+| `EMSXGateway-DailyRestart` | 每日 06:50 | 运行 `EMSXDataPipeline\scripts\ops\gateway_restart.ps1`，盘前重启网关避免长连接退化 |
+| `EMSXView-Platform-Alert` | 每 2 分钟 | 运行 `EMSXDataPipeline\scripts\ops\platform_alert.ps1`，网关不可达/平台断开/缓存冻结告警 |
+
+手动恢复与验证：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\hrchen\Documents\EMSXDataPipeline\scripts\ops\gateway_restart.ps1
+Invoke-RestMethod http://127.0.0.1:8101/api/gw/v1/health   # 期望 mktdata_session=up, connected=true, refdata_session=up
+```
+
+网关恢复后后端 WS 行情自动重连（≤30s）、refdata 熔断 60s 后自动重试并回填订单字段。
+
 ### Frontend Health
 ```bash
 # Check frontend is serving
