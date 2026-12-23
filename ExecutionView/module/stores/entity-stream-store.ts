@@ -43,8 +43,19 @@ export function createEntityStreamStore<T extends { id: string }>(
       const existing = map.get(key);
       const incoming = event.data as unknown as T;
       if (existing && event.type === 'update') {
-        // Merge: incoming fields overwrite existing, keep fields not in incoming
-        map.set(key, { ...existing, ...incoming });
+        // Merge: incoming fields overwrite existing, keep fields not in incoming.
+        // Null/undefined incoming values must not wipe known values (backend reconnect
+        // can briefly broadcast un-enriched orders with null market fields).
+        const merged = { ...existing } as Record<string, unknown>;
+        const incomingRecord = incoming as unknown as Record<string, unknown>;
+        for (const [field, value] of Object.entries(incomingRecord)) {
+          if (value == null) {
+            if (!(field in merged) || merged[field] === undefined) merged[field] = value;
+            continue;
+          }
+          merged[field] = value;
+        }
+        map.set(key, merged as T);
       } else {
         map.set(key, incoming);
       }
