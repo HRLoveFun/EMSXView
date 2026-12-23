@@ -226,6 +226,18 @@ describe('computeIdleShare', () => {
 });
 
 describe('computeIdleShareByOrder', () => {
+  it('空路由快照不能把所有订单误判为 idle > 0（Lazy）', () => {
+    const orders = [
+      createOrder({ id: '1', status: 'WORKING', quantity: 1000, filledQuantity: 0, remainingQuantity: 1000 }),
+      createOrder({ id: '2', status: 'WORKING', quantity: 500, filledQuantity: 0, remainingQuantity: 500 }),
+    ];
+    const idle = computeIdleShareByOrder(orders, []);
+    expect(idle.get('1')).toBe(0);
+    expect(idle.get('2')).toBe(0);
+    expect(isLazyOrder(orders[0], { idleShareByOrderId: idle })).toBe(false);
+    expect(isLazyOrder(orders[1], { idleShareByOrderId: idle })).toBe(false);
+  });
+
   it('批量计算并按父单 sequence 归集在途量', () => {
     const orders = [
       createOrder({ id: '1', quantity: 1000, filledQuantity: 200, remainingQuantity: 800 }),

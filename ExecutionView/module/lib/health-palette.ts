@@ -76,6 +76,12 @@ export function computeIdleShareByOrder(
   orders: Order[],
   routes: Route[],
 ): Map<string, number> {
+  // 路由快照尚未到达/订阅空窗期：不能把「无路由上下文」当成「全部未路由」，
+  // 否则所有 WORKING 订单都会被误判为 idle > 0 → Lazy（与 computeIdleShare 同口径）。
+  if (routes.length === 0) {
+    return new Map(orders.map((o) => [o.id, 0]));
+  }
+
   // 先按父单聚合在途量：只算 PENDING 状态，且取 working 而非 amount
   // （amount = working + 已成交，父单 remaining 已扣过成交量，按 amount 扣会二次扣减）。
   const pendingByOrderId = new Map<string, number>();
