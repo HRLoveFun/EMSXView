@@ -298,3 +298,48 @@ def test_broadcast_enricher_matches_get_orders_route_and_permfail_last_price(mon
     # dollarValueUsd 与 get_orders 一样先按 route lastPrice 计算，随后注入 permfail lastPrice
     assert enriched.dollarValueUsd == 149000.0
     assert enriched.lastPrice == 148.5
+
+
+@pytest.mark.asyncio
+async def test_get_orders_does_not_overwrite_concurrent_order_update(monkeypatch):
+    import services.bloomberg.adapter as adapter_mod
+
+    monkeypatch.setattr(
+        adapter_mod,
+        "settings",
+        SimpleNamespace(ODD_LOT_MARKETS=["JP", "US"]),
+    )
+    svc = object.__new__(adapter_mod.BloombergEMSXService)
+    old = _real_order("1001", status="WORKING", filledQuantity=0, remainingQuantity=1000)
+    updated = _real_order("1001", status="PARTIAL", filledQuantity=500, remainingQuantity=500)
+    svc._sub = SimpleNamespace(
+        data_lock=threading.RLock(),
+        orders={"1001": old},
+        routes={},
+        init_paint_done=True,
+        subscription_failed=False,
+    )
+    svc._enrich = SimpleNamespace(
+        adv5d={},
+        price_changes={},
+        intraday_quotes={},
+        mkt_vwap={},
+        fx_rates={"USD": 1.0},
+        ticker_currencies={},
+        round_lot_sizes={},
+        permfail_last_prices={},
+    )
+
+    def concurrent_update(_symbols):
+        with svc._sub.data_lock:
+            svc._sub.orders["1001"] = updated
+        return {}
+
+    svc._daily_adv5d_for = concurrent_update
+    monkeypatch.setattr(svc, "connect", AsyncMock(return_value=True))
+
+    await svc.get_orders()
+
+    assert svc._sub.orders["1001"] is updated
+    assert svc._sub.orders["1001"].status == "PARTIAL"
+    assert svc._sub.orders["1001"].filledQuantity == 500

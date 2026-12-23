@@ -486,8 +486,9 @@ class BloombergEMSXService:
                 self._conn.connected = False
 
         with self._sub.data_lock:
-            orders = list(self._sub.orders.values())
-        orders = [o for o in orders if o.symbol]
+            snapshot_orders = list(self._sub.orders.values())
+        orders = [o for o in snapshot_orders if o.symbol]
+        snapshot_by_id = {o.id: o for o in orders}
         logger.info("Returning %d orders from subscription cache", len(orders))
 
         # Build order -> lastPrice map from route data
@@ -516,12 +517,15 @@ class BloombergEMSXService:
             derive_exchange=derive_exchange,
         )
 
-        # Save enriched data back to cache + inject permfail last-prices
+        # Save enriched data back to cache + inject permfail last-prices.
+        # 仅当缓存对象仍是本次快照对象时回写，避免 await 期间 WS 更新被旧快照覆盖。
         with self._sub.data_lock:
             for order in enriched:
                 permfail_px = self._enrich.permfail_last_prices.get(order.symbol)
                 if permfail_px is not None and permfail_px > 0:
                     order.lastPrice = permfail_px
+                if self._sub.orders.get(order.id) is not snapshot_by_id.get(order.id):
+                    continue
                 self._sub.orders[order.id] = order
         orders = enriched
 
