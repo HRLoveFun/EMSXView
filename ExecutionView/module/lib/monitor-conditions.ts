@@ -246,6 +246,9 @@ const pctConditionEnabledForSide = (
     : Boolean(conditions.pctChangeSell?.enabled || conditions.pctChangeSellUp?.enabled)
 );
 
+/** 核心行情字段缺失：订单整体无法可靠评估，进入 Data Incomplete；其余缺失仅作辅助条件缺口提示。 */
+export const CORE_MISSING_MONITOR_FIELDS: ReadonlySet<string> = new Set(['$Value', '%Change', 'FX Rate']);
+
 /**
  * 检查订单是否缺少当前启用条件所需的字段。
  * 缺失字段会导致条件静默判为 false，必须显式提示而不是当作“未命中”。

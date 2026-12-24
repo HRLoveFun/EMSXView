@@ -6,6 +6,7 @@ import {
   type LazyContext,
 } from './health-palette';
 import {
+  CORE_MISSING_MONITOR_FIELDS,
   getMissingMonitorFields,
   isMonitorVisibleOrder,
   matchesAnyCondition,
@@ -24,13 +25,16 @@ export interface MonitorAlertPartitions {
   criticalOrders: Order[];
   lazyOrders: Order[];
   conditionOrders: Order[];
-  /** 关键行情/条件输入缺失、无法完整评估的活跃订单 */
+  /** 核心行情缺失、无法完整评估的活跃订单（独立于告警计数） */
   incompleteOrders: MonitorIncompleteOrder[];
+  /** 仅缺单个条件辅助输入（如 ADV 5D）的订单：不作为告警，只给出低优先级提示 */
+  auxiliaryMissingOrders: MonitorIncompleteOrder[];
   missingFieldsByOrderId: Map<string, string[]>;
   incompleteFieldCounts: Array<{ field: string; count: number }>;
+  auxiliaryFieldCounts: Array<{ field: string; count: number }>;
   idleShareByOrderId: Map<string, number>;
   lazyCtx: LazyContext;
-  /** 唯一告警/问题订单数：Critical ∪ 启用时的 Lazy ∪ 条件命中 ∪ 数据不完整 */
+  /** 唯一订单告警数：Critical ∪ 启用时的 Lazy ∪ 条件命中（不含数据质量提示） */
   alertCount: number;
 }
 
@@ -52,18 +56,28 @@ export function partitionMonitorOrders(
   const conditionOrders = visibleOrders.filter((o) => matchesAnyCondition(o, conditions));
 
   const incompleteOrders: MonitorIncompleteOrder[] = [];
+  const auxiliaryMissingOrders: MonitorIncompleteOrder[] = [];
   const missingFieldsByOrderId = new Map<string, string[]>();
-  const fieldCounts = new Map<string, number>();
+  const coreFieldCounts = new Map<string, number>();
+  const auxiliaryFieldCounts = new Map<string, number>();
   for (const order of visibleOrders) {
     const missingFields = getMissingMonitorFields(order, conditions);
     if (missingFields.length === 0) continue;
-    incompleteOrders.push({ order, missingFields });
     missingFieldsByOrderId.set(order.id, missingFields);
-    for (const field of missingFields) {
-      fieldCounts.set(field, (fieldCounts.get(field) ?? 0) + 1);
+    const coreFields = missingFields.filter((field) => CORE_MISSING_MONITOR_FIELDS.has(field));
+    if (coreFields.length > 0) {
+      incompleteOrders.push({ order, missingFields: coreFields });
+      for (const field of coreFields) {
+        coreFieldCounts.set(field, (coreFieldCounts.get(field) ?? 0) + 1);
+      }
+    } else {
+      auxiliaryMissingOrders.push({ order, missingFields });
+      for (const field of missingFields) {
+        auxiliaryFieldCounts.set(field, (auxiliaryFieldCounts.get(field) ?? 0) + 1);
+      }
     }
   }
-  const incompleteFieldCounts = Array.from(fieldCounts.entries())
+  const toCounts = (counts: Map<string, number>) => Array.from(counts.entries())
     .sort((a, b) => b[1] - a[1])
     .map(([field, count]) => ({ field, count }));
 
@@ -73,7 +87,7 @@ export function partitionMonitorOrders(
     for (const o of lazyOrders) alertIds.add(o.id);
   }
   for (const o of conditionOrders) alertIds.add(o.id);
-  for (const item of incompleteOrders) alertIds.add(item.order.id);
+  // 数据质量提示（Data Incomplete / 条件输入缺口）不计入订单告警计数
 
   return {
     visibleOrders,
@@ -81,8 +95,10 @@ export function partitionMonitorOrders(
     lazyOrders,
     conditionOrders,
     incompleteOrders,
+    auxiliaryMissingOrders,
     missingFieldsByOrderId,
-    incompleteFieldCounts,
+    incompleteFieldCounts: toCounts(coreFieldCounts),
+    auxiliaryFieldCounts: toCounts(auxiliaryFieldCounts),
     idleShareByOrderId,
     lazyCtx,
     alertCount: alertIds.size,

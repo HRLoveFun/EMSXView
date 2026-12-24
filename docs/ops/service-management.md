@@ -254,7 +254,7 @@ curl <API_BASE_URL>/api/health
 
 ### Gateway 通道运维（`EMSXVIEW_GATEWAY_MODE=on`）
 
-`on` 模式后端行情/参考数据完全依赖 `emsx-gateway`（默认 `http://127.0.0.1:8101`），按 ADR 设计网关故障时**不自动回落直连**。网关中断时，尚未取到的 `fxRate` / `dollarValueUsd` / `pctChange` 等行情增强字段会保持为空或缺失（`adv5d` 优先来自日度库查询，网关中断不必然为空；MonitorBoard 仅在条件所需字段为空/无效时显示 Data Incomplete 告警；若断链前缓存已冻结，界面可能继续显示陈旧值，应结合健康检查判断）。
+`on` 模式后端行情/参考数据完全依赖 `emsx-gateway`（默认 `http://127.0.0.1:8101`），按 ADR 设计网关故障时**不自动回落直连**。网关中断时，尚未取到的 `fxRate` / `dollarValueUsd` / `pctChange` 等行情增强字段会保持为空或缺失（`adv5d` 优先来自日度库查询，网关中断不必然为空；MonitorBoard 仅在核心行情字段（`$Value` / `%Change` / `FX Rate`）为空/无效时显示 Data Incomplete 告警，`ADV 5D` / `Odd Lot` 等辅助输入缺口仅显示低优先级提示；若断链前缓存已冻结，界面可能继续显示陈旧值，应结合健康检查判断）。
 
 以下为特定 Windows 部署环境（本机，2026-12-23）注册的计划任务，非仓库自带能力：
 

@@ -158,7 +158,7 @@ describe('partitionMonitorOrders', () => {
     expect(result.alertCount).toBe(1);
   });
 
-  it('识别行情字段缺失的订单（如 LYC AU）并计入告警/问题口径', () => {
+  it('识别核心行情字段缺失的订单（如 LYC AU），与订单告警计数分离', () => {
     const conditions: MonitorConditions = {
       ...DISABLED_CONDITIONS,
       dollarValueHigh: { enabled: true, threshold: 49_000_000 },
@@ -190,7 +190,33 @@ describe('partitionMonitorOrders', () => {
       { field: 'FX Rate', count: 1 },
       { field: '%Change', count: 1 },
     ]);
-    expect(result.alertCount).toBe(1);
+    // 数据质量提示不再计入订单告警计数
+    expect(result.alertCount).toBe(0);
+  });
+
+  it('仅缺 ADV 5D / Odd Lot 归为辅助条件缺口，不进入 Data Incomplete 与告警计数', () => {
+    const conditions: MonitorConditions = {
+      ...DISABLED_CONDITIONS,
+      dollarValueLow: { enabled: true, threshold: 10_000 },
+      qtyAdvRatio: { enabled: true, threshold: 5 },
+    };
+    const order = makeOrder({
+      id: '5091584',
+      symbol: 'APAT IN Equity',
+      currency: 'INR',
+      fxRate: 0.0107,
+      dollarValueUsd: 313_839,
+      pctChange: -0.54,
+      adv5d: null,
+      isOddLot: false,
+    });
+    const result = partitionMonitorOrders([order], [], conditions);
+    expect(result.incompleteOrders).toEqual([]);
+    expect(result.incompleteFieldCounts).toEqual([]);
+    expect(result.auxiliaryMissingOrders.map((item) => item.order.id)).toEqual(['5091584']);
+    expect(result.auxiliaryFieldCounts).toEqual([{ field: 'ADV 5D', count: 1 }]);
+    expect(result.missingFieldsByOrderId.get('5091584')).toEqual(['ADV 5D']);
+    expect(result.alertCount).toBe(0);
   });
 
   it('条件输入齐全时不标记为数据不完整', () => {
@@ -283,9 +309,9 @@ describe('partitionMonitorOrders', () => {
     expect(result.incompleteOrders.map((item) => item.order.id)).toEqual(['1']);
     expect(result.incompleteFieldCounts).toEqual([
       { field: '$Value', count: 1 },
-      { field: 'ADV 5D', count: 1 },
     ]);
-    // 同一订单同时是 Critical 与 Data Incomplete，只计一次
+    expect(result.missingFieldsByOrderId.get('1')).toEqual(['$Value', 'ADV 5D']);
+    // 终态过滤后仅 Critical 计入告警；Data Incomplete 为独立数据质量提示
     expect(result.alertCount).toBe(1);
   });
 });

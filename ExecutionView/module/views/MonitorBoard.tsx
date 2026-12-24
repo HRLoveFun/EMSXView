@@ -111,6 +111,8 @@ export function MonitorBoard({
     visibleOrderCount,
     incompleteOrders,
     incompleteFieldCounts,
+    auxiliaryMissingOrders,
+    auxiliaryFieldCounts,
     lazyCtx,
     condGroups,
     toggleKey,
@@ -243,6 +245,11 @@ export function MonitorBoard({
           <AlertTriangle className="h-4 w-4 text-amber-500" />
           <span className="text-sm font-semibold">Monitor Board</span>
           <Badge variant="secondary" className="text-xs">{totalAlerts} alerts</Badge>
+          {incompleteOrders.length > 0 && (
+            <Badge variant="secondary" className="text-xs bg-amber-100 text-amber-800">
+              {incompleteOrders.length} data issues
+            </Badge>
+          )}
           {previewOrder ? (
             <button
               type="button"
@@ -256,7 +263,7 @@ export function MonitorBoard({
         </div>
       </div>
 
-      {/* ── Data-incomplete warning：条件输入缺失时必须显式提示 ── */}
+      {/* ── Data-incomplete warning：核心行情缺失告警 + 辅助条件输入缺口提示 ── */}
       {incompleteOrders.length > 0 && (
         <div
           role="alert"
@@ -271,8 +278,22 @@ export function MonitorBoard({
               Missing: {incompleteFieldCounts.map((item) => `${item.field} ×${item.count}`).join(', ')}.
               {' '}Examples: {incompleteOrders.slice(0, 3).map((item) => item.order.symbol).join(', ')}
               {incompleteOrders.length > 3 ? ` +${incompleteOrders.length - 3} more` : ''}.
-              {' '}Listed under “Data Incomplete” below — conditions may miss real alerts until data recovers.
+              {' '}Listed under “Data Incomplete” below — conditions may miss real alerts until data recovers. Not counted as order alerts.
             </div>
+          </div>
+        </div>
+      )}
+      {auxiliaryMissingOrders.length > 0 && (
+        <div
+          role="status"
+          className="flex items-start gap-2 border-b border-border bg-secondary/20 px-4 py-1.5 text-[11px] text-muted-foreground"
+        >
+          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+          <div>
+            Condition inputs unavailable: {auxiliaryFieldCounts.map((item) => `${item.field} ×${item.count}`).join(', ')}
+            {' '}— {auxiliaryMissingOrders.slice(0, 3).map((item) => item.order.symbol).join(', ')}
+            {auxiliaryMissingOrders.length > 3 ? ` +${auxiliaryMissingOrders.length - 3} more` : ''}.
+            {' '}Affected conditions were skipped (not counted as Data Incomplete or alerts).
           </div>
         </div>
       )}
@@ -391,7 +412,9 @@ export function MonitorBoard({
                 <td colSpan={TOTAL_COLS} className="py-8 text-center text-muted-foreground">
                   {visibleOrderCount === 0
                     ? 'No active orders available for monitoring'
-                    : 'No orders match monitor conditions'}
+                    : auxiliaryMissingOrders.length > 0
+                      ? `No orders match evaluated monitor conditions — ${auxiliaryMissingOrders.length} order(s) had unavailable condition inputs (see notice above).`
+                      : 'No orders match monitor conditions'}
                 </td>
               </tr>
             )}
