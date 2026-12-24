@@ -27,10 +27,10 @@ def _apply_derived_fields(
     if pct is not None:
         updates["pctChange"] = pct
     adv = ctx["adv5d"].get(o.symbol)
-    if adv is not None:
+    if adv is not None and adv > 0:
         updates["adv5d"] = adv
     vwap = ctx["mkt_vwap"].get(o.symbol)
-    if vwap is not None:
+    if vwap is not None and vwap > 0:
         updates["mktVwap"] = vwap
 
     last_price = ctx["order_last_prices"].get(o.id)
@@ -86,9 +86,14 @@ def _apply_currency(
     return auth_ccy, fx_rate
 
 
-def _best_price(o: Order, vwap: Optional[float], effective_last: Optional[float]) -> Optional[float]:
-    """按 vwap → 最新价 → 均价 → 限价 的顺序取首个正值。"""
-    for price in (vwap, effective_last, o.avgPrice, o.price):
+def _best_price(
+    o: Order,
+    vwap: Optional[float],
+    effective_last: Optional[float],
+    market_last: Optional[float] = None,
+) -> Optional[float]:
+    """按 vwap → 成交 last → 均价 → 限价 → 市场最新价 的顺序取首个正值。"""
+    for price in (vwap, effective_last, o.avgPrice, o.price, market_last):
         if price and price > 0:
             return price
     return None
@@ -129,7 +134,9 @@ def _enrich_order(o: Order, ctx: dict) -> tuple[dict, bool, str]:
     )
     auth_ccy, fx_rate = _apply_currency(o, updates, ctx, effective_exchange)
     fx_miss = bool(auth_ccy) and auth_ccy.upper() != "USD" and fx_rate is None
-    best_price = _best_price(o, vwap, effective_last)
+    best_price = _best_price(
+        o, vwap, effective_last, ctx["market_last_prices"].get(o.symbol),
+    )
     _apply_dollar_value(
         o,
         updates,
@@ -152,6 +159,7 @@ def enrich_orders(
     order_last_prices: Dict[str, float],
     odd_lot_markets: set,
     derive_exchange: Callable[[str], str],
+    market_last_prices: Optional[Dict[str, float]] = None,
 ) -> List[Order]:
     """Enrich a list of orders with market data, FX rates, and computed fields.
 
@@ -186,6 +194,7 @@ def enrich_orders(
         "ticker_currencies": ticker_currencies,
         "round_lot_sizes": round_lot_sizes,
         "order_last_prices": order_last_prices,
+        "market_last_prices": market_last_prices or {},
         "odd_lot_markets": odd_lot_markets,
         "derive_exchange": derive_exchange,
     }

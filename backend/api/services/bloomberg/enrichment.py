@@ -468,14 +468,14 @@ class MarketDataEnrichmentService:
         if value is not None:
             self._price_changes[ticker] = value
         value = self._gateway_float(fields, "VOLUME_AVG_5D")
-        if value is not None:
+        if value is not None and value > 0:
             self._adv5d[ticker] = value
         value = self._gateway_float(fields, "VWAP")
-        if value is not None:
+        if value is not None and value > 0:
             self._mkt_vwap[ticker] = value
             self._mkt_vwap_ts[ticker] = ts or datetime.now().isoformat(timespec="seconds")
         round_lot = self._gateway_int(fields, "PX_ROUND_LOT_SIZE")
-        if round_lot is not None:
+        if round_lot is not None and round_lot > 0:
             self._round_lot_sizes[ticker] = round_lot
 
         if not self._settings.EMSXVIEW_INTRADAY_STATE_ENABLED:

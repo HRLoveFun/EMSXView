@@ -161,6 +161,26 @@ def test_missing_fx_leaves_value_none():
     assert enriched.dollarValueUsd is None
 
 
+def test_market_last_price_fallback_for_unfilled_market_order():
+    """KLK 场景：未成交 MARKET 单无 VWAP/成交价/限价，用市场 LAST_PRICE 估 $Value。"""
+    order = make_order(
+        symbol="KLK MK Equity",
+        exchange="MK",
+        currency="MYR",
+        price=0.0,
+        quantity=7_000,
+    ).model_copy(update={"orderType": "MARKET", "status": "WORKING", "price": None})
+    enriched = enrich_one(
+        order,
+        mkt_vwap={"KLK MK Equity": 0.0},
+        market_last_prices={"KLK MK Equity": 21.14},
+        fx_rates={"MYR": 0.240906},
+        ticker_currencies={"KLK MK Equity": "MYR"},
+    )
+    assert enriched.mktVwap is None
+    assert enriched.dollarValueUsd == round(21.14 * 7_000 * 0.240906)
+
+
 def test_adv5d_and_pct_change_are_projected():
     """MonitorBoard 条件依赖的 adv5d / pctChange 写入订单投影。"""
     order = make_order(

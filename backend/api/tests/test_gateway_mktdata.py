@@ -330,6 +330,24 @@ def test_apply_gateway_quotes_matches_direct_write_rules(monkeypatch) -> None:
     assert service.mkt_vwap_ts["AAPL US Equity"] == vwap_ts
 
 
+def test_gateway_non_positive_vwap_adv_round_lot_ignored(monkeypatch) -> None:
+    service = _service(monkeypatch, intraday=False)
+    service.apply_gateway_quotes(
+        {
+            "KLK MK Equity": _quote(
+                VWAP=0.0,
+                VOLUME_AVG_5D=0.0,
+                PX_ROUND_LOT_SIZE=0.0,
+            )
+        },
+        "2026-12-24T09:52:47.585+08:00",
+        "snapshot",
+    )
+    assert "KLK MK Equity" not in service.mkt_vwap
+    assert "KLK MK Equity" not in service.adv5d
+    assert "KLK MK Equity" not in service.round_lot_sizes
+
+
 def test_intraday_disabled_does_not_write_quotes(monkeypatch) -> None:
     service = _service(monkeypatch, intraday=False)
     service.apply_gateway_quotes(
