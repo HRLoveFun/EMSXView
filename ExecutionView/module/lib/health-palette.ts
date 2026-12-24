@@ -8,7 +8,7 @@
 
 import type { Order, Route, OrderStatus } from '@execution/types'
 import type { MonitorConditions } from './monitor-conditions';
-import { getMissingMonitorFields, matchesAnyCondition } from './monitor-conditions';
+import { CORE_MISSING_MONITOR_FIELDS, getMissingMonitorFields, matchesAnyCondition } from './monitor-conditions';
 import { PENDING_ROUTE_STATUSES, remainingOf } from './route-capacity';
 
 export type HealthLevel = 'critical' | 'warning' | 'info' | 'healthy';
@@ -148,7 +148,9 @@ interface OrderHealthInput {
 export function getOrderHealth({ order, conditions, ctx }: OrderHealthInput): HealthLevel {
   if (CRITICAL_ORDER_STATUSES.has(order.status)) return 'critical';
   if (matchesAnyCondition(order, conditions)) return 'warning';
-  if (getMissingMonitorFields(order, conditions).length > 0) return 'warning';
+  if (getMissingMonitorFields(order, conditions).some((field) => CORE_MISSING_MONITOR_FIELDS.has(field))) {
+    return 'warning';
+  }
   if (isLazyOrder(order, ctx)) return 'info';
   return 'healthy';
 }

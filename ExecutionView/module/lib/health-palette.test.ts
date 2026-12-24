@@ -98,6 +98,15 @@ describe('getOrderHealth', () => {
     const health = getOrderHealth({ order, conditions: DEFAULT_CONDITIONS });
     expect(health).toBe('warning');
   });
+
+  it('does not upgrade auxiliary-only missing fields to warning', () => {
+    const order = createOrder({ adv5d: null });
+    expect(getOrderHealth({ order, conditions: DEFAULT_CONDITIONS })).toBe('healthy');
+    expect(getOrderHealth({
+      order: createOrder({ status: 'NEW', adv5d: null }),
+      conditions: DEFAULT_CONDITIONS,
+    })).toBe('info');
+  });
 });
 
 function createRoute(overrides?: Partial<Route>): Route {

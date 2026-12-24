@@ -6,6 +6,7 @@ import {
   type LazyContext,
 } from './health-palette';
 import {
+  CORE_MISSING_MONITOR_FIELDS,
   getMissingMonitorFields,
   isMonitorVisibleOrder,
   matchesAnyCondition,
@@ -18,9 +19,6 @@ export interface MonitorIncompleteOrder {
   order: Order;
   missingFields: string[];
 }
-
-/** 核心行情字段缺失：订单整体无法可靠评估，需要 Data Incomplete 告警 */
-const CORE_MISSING_FIELDS: ReadonlySet<string> = new Set(['$Value', '%Change', 'FX Rate']);
 
 export interface MonitorAlertPartitions {
   visibleOrders: Order[];
@@ -66,7 +64,7 @@ export function partitionMonitorOrders(
     const missingFields = getMissingMonitorFields(order, conditions);
     if (missingFields.length === 0) continue;
     missingFieldsByOrderId.set(order.id, missingFields);
-    const coreFields = missingFields.filter((field) => CORE_MISSING_FIELDS.has(field));
+    const coreFields = missingFields.filter((field) => CORE_MISSING_MONITOR_FIELDS.has(field));
     if (coreFields.length > 0) {
       incompleteOrders.push({ order, missingFields: coreFields });
       for (const field of coreFields) {
