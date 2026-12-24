@@ -418,6 +418,22 @@ class BloombergEMSXService:
                     last_price = route.lastPrice
         return last_price
 
+    def _market_last_price_for(self, symbol: str) -> Optional[float]:
+        """实时行情缓存中的正 LAST_PRICE（用于未成交 MARKET 单的 $Value 估算）。"""
+        quote = self._enrich.intraday_quotes.get(symbol) or {}
+        try:
+            last = float(quote.get("LAST_PRICE"))
+        except (TypeError, ValueError):
+            last = math.nan
+        if math.isfinite(last) and last > 0:
+            return last
+        permfail_px = getattr(self._enrich, "permfail_last_prices", {}).get(symbol)
+        try:
+            permfail = float(permfail_px)
+        except (TypeError, ValueError):
+            return None
+        return permfail if math.isfinite(permfail) and permfail > 0 else None
+
     def _enrich_order_for_broadcast(self, order: Order) -> Order:
         """给 WS 广播订单补齐当前行情字段，避免覆盖前端已有的增强值。
 
@@ -426,12 +442,17 @@ class BloombergEMSXService:
         """
         symbol = order.symbol
         adv5d_value = self._enrich.adv5d.get(symbol)
+        if adv5d_value is not None and adv5d_value <= 0:
+            adv5d_value = None
         if adv5d_value is None:
             with self._daily_adv5d_lock:
                 adv5d_value = self._daily_adv5d.get(symbol)
         pct = self._effective_price_change_for(symbol)
         vwap = self._enrich.mkt_vwap.get(symbol)
+        if vwap is not None and vwap <= 0:
+            vwap = None
         last_price = self._order_last_price_from_routes(order.id)
+        market_last = self._market_last_price_for(symbol)
         enriched = enrich_orders(
             [order],
             price_changes={symbol: pct} if pct is not None else {},
@@ -443,6 +464,7 @@ class BloombergEMSXService:
             order_last_prices={order.id: last_price} if last_price is not None else {},
             odd_lot_markets=set(getattr(settings, "ODD_LOT_MARKETS", [])),
             derive_exchange=derive_exchange,
+            market_last_prices={symbol: market_last} if market_last is not None else {},
         )
         result = enriched[0]
         permfail_px = self._enrich.permfail_last_prices.get(symbol)
@@ -503,7 +525,16 @@ class BloombergEMSXService:
         odd_lot_mkts = set(settings.ODD_LOT_MARKETS)
         symbols = {o.symbol for o in orders if o.symbol}
         adv5d = await asyncio.to_thread(self._daily_adv5d_for, symbols)
-        adv5d.update(self._enrich.adv5d)  # mktdata 推送值优先（若终端将来推送）
+        adv5d.update({
+            ticker: value
+            for ticker, value in self._enrich.adv5d.items()
+            if value is not None and value > 0
+        })  # mktdata 推送值优先（仅正值）
+        market_last_prices = {
+            symbol: price
+            for symbol in symbols
+            if (price := self._market_last_price_for(symbol)) is not None
+        }
         enriched = enrich_orders(
             orders,
             price_changes=self._effective_price_changes(),
@@ -515,6 +546,7 @@ class BloombergEMSXService:
             order_last_prices=order_last_prices,
             odd_lot_markets=odd_lot_mkts,
             derive_exchange=derive_exchange,
+            market_last_prices=market_last_prices,
         )
 
         # Save enriched data back to cache + inject permfail last-prices.

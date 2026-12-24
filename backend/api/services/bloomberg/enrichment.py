@@ -467,16 +467,26 @@ class MarketDataEnrichmentService:
         value = self._gateway_float(fields, "CHG_PCT_1D")
         if value is not None:
             self._price_changes[ticker] = value
+        adv_raw = self._gateway_value(fields, "VOLUME_AVG_5D")
         value = self._gateway_float(fields, "VOLUME_AVG_5D")
-        if value is not None:
+        if value is not None and value > 0:
             self._adv5d[ticker] = value
+        elif adv_raw is not None:
+            self._adv5d.pop(ticker, None)
+        vwap_raw = self._gateway_value(fields, "VWAP")
         value = self._gateway_float(fields, "VWAP")
-        if value is not None:
+        if value is not None and value > 0:
             self._mkt_vwap[ticker] = value
             self._mkt_vwap_ts[ticker] = ts or datetime.now().isoformat(timespec="seconds")
+        elif vwap_raw is not None:
+            self._mkt_vwap.pop(ticker, None)
+            self._mkt_vwap_ts.pop(ticker, None)
+        round_lot_raw = self._gateway_value(fields, "PX_ROUND_LOT_SIZE")
         round_lot = self._gateway_int(fields, "PX_ROUND_LOT_SIZE")
-        if round_lot is not None:
+        if round_lot is not None and round_lot > 0:
             self._round_lot_sizes[ticker] = round_lot
+        elif round_lot_raw is not None:
+            self._round_lot_sizes.pop(ticker, None)
 
         if not self._settings.EMSXVIEW_INTRADAY_STATE_ENABLED:
             return
@@ -1377,14 +1387,24 @@ class MarketDataEnrichmentService:
                 self._price_changes[ticker] = val
             if msg.hasElement("VOLUME_AVG_5D"):
                 val = msg.getElementAsFloat("VOLUME_AVG_5D")
-                self._adv5d[ticker] = val
+                if math.isfinite(val) and val > 0:
+                    self._adv5d[ticker] = val
+                else:
+                    self._adv5d.pop(ticker, None)
             if msg.hasElement("VWAP"):
                 val = msg.getElementAsFloat("VWAP")
-                self._mkt_vwap[ticker] = val
-                self._mkt_vwap_ts[ticker] = datetime.now().isoformat(timespec="milliseconds")
+                if math.isfinite(val) and val > 0:
+                    self._mkt_vwap[ticker] = val
+                    self._mkt_vwap_ts[ticker] = datetime.now().isoformat(timespec="milliseconds")
+                else:
+                    self._mkt_vwap.pop(ticker, None)
+                    self._mkt_vwap_ts.pop(ticker, None)
             if msg.hasElement("PX_ROUND_LOT_SIZE"):
                 val = msg.getElementAsInteger("PX_ROUND_LOT_SIZE")
-                self._round_lot_sizes[ticker] = val
+                if val > 0:
+                    self._round_lot_sizes[ticker] = val
+                else:
+                    self._round_lot_sizes.pop(ticker, None)
                 debug_symbols = {
                     "COST", "DE", "GEV", "RS", "ZS", "ROP", "ORCL", "MSTR", "INTU",
                     "HUBS", "ADBE", "MPWR", "VRSN", "IT", "IBM", "ZBRA", "TDY",
