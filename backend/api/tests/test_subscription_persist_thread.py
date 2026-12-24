@@ -300,6 +300,35 @@ def test_broadcast_enricher_matches_get_orders_route_and_permfail_last_price(mon
     assert enriched.lastPrice == 148.5
 
 
+def test_broadcast_enricher_uses_permfail_last_price_as_market_last_fallback(monkeypatch):
+    svc = _broadcast_service(
+        monkeypatch,
+        permfail={"KLK MK Equity": 21.14},
+    )
+    svc._enrich.mkt_vwap = {}
+    svc._enrich.price_changes = {}
+    svc._enrich.intraday_quotes = {}
+    svc._enrich.ticker_currencies = {"KLK MK Equity": "MYR"}
+    svc._enrich.fx_rates = {"MYR": 0.240906}
+    svc._enrich.round_lot_sizes = {}
+    order = _real_order(
+        "1001",
+        symbol="KLK MK Equity",
+        exchange="MK",
+        currency="MYR",
+        orderType="MARKET",
+        status="WORKING",
+        price=None,
+        quantity=7000,
+    )
+
+    assert svc._market_last_price_for("KLK MK Equity") == 21.14
+    enriched = svc._enrich_order_for_broadcast(order)
+
+    assert enriched.lastPrice == 21.14
+    assert enriched.dollarValueUsd == round(21.14 * 7000 * 0.240906)
+
+
 @pytest.mark.asyncio
 async def test_get_orders_does_not_overwrite_concurrent_order_update(monkeypatch):
     import services.bloomberg.adapter as adapter_mod

@@ -332,20 +332,76 @@ def test_apply_gateway_quotes_matches_direct_write_rules(monkeypatch) -> None:
 
 def test_gateway_non_positive_vwap_adv_round_lot_ignored(monkeypatch) -> None:
     service = _service(monkeypatch, intraday=False)
+    service.mkt_vwap["KLK MK Equity"] = 10.0
+    service.mkt_vwap_ts["KLK MK Equity"] = "2026-12-23T10:00:00"
+    service.adv5d["KLK MK Equity"] = 100_000.0
+    service.round_lot_sizes["KLK MK Equity"] = 100
     service.apply_gateway_quotes(
         {
             "KLK MK Equity": _quote(
                 VWAP=0.0,
                 VOLUME_AVG_5D=0.0,
                 PX_ROUND_LOT_SIZE=0.0,
-            )
+            ),
+            "NEG MK Equity": _quote(
+                VWAP=-1.0,
+                VOLUME_AVG_5D=-2.0,
+                PX_ROUND_LOT_SIZE=-100.0,
+            ),
         },
         "2026-12-24T09:52:47.585+08:00",
         "snapshot",
     )
-    assert "KLK MK Equity" not in service.mkt_vwap
+    for ticker in ("KLK MK Equity", "NEG MK Equity"):
+        assert ticker not in service.mkt_vwap
+        assert ticker not in service.mkt_vwap_ts
+        assert ticker not in service.adv5d
+        assert ticker not in service.round_lot_sizes
+
+
+def test_direct_mktdata_non_positive_values_clear_stale_cache(monkeypatch) -> None:
+    service = _service(monkeypatch, intraday=False)
+
+    class _Msg:
+        def __init__(self, fields: dict) -> None:
+            self.fields = fields
+
+        def correlationId(self):  # noqa: N802
+            return SimpleNamespace(value=lambda: "KLK MK Equity")
+
+        def hasElement(self, name: str) -> bool:  # noqa: N802
+            return name in self.fields
+
+        def getElementAsFloat(self, name: str) -> float:  # noqa: N802
+            return float(self.fields[name])
+
+        def getElementAsInteger(self, name: str) -> int:  # noqa: N802
+            return int(self.fields[name])
+
+    service.adv5d["KLK MK Equity"] = 100_000.0
+    service.mkt_vwap["KLK MK Equity"] = 10.0
+    service.mkt_vwap_ts["KLK MK Equity"] = "old"
+    service.round_lot_sizes["KLK MK Equity"] = 100
+
+    service._process_mktdata_message(_Msg({
+        "VOLUME_AVG_5D": 0.0,
+        "VWAP": float("nan"),
+        "PX_ROUND_LOT_SIZE": 0,
+    }))
+
     assert "KLK MK Equity" not in service.adv5d
+    assert "KLK MK Equity" not in service.mkt_vwap
+    assert "KLK MK Equity" not in service.mkt_vwap_ts
     assert "KLK MK Equity" not in service.round_lot_sizes
+
+    service._process_mktdata_message(_Msg({
+        "VOLUME_AVG_5D": 250_000.0,
+        "VWAP": 10.5,
+        "PX_ROUND_LOT_SIZE": 100,
+    }))
+    assert service.adv5d["KLK MK Equity"] == 250_000.0
+    assert service.mkt_vwap["KLK MK Equity"] == 10.5
+    assert service.round_lot_sizes["KLK MK Equity"] == 100
 
 
 def test_intraday_disabled_does_not_write_quotes(monkeypatch) -> None:
