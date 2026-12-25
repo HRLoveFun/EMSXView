@@ -2,7 +2,7 @@
 
 > L2 | 权威：服务启停、健康检查、日志、故障排查、环境变量清单 | 不权威：启动命令速查（见 `README.md` §9）、编码与文件放置约定（见 `.codebuddy/rules/coding-style.md`）
 
-> Last updated: 2026-12-23 | 与 [`README.md` §9 Installation & Running](../../README.md#9-installation--running) 对齐
+> Last updated: 2026-12-25 | 与 [`README.md` §9 Installation & Running](../../README.md#9-installation--running) 对齐
 >
 > **占位符约定**（详见 [`docs/index.md` §5](../index.md#5-占位符与可配置参数约定)）：`<repo-root>` = 仓库根（由 `.emsxview-root` marker 定位）；`<host>` 默认 `localhost`；`<API_PORT>`=3000（`/api/health` 等端点基址记作 `<API_BASE_URL>`）、`<FRONTEND_PORT>`=5173（dev）/ 80（prod）。
 
@@ -272,6 +272,8 @@ curl <API_BASE_URL>/api/health
 powershell -NoProfile -ExecutionPolicy Bypass -File <pipeline-repo>\scripts\ops\gateway_restart.ps1
 Invoke-RestMethod http://127.0.0.1:8101/api/gw/v1/health   # 期望 mktdata_session=up, connected=true, refdata_session=up
 ```
+
+> **`refdata_session=connecting` 不等于平台断开**：网关的 refdata 会话是懒连接，进程启动后尚未收到任何 `/refdata` 请求时状态为 `connecting`（`/health.connected` 随之是 `false`）。闲置期（无订单且 backend 刚重启）下游不会主动发 refdata 请求；`gateway_watchdog.ps1` / `platform_alert.ps1` 在判定前会主动发一次轻量 `EURUSD Curncy` `PX_LAST` 探针，把 `connecting` 解析为 `up`/`down`，避免误报 `GATEWAY_PLATFORM_DOWN` 或反复重启（2026-12-25 修复）。真正的平台故障表现为探针后 `refdata_session=down`、`connected=false`、`GATEWAY_PLATFORM_DOWN`/`BACKEND_BLOOMBERG_DOWN` Critical 告警。
 
 网关恢复后后端 WS 行情自动重连（≤30s）、refdata 熔断 60s 后自动重试并回填订单字段。
 
